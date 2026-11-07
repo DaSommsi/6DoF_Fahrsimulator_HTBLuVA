@@ -45,8 +45,8 @@ const int inductionSensorPins[motorCount] = {33, 32, 35, 34, 39, 36};
 const int oddMotor[motorCount] = {1, 0, 1, 0, 1, 0};
 bool motorActive[motorCount] = {true, true, true, true, true, true};
 
-const unsigned int motorIntervalHome = 20;
-const unsigned int motorIntervalRunning = 20;
+const unsigned int motorIntervalHome = 15;
+const unsigned int motorIntervalRunning = 5;
 
 unsigned long motorInterval = 30;                      // Overall Motor Speed 6ms
 
@@ -110,7 +110,7 @@ const float MOTOR_RAD_OFFSET_TOLERANCE = 1 * PI / 180;
 
 const float RAD_BEFORE_IND_SENSOR = 5 * PI / 180;
 
-const float BASE_MOTOR_POSITIONS[6] = {-0.5f, -0.5f, -0.5f, -0.5f, -0.5f, -0.5f};
+const float BASE_MOTOR_POSITIONS[6] = {0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f};
 
 // Anderes
 
@@ -170,6 +170,9 @@ void setup() {
   pinMode(startTasterGPIO, INPUT_PULLUP);
   pinMode(stopTasterGPIO, INPUT_PULLUP);
 
+  pinMode(25, OUTPUT);
+  digitalWrite(25, HIGH);
+
   motorInterval = motorIntervalHome;
 }
 
@@ -203,6 +206,7 @@ void loop() {
               if (systemState == STATE_AT_BASE && fromBeginningToBase == false) {
                   DEBUG_PRINTLN("Start Taste gedrückt -> Running");
                   systemState = STATE_RUNNING;
+                  motorInterval = motorIntervalRunning;
               }else{
                   DEBUG_PRINTLN("Start Taste gedrückt -> Go Home");
                   systemState = STATE_GOTO_HOME;
@@ -264,6 +268,7 @@ void loop() {
       break;
 
     case STATE_RUNNING:
+      motorInterval = motorIntervalRunning;
       // Serial.println("Waiting!");
       if(ProcessIncomingDataFromSimTools(rawAxisDataArray, normalizedAxisDataArray)) {
         CalculateServoAlpha(normalizedAxisDataArray, calculatedRotationMatrix);
@@ -313,14 +318,14 @@ void loop() {
 
 // Funktionen
 
-// 1500,2500,50,60,842,4000X 2048,2048,3000,2048,2048,2048X
+// 1500,2500,50,60,842,4000X 2048,2048,2048,2048,2048,2048X
 
 // Funktion wird dauerhaft aufgerufen und nimmt die Daten entgegen und verarbeitet sie, gibt True zurück wenn etwas empfangen wurde
 bool ProcessIncomingDataFromSimTools(float rawDataArray[], float normalizedDataArray[]){
   // Überprüft ob Daten im Buffer sind
   if (Serial.available() > 0){
     String incomingData = Serial.readStringUntil('X');     // Daten aus Buffer holen
-    Serial.println(incomingData);
+    // Serial.println(incomingData);
     // Daten von String zu den einzelnen Werten umwandeln
     ConvertIncomingDataStringToIntArray(rawDataArray, incomingData);
 
