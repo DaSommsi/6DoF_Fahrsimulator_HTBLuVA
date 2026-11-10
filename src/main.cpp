@@ -5,15 +5,12 @@
 
 Adafruit_MCP23X17 mcp;
 
-// #define DEBUG_MODE 1 // Hier aktivieren Sie den Debug-Modus
+// #define DEBUG_MODE 1
 
 #ifdef DEBUG_MODE
-  // Wenn der Debug-Modus AKTIV ist, wird DEBUG_PRINT zu Serial.print()
   #define DEBUG_PRINT(x) Serial.print(x)
   #define DEBUG_PRINTLN(x) Serial.println(x)
 #else
-  // Wenn der Debug-Modus INAKTIV ist, wird DEBUG_PRINT zu einem leeren Ausdruck.
-  // Der Compiler entfernt dies komplett und spart Speicher & Zeit.
   #define DEBUG_PRINT(x)
   #define DEBUG_PRINTLN(x)
 #endif
@@ -26,116 +23,122 @@ Adafruit_MCP23X17 mcp;
 
 // ######## Globale Variablen ########
 
-float rawAxisDataArray[6];
-float normalizedAxisDataArray[6];
-
+float rawAxisDataArray[6]        = {2048.0f, 2048.0f, 2048.0f, 2048.0f, 2048.0f, 2048.0f};
+float normalizedAxisDataArray[6] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 float calculatedRotationMatrix[3][3];
 
 // #### Motoren ####
-
-// 6 Motoren
-bool tryingToReachHome = false;
-
 const int motorCount = 6;
 
-const int pwmPins[motorCount]       = {0, 1, 2, 3, 4, 5};   // GPA0–GPA5
-const int directionPins[motorCount] = {6, 7, 8, 9, 10, 11}; // GPA6–GPB3
+const int pwmPins[motorCount]             = {0, 1, 2, 3, 4, 5};     // GPA0–GPA5
+const int directionPins[motorCount]       = {6, 7, 8, 9, 10, 11};   // GPA6–GPB3
 const int inductionSensorPins[motorCount] = {33, 32, 35, 34, 39, 36};
 
-const int oddMotor[motorCount] = {1, 0, 1, 0, 1, 0};
-bool motorActive[motorCount] = {true, true, true, true, true, true};
+const int oddMotor[motorCount]  = {1, 0, 1, 0, 1, 0};
+bool motorActive[motorCount]    = {false, false, false, false, false, false};
 
-const unsigned int motorIntervalHome = 15;
-const unsigned int motorIntervalRunning = 5;
+// Timing in Mikrosekunden (micros) für präzise, ruckelfreie Schritte
+const unsigned long MOTOR_INTERVAL_HOME_US    = 15000UL; // 15 ms (Homing langsam)
+const unsigned long MOTOR_INTERVAL_RUNNING_US = 2500UL;  // 2.5 ms (Running: 200 Hz, bei Bedarf auf 1000-2000 senken)
+const unsigned long MAX_SYNC_INTERVAL_US      = 25000UL; // Deckelung gegen Einfrieren einzelner Achsen
 
-unsigned long motorInterval = 30;                      // Overall Motor Speed 6ms
+int motorDirection[motorCount]                = {0, 0, 0, 0, 0, 0};
+bool pwmState[motorCount]                     = {false, false, false, false, false, false};
+unsigned long lastToggleUs[motorCount]        = {0, 0, 0, 0, 0, 0};
+unsigned long currentMotorIntervalUs[motorCount] = {
+    MOTOR_INTERVAL_HOME_US, MOTOR_INTERVAL_HOME_US, MOTOR_INTERVAL_HOME_US,
+    MOTOR_INTERVAL_HOME_US, MOTOR_INTERVAL_HOME_US, MOTOR_INTERVAL_HOME_US
+};
 
-int motorDirection[motorCount];                             // 0 = rückwärts, 1 = vorwärts
-bool pwmState[motorCount] = {false, false, false, false, false, false};
-unsigned long lastToggle[motorCount] = {0, 0, 0, 0, 0, 0};
-
-// in Rad
+// Positionen in Rad
 float motorCurrentPosition[motorCount];
 float motorTargetPosition[motorCount];
 
 // Taster
-const int eStopGPIO = 21;
+const int eStopGPIO       = 21;
 const int startTasterGPIO = 23;
-const int stopTasterGPIO = 22;
+const int stopTasterGPIO  = 22;
 
 unsigned long lastDebounceStart = 0;
-unsigned long lastDebounceStop = 0;
+unsigned long lastDebounceStop  = 0;
 const unsigned long debounceDelay = 50;
 
-bool lastStartState = HIGH;
-bool lastStopState = HIGH;
-
-int buttonStateStart = HIGH; 
-int buttonStateStop = HIGH;
+bool lastStartState  = HIGH;
+bool lastStopState   = HIGH;
+int buttonStateStart = HIGH;
+int buttonStateStop  = HIGH;
 
 bool fromBeginningToBase = true;
 
-// Saftey
-
-float lastValidTarget[6];
-const float MAX_STEP_CHANGE = 0.1; // Maximale Änderung pro Zyklus in Rad
+// Safety
+float lastValidTarget[6] = {0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f};
+const float MAX_STEP_CHANGE = 0.15f; // Max. Änderung pro Paket in Rad
 
 // ######## Globale Konstanten (in cm) ########
+// Koordinatensystem der Geometrie:
+// X = Rechts (+) / Links (-)
+// Y = Vorne (+) / Hinten (-)
+// Z = Oben (+) / Unten (-)
 
-constexpr float PLATFORM_TO_BASE_DISPLACMENT[3] = {0.0, 0.0, 50.0};
+constexpr float PLATFORM_TO_BASE_DISPLACMENT[3] = {0.0f, 0.0f, 70.0f};
 
-constexpr float PLATFORM_JOINT_COORDINATES[6][3] = {{15.0, -55.5, PLATFORM_TO_BASE_DISPLACMENT[2]}, // Rechts unten Point 1
-                                                    {54.5, 14.5, PLATFORM_TO_BASE_DISPLACMENT[2]}, // Rechts mitte  Point 2
-                                                    {39.5, 39.5, PLATFORM_TO_BASE_DISPLACMENT[2]}, // Rechts oben Point 3
-                                                    {-39.5, 39.5, PLATFORM_TO_BASE_DISPLACMENT[2]}, // Links oben Point 4
-                                                    {-54.5, 14.5, PLATFORM_TO_BASE_DISPLACMENT[2]}, // Links mitte  Point 5
-                                                    {-15.0, -55.5, PLATFORM_TO_BASE_DISPLACMENT[2]}}; // Links unten Point 6
+constexpr float PLATFORM_JOINT_COORDINATES[6][3] = {
+    { 15.0f, -56.8f, 0.0f}, // Index 0: Servo 1 (Rechts Hinten)
+    { 54.5f,  22.2f, 0.0f}, // Index 1: Servo 2 (Rechts Mitte)
+    { 40.0f,  34.7f, 0.0f}, // Index 2: Servo 3 (Rechts Vorne)
+    {-40.0f,  34.7f, 0.0f}, // Index 3: Servo 4 (Links Vorne)
+    {-54.5f,  22.2f, 0.0f}, // Index 4: Servo 5 (Links Mitte)
+    {-15.0f, -56.8f, 0.0f}  // Index 5: Servo 6 (Links Hinten)
+};
 
-constexpr float BASE_SERVO_COORDINATES[6][3] = {{23.0, -38.7, 0}, // Rechts unten Servo 1
-                                                {45.0, 0, 0}, // Rechts mitte Servo 2
-                                                {23.0, 38.7, 0}, // Rechts oben Servo 3
-                                                {-23.0, 38.7, 0}, // Links oben Servo 4
-                                                {-45.0, 0, 0}, // Links mitte Servo 5
-                                                {-23.0, -38.7, 0}}; // Links unten Servo 6
+constexpr float BASE_SERVO_COORDINATES[6][3] = {
+    { 23.0f, -38.7f, 0.0f}, // Servo 1 (Rechts unten)
+    { 45.0f,   0.0f, 0.0f}, // Servo 2 (Rechts mitte)
+    { 23.0f,  38.7f, 0.0f}, // Servo 3 (Rechts oben)
+    {-23.0f,  38.7f, 0.0f}, // Servo 4 (Links oben)
+    {-45.0f,   0.0f, 0.0f}, // Servo 5 (Links mitte)
+    {-23.0f, -38.7f, 0.0f}  // Servo 6 (Links unten)
+};
 
-const float SERVOARM_ARM_LENGHT = 72.0f;
-const float SERVOARM_LENGHT = 37.5f;
+const float SERVOARM_ARM_LENGHT = 72.0f; // Schubstange (Rod)
+const float SERVOARM_LENGHT     = 37.5f; // Servohebel (Horn)
 
-const float SERVO_BETA[6] = {30, 90, 150, 210, 270, 330};
+// Basis-Tangentialwinkel der Motorachsen in Grad
+const float SERVO_BETA[6] = {30.0f, 90.0f, 150.0f, 210.0f, 270.0f, 330.0f};
 
-const float MOTOR_MAX_STEP_RESULTION = 500000.0f;
-const float MOTOR_STEPS_PER_SIGNAL = 250.0f;
-const float RAD_PER_SIGNAL = (MOTOR_STEPS_PER_SIGNAL/MOTOR_MAX_STEP_RESULTION) * 2 * PI;
-const float MOTOR_RAD_OFFSET_TOLERANCE = 1 * PI / 180;
-
-const float RAD_BEFORE_IND_SENSOR = 5 * PI / 180;
+const float MOTOR_MAX_STEP_RESULTION   = 500000.0f;
+const float MOTOR_STEPS_PER_SIGNAL     = 250.0f;
+const float RAD_PER_SIGNAL             = (MOTOR_STEPS_PER_SIGNAL / MOTOR_MAX_STEP_RESULTION) * 2.0f * PI;
+const float MOTOR_RAD_OFFSET_TOLERANCE = 1.0f * PI / 180.0f;
+const float RAD_BEFORE_IND_SENSOR      = 5.0f * PI / 180.0f;
 
 const float BASE_MOTOR_POSITIONS[6] = {0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f};
 
-// Anderes
-
 enum SystemState {
-  STATE_GOTO_HOME,      //0
-  STATE_WAIT_FOR_HOME,  //1
-  STATE_RUNNING,        //2
-  STATE_GOTO_BASE,      //3
-  STATE_GOING_BASE,     //4
-  STATE_AT_BASE,        //5
-  STATE_WAITING,        //6
-  STATE_ERROR           //7
+  STATE_GOTO_HOME,
+  STATE_WAIT_FOR_HOME,
+  STATE_RUNNING,
+  STATE_GOTO_BASE,
+  STATE_GOING_BASE,
+  STATE_AT_BASE,
+  STATE_WAITING,
+  STATE_ERROR
 };
 
 SystemState systemState = STATE_WAITING;
 
-// Funktionen
+// Nicht-blockierender Serieller Puffer für SimTools v3
+char serialBuffer[128];
+size_t serialBufferIdx = 0;
 
+// Funktionsprototypen
 bool ProcessIncomingDataFromSimTools(float rawDataArray[], float normalizedDataArray[]);
-float MapFloat(double inputValue, double inputMin, double inputMax, double outputMin, double outputMax);
-void ConvertIncomingDataStringToIntArray(float axisData[], const String& inputData);
+float MapFloat(float inputValue, float inputMin, float inputMax, float outputMin, float outputMax);
+void ParsePacketToFloatArray(float axisData[], const char* packet);
 void CalculateServoAlpha(float normalizedDataArray[], float rotationMatrix[3][3]);
 void CalculateRotationMatrix(float normalizedDataArray[], float rotationMatrix[3][3]);
-float CalculateSegmentLength(float rotationMatrix[3][3], int index);
-
+void SetAllMotorIntervals(unsigned long intervalUs);
+void UpdateSyncIntervals();
 void GoToHomePosition();
 bool CheckIfAtHome();
 void CalculateMotorDirectionAndPosition();
@@ -153,18 +156,12 @@ void setup() {
     while (1);
   }
 
-  DEBUG_PRINTLN("MCP23S17 verbunden!");
-
   for (int i = 0; i < motorCount; i++) {
     mcp.pinMode(pwmPins[i], OUTPUT);
     mcp.pinMode(directionPins[i], OUTPUT);
-    mcp.digitalWrite(pwmPins[i], LOW);
-    mcp.digitalWrite(directionPins[i], LOW);
-  }
-
-  for (int i = 0; i < motorCount; i++) {
     pinMode(inductionSensorPins[i], INPUT);
   }
+  mcp.writeGPIOAB(0x0000);
 
   pinMode(eStopGPIO, INPUT_PULLUP);
   pinMode(startTasterGPIO, INPUT_PULLUP);
@@ -173,455 +170,421 @@ void setup() {
   pinMode(25, OUTPUT);
   digitalWrite(25, HIGH);
 
-  motorInterval = motorIntervalHome;
+  SetAllMotorIntervals(MOTOR_INTERVAL_HOME_US);
 }
 
-// Aktuell geht er automatisch in die Home aber wir brauchen eigentlich die Einsteig Position in die der Sim fahren soll zu beginn bzw er sollte da schon sein, extra muss dazu wenn sim nicht in der Einsteig position beendet wurde dann muss er durch einen den Taster der gedrückt wird und dann der Reste auf dem ESP der checkt das der Taster beim Booten gedrückt wird und dann vohrer in die Home fährt und dann in die Einsteig position
-
 void loop() {
-
   // --- NOT-AUS (E-STOP) ---
-  if(digitalRead(eStopGPIO) == HIGH) {
-    if(systemState != STATE_ERROR) {
-        Serial.println("!!! E-STOP AUSGELOEST !!!");
-        systemState = STATE_ERROR;
-        fromBeginningToBase = true;
+  if (digitalRead(eStopGPIO) == HIGH) {
+    if (systemState != STATE_ERROR) {
+      Serial.println("!!! E-STOP AUSGELOEST !!!");
+      systemState = STATE_ERROR;
+      fromBeginningToBase = true;
+      mcp.writeGPIOAB(0x0000);
     }
   }
 
-  // --- START TASTER (Debounce & Flankenerkennung) ---
+  // --- START TASTER ---
   int readingStart = digitalRead(startTasterGPIO);
-
-  // Reset Timer wenn sich das Rauschen ändert
-  if (readingStart != lastStartState) {
-      lastDebounceStart = millis();
-  }
-
+  if (readingStart != lastStartState) lastDebounceStart = millis();
   if ((millis() - lastDebounceStart) > debounceDelay) {
-      // Wenn der Wert länger stabil ist als Delay:
-      if (readingStart != buttonStateStart) {
-          buttonStateStart = readingStart;
-
-          if (buttonStateStart == LOW) {
-              if (systemState == STATE_AT_BASE && fromBeginningToBase == false) {
-                  DEBUG_PRINTLN("Start Taste gedrückt -> Running");
-                  systemState = STATE_RUNNING;
-                  motorInterval = motorIntervalRunning;
-              }else{
-                  DEBUG_PRINTLN("Start Taste gedrückt -> Go Home");
-                  systemState = STATE_GOTO_HOME;
-              }
-          }
+    if (readingStart != buttonStateStart) {
+      buttonStateStart = readingStart;
+      if (buttonStateStart == LOW) {
+        if (systemState == STATE_AT_BASE && !fromBeginningToBase) {
+          DEBUG_PRINTLN("Start -> Running");
+          while (Serial.available() > 0) Serial.read();
+          serialBufferIdx = 0;
+          SetAllMotorIntervals(MOTOR_INTERVAL_RUNNING_US);
+          systemState = STATE_RUNNING;
+        } else {
+          DEBUG_PRINTLN("Start -> Go Home");
+          systemState = STATE_GOTO_HOME;
+        }
       }
+    }
   }
   lastStartState = readingStart;
 
-  // --- STOP TASTER (Debounce & Flankenerkennung) ---
+  // --- STOP TASTER ---
   int readingStop = digitalRead(stopTasterGPIO);
-
-  if (readingStop != lastStopState) {
-      lastDebounceStop = millis();
-  }
-
+  if (readingStop != lastStopState) lastDebounceStop = millis();
   if ((millis() - lastDebounceStop) > debounceDelay) {
-      if (readingStop != buttonStateStop) {
-          buttonStateStop = readingStop;
-
-          if (buttonStateStop == HIGH) {
-              DEBUG_PRINTLN("Stop Taste gedrückt");
-              if (systemState != STATE_AT_BASE && fromBeginningToBase == false && systemState != STATE_ERROR) {
-                  DEBUG_PRINTLN("Stop Taste gedrückt -> Go Base");
-                  systemState = STATE_GOTO_BASE;
-              }
-              
-              else if (systemState != STATE_AT_BASE && fromBeginningToBase == true && systemState != STATE_ERROR) {
-                  DEBUG_PRINTLN("Stop Taste (Init) -> Go Home");
-                  systemState = STATE_GOTO_HOME;
-              }
-          }
+    if (readingStop != buttonStateStop) {
+      buttonStateStop = readingStop;
+      if (buttonStateStop == HIGH) {
+        if (systemState != STATE_AT_BASE && !fromBeginningToBase && systemState != STATE_ERROR) {
+          DEBUG_PRINTLN("Stop -> Go Base");
+          systemState = STATE_GOTO_BASE;
+        } else if (systemState != STATE_AT_BASE && fromBeginningToBase && systemState != STATE_ERROR) {
+          DEBUG_PRINTLN("Stop (Init) -> Go Home");
+          systemState = STATE_GOTO_HOME;
+        }
       }
+    }
   }
   lastStopState = readingStop;
 
-  switch(systemState) {
-
+  switch (systemState) {
     case STATE_GOTO_HOME:
-      motorInterval = motorIntervalHome;  
-      GoToHomePosition();       // nur einmal gesendet
+      SetAllMotorIntervals(MOTOR_INTERVAL_HOME_US);
+      GoToHomePosition();
       systemState = STATE_WAIT_FOR_HOME;
       break;
 
     case STATE_WAIT_FOR_HOME:
-      if(CheckIfAtHome()) {     // wartet bis true 
-        if(fromBeginningToBase == false){
+      if (CheckIfAtHome()) {
+        while (Serial.available() > 0) Serial.read();
+        serialBufferIdx = 0;
+        if (!fromBeginningToBase) {
+          SetAllMotorIntervals(MOTOR_INTERVAL_RUNNING_US);
           systemState = STATE_RUNNING;
-        }else{
+        } else {
           systemState = STATE_GOTO_BASE;
-          DEBUG_PRINTLN("STATE_GOTO_BASE");
         }
-        while(Serial.available() > 0) Serial.read(); // Puffer komplett leeren
         fromBeginningToBase = false;
-        Serial.read();
-        motorInterval = motorIntervalRunning;
-        DEBUG_PRINTLN("##############  Home normal State is rechead!  ####################");
+        DEBUG_PRINTLN("Home erreicht!");
       }
       break;
 
     case STATE_RUNNING:
-      motorInterval = motorIntervalRunning;
-      // Serial.println("Waiting!");
-      if(ProcessIncomingDataFromSimTools(rawAxisDataArray, normalizedAxisDataArray)) {
+      if (ProcessIncomingDataFromSimTools(rawAxisDataArray, normalizedAxisDataArray)) {
         CalculateServoAlpha(normalizedAxisDataArray, calculatedRotationMatrix);
         CalculateMotorDirectionAndPosition();
-        for (int i = 0; i < motorCount; i++){
+        UpdateSyncIntervals();
+
+        for (int i = 0; i < motorCount; i++) {
           motorActive[i] = !CheckIfMotorIsAtPosition(i);
-          DEBUG_PRINTLN("Motor state fuer" + String(i) + String(motorActive[i]));
         }
       }
       break;
 
-      case STATE_GOTO_BASE:
-        memcpy(motorTargetPosition, BASE_MOTOR_POSITIONS, sizeof(BASE_MOTOR_POSITIONS));
-        for (int i = 0; i < motorCount; i++){
-          motorActive[i] = true;
-        }
-        CalculateMotorDirectionAndPosition();
-        systemState = STATE_GOING_BASE;
-        break;
-
-      case STATE_GOING_BASE: {
-        bool stillMoving = false;
-        for (int i = 0; i < motorCount; i++){
-            // motorActive[i] = !CheckIfMotorIsAtPosition(i);
-            if(motorActive[i]) stillMoving = true;
-        }
-        if(!stillMoving) {
-            systemState = STATE_AT_BASE; // <--- Zurück in den Ruhemodus
-            DEBUG_PRINTLN("Base erreicht.");
-        }
-        break;
+    case STATE_GOTO_BASE:
+      for (int i = 0; i < motorCount; i++) {
+        motorTargetPosition[i] = BASE_MOTOR_POSITIONS[i];
+        lastValidTarget[i]     = BASE_MOTOR_POSITIONS[i];
       }
-      
-      case STATE_WAITING:
-        break;
-
-      case STATE_ERROR:
-        for (int i = 0; i < motorCount; i++){
-          motorActive[i] = false;
-        }
-        Serial.println("ERROR STATE");
-        break;
-  }
-
-  if(systemState != STATE_ERROR && systemState != STATE_WAITING) UpdatePWM();
-}
-
-// Funktionen
-
-// 1500,2500,50,60,842,4000X 2048,2048,2048,2048,2048,2048X
-
-// Funktion wird dauerhaft aufgerufen und nimmt die Daten entgegen und verarbeitet sie, gibt True zurück wenn etwas empfangen wurde
-bool ProcessIncomingDataFromSimTools(float rawDataArray[], float normalizedDataArray[]){
-  // Überprüft ob Daten im Buffer sind
-  if (Serial.available() > 0){
-    String incomingData = Serial.readStringUntil('X');     // Daten aus Buffer holen
-    // Serial.println(incomingData);
-    // Daten von String zu den einzelnen Werten umwandeln
-    ConvertIncomingDataStringToIntArray(rawDataArray, incomingData);
-
-    // Daten zu ihren bestimmten Zahlenbereichen normalisieren
-    for(int i = 0; i<6; i++){
-      if(i == 0 || i == 1){
-        normalizedDataArray[i] = MapFloat(rawDataArray[i], 0, 4096, -8, 8);               // Surge und Sway
-      }else if(i == 2){
-        normalizedDataArray[i] = MapFloat(rawDataArray[i], 0, 4096, -7, 7);               // Heave
-      }else{
-        normalizedDataArray[i] = MapFloat(rawDataArray[i], 0, 4096, -30, 30) * PI/180.0;  // Roll, Pitch und Yaw
+      CalculateMotorDirectionAndPosition();
+      UpdateSyncIntervals();
+      for (int i = 0; i < motorCount; i++) {
+        motorActive[i] = !CheckIfMotorIsAtPosition(i);
       }
+      systemState = STATE_GOING_BASE;
+      break;
+
+    case STATE_GOING_BASE: {
+      bool stillMoving = false;
+      for (int i = 0; i < motorCount; i++) {
+        motorActive[i] = !CheckIfMotorIsAtPosition(i);
+        if (motorActive[i]) stillMoving = true;
+      }
+      if (!stillMoving) {
+        systemState = STATE_AT_BASE;
+        DEBUG_PRINTLN("Base erreicht.");
+      }
+      break;
     }
-    return true;
+
+    case STATE_AT_BASE:
+    case STATE_WAITING:
+      break;
+
+    case STATE_ERROR:
+      for (int i = 0; i < motorCount; i++) {
+        motorActive[i] = false;
+        pwmState[i]    = false;
+      }
+      break;
   }
-  return false;
+
+  if (systemState != STATE_ERROR && systemState != STATE_WAITING) {
+    UpdatePWM();
+  }
 }
 
+void SetAllMotorIntervals(unsigned long intervalUs) {
+  for (int i = 0; i < motorCount; i++) {
+    currentMotorIntervalUs[i] = intervalUs;
+  }
+}
 
-// Die Funktion extrahiert die Zahlenwerte die in dem Daten String sind und verpackt sie uns in einen Array den wir dann nutzen können
-void ConvertIncomingDataStringToIntArray(float axisData[], const String& inputData){
+void UpdateSyncIntervals() {
+  float maxDelta = 0.0f;
+  float deltas[motorCount];
+
+  for (int i = 0; i < motorCount; i++) {
+    deltas[i] = fabsf(motorTargetPosition[i] - motorCurrentPosition[i]);
+    if (deltas[i] > maxDelta) {
+      maxDelta = deltas[i];
+    }
+  }
+
+  for (int i = 0; i < motorCount; i++) {
+    if (deltas[i] > MOTOR_RAD_OFFSET_TOLERANCE && maxDelta > 0.001f) {
+      unsigned long scaled = (unsigned long)(MOTOR_INTERVAL_RUNNING_US * (maxDelta / deltas[i]));
+      currentMotorIntervalUs[i] = (scaled > MAX_SYNC_INTERVAL_US) ? MAX_SYNC_INTERVAL_US : scaled;
+    } else {
+      currentMotorIntervalUs[i] = MOTOR_INTERVAL_RUNNING_US;
+    }
+  }
+}
+
+// Nicht-blockierendes Auslesen des neuesten SimTools-Pakets
+bool ProcessIncomingDataFromSimTools(float rawDataArray[], float normalizedDataArray[]) {
+  bool newPacketReceived = false;
+
+  // Alle verfügbaren Bytes lesen, sodass immer das aktuellste Paket ausgewertet wird (kein Buffer-Lag)
+  while (Serial.available() > 0) {
+    char c = (char)Serial.read();
+    if (c == 'X') {
+      serialBuffer[serialBufferIdx] = '\0';
+      if (serialBufferIdx > 0) {
+        ParsePacketToFloatArray(rawDataArray, serialBuffer);
+        newPacketReceived = true;
+      }
+      serialBufferIdx = 0;
+    } else if (serialBufferIdx < sizeof(serialBuffer) - 1) {
+      serialBuffer[serialBufferIdx++] = c;
+    } else {
+      serialBufferIdx = 0; // Überlauf-Schutz
+    }
+  }
+
+  if (!newPacketReceived) return false;
+
+  // --- Korrektes Mapping auf das Geometrie-Koordinatensystem (X=Rechts, Y=Vorne, Z=Oben) ---
+  // Axis 1 (Surge: Vor/Zurück) -> Y-Achse [1]
+  normalizedDataArray[1] = MapFloat(rawDataArray[0], 0.0f, 4095.0f, -8.0f, 8.0f);
+
+  // Axis 2 (Sway: Rechts/Links) -> X-Achse [0]
+  normalizedDataArray[0] = MapFloat(rawDataArray[1], 0.0f, 4095.0f, -8.0f, 8.0f);
+
+  // Axis 3 (Heave: Oben/Unten) -> Z-Achse [2]
+  normalizedDataArray[2] = MapFloat(rawDataArray[2], 0.0f, 4095.0f, -7.0f, 7.0f);
+
+  // Axis 4 (Roll: Drehung um Längsachse Y) -> [3]
+  normalizedDataArray[3] = MapFloat(rawDataArray[3], 0.0f, 4095.0f, -20.0f, 20.0f) * PI / 180.0f;
+
+  // Axis 5 (Pitch: Drehung um Querachse X) -> [4]
+  normalizedDataArray[4] = MapFloat(rawDataArray[4], 0.0f, 4095.0f, -20.0f, 20.0f) * PI / 180.0f;
+
+  // Axis 6 (Yaw: Drehung um Hochachse Z) -> [5]
+  normalizedDataArray[5] = MapFloat(rawDataArray[5], 0.0f, 4095.0f, -20.0f, 20.0f) * PI / 180.0f;
+
+  return true;
+}
+
+void ParsePacketToFloatArray(float axisData[], const char* packet) {
   int axisIndex = 0;
-  int strLength = inputData.length();
-  String currentValue = ""; 
+  const char* ptr = packet;
 
-  for(int i = 0; i < strLength; i++){
-    char c = inputData.charAt(i);
-
-    // Wenn das Zeichen eine Zahl, ein Punkt oder ein Minus ist, sammeln
-    if(isDigit(c) || c == '.' || c == '-'){
-      currentValue += c;
-    } 
-    // Wenn ein Komma kommt oder wir am Ende des Strings ('X' oder String-Ende) sind
-    if (c == ',' || i == strLength - 1) {
-      if(currentValue.length() > 0 && axisIndex < 6){
-        axisData[axisIndex] = currentValue.toFloat();
-        axisIndex++;
-        currentValue = ""; // String leeren für die nächste Zahl
-      }
+  while (*ptr != '\0' && axisIndex < 6) {
+    if ((*ptr >= '0' && *ptr <= '9') || *ptr == '-' || *ptr == '.') {
+      char* endPtr;
+      axisData[axisIndex++] = strtof(ptr, &endPtr);
+      ptr = endPtr;
+    } else {
+      ptr++;
     }
   }
-
-  // Wichtig: Falls SimTools weniger als 6 Achsen schickt, 
-  // füllen wir den Rest mit dem Mittelwert (2047) auf, damit nichts crasht.
-  while(axisIndex < 6){
-    axisData[axisIndex] = 2047.0; 
-    axisIndex++;
+  while (axisIndex < 6) {
+    axisData[axisIndex++] = 2048.0f;
   }
 }
 
-// Diese Funktion skaliert einen Wert von einem Eingabebereich in einen Zielbereich.
-float MapFloat(double inputValue, double inputMin, double inputMax, double outputMin, double outputMax) {
-    
-    // Schritt 1: Berechne die Position des Eingabewerts im Verhältnis zum Eingabebereich (zwischen 0 und 1)
-    double normalized = (inputValue - inputMin) / (inputMax - inputMin);
-
-    // Schritt 2: Skaliere diesen Wert auf die Größe des Ausgabebereichs
-    double scaled = normalized * (outputMax - outputMin);
-
-    // Schritt 3: Verschiebe den Wert in den gewünschten Ausgabebereich
-    double mappedValue = scaled + outputMin;
-
-    // Ergebnis zurückgeben als float
-    return (float)mappedValue;
+float MapFloat(float inputValue, float inputMin, float inputMax, float outputMin, float outputMax) {
+  return outputMin + ((inputValue - inputMin) / (inputMax - inputMin)) * (outputMax - outputMin);
 }
 
-void CalculateServoAlpha(float normalizedDataArray[], float rotationMatrix[3][3]){
-  CalculateRotationMatrix(normalizedAxisDataArray, calculatedRotationMatrix);
+// Rotationsmatrix passend zum Geometrie-Koordinatensystem (X=Rechts, Y=Vorne, Z=Oben):
+// Roll (phi) dreht um die Y-Achse (Vorne), Pitch (theta) dreht um die X-Achse (Rechts), Yaw (psi) dreht um Z
+void CalculateRotationMatrix(float normalizedDataArray[], float rotationMatrix[3][3]) {
+  float roll  = normalizedDataArray[3]; // Drehung um Y
+  float pitch = normalizedDataArray[4]; // Drehung um X
+  float yaw   = normalizedDataArray[5]; // Drehung um Z
 
-  float servoAlpha = 0.0f;
+  float cy = cosf(yaw),   sy = sinf(yaw);
+  float cp = cosf(pitch), sp = sinf(pitch);
+  float cr = cosf(roll),  sr = sinf(roll);
 
-  for (int i = 0; i < 6; i++){
-    
-    // ######### Öfter verwendete in Berechnungen #########
+  // R = Rz(yaw) * Rx(pitch) * Ry(roll)
+  rotationMatrix[0][0] = cy * cr - sy * sp * sr;
+  rotationMatrix[0][1] = -sy * cp;
+  rotationMatrix[0][2] = cy * sr + sy * sp * cp;
 
-    float segmentLength = CalculateSegmentLength(calculatedRotationMatrix, i);
-    float cosBeta = cos(SERVO_BETA[i] * PI / 180);
-    float sinBeta = sin(SERVO_BETA[i] * PI / 180);
-    float _2a = (2 * SERVOARM_LENGHT);
+  rotationMatrix[1][0] = sy * cr + cy * sp * sr;
+  rotationMatrix[1][1] = cy * cp;
+  rotationMatrix[1][2] = sy * sr - cy * sp * cr;
 
-    float dx = PLATFORM_JOINT_COORDINATES[i][0] - BASE_SERVO_COORDINATES[i][0];
-    float dy = PLATFORM_JOINT_COORDINATES[i][1] - BASE_SERVO_COORDINATES[i][1];
-    float dz = PLATFORM_JOINT_COORDINATES[i][2] - BASE_SERVO_COORDINATES[i][2];
+  rotationMatrix[2][0] = -cp * sr;
+  rotationMatrix[2][1] = sp;
+  rotationMatrix[2][2] = cp * cr;
+}
+
+void CalculateServoAlpha(float normalizedDataArray[], float rotationMatrix[3][3]) {
+  CalculateRotationMatrix(normalizedDataArray, rotationMatrix);
+  const float _2a = 2.0f * SERVOARM_LENGHT;
+  const float rodLenSqDiff = (SERVOARM_ARM_LENGHT * SERVOARM_ARM_LENGHT) - (SERVOARM_LENGHT * SERVOARM_LENGHT);
+
+  for (int i = 0; i < 6; i++) {
+    // Für gespiegelte Motoren zeigt der Hebel in die entgegengesetzte Tangentialrichtung (+180°)
+    float betaRad = SERVO_BETA[i] * PI / 180.0f;
+    if (oddMotor[i]) {
+      betaRad += PI; // 180° Drehung für die gegensinnig montierten Motoren
+    }
+    float cosBeta = cosf(betaRad);
+    float sinBeta = sinf(betaRad);
+
+    // Transformierter Plattformpunkt (Z-Koordinate der Plattform ist 0)
+    float platX = PLATFORM_TO_BASE_DISPLACMENT[0] + normalizedDataArray[0]
+                + rotationMatrix[0][0] * PLATFORM_JOINT_COORDINATES[i][0]
+                + rotationMatrix[0][1] * PLATFORM_JOINT_COORDINATES[i][1];
+    float platY = PLATFORM_TO_BASE_DISPLACMENT[1] + normalizedDataArray[1]
+                + rotationMatrix[1][0] * PLATFORM_JOINT_COORDINATES[i][0]
+                + rotationMatrix[1][1] * PLATFORM_JOINT_COORDINATES[i][1];
+    float platZ = PLATFORM_TO_BASE_DISPLACMENT[2] + normalizedDataArray[2]
+                + rotationMatrix[2][0] * PLATFORM_JOINT_COORDINATES[i][0]
+                + rotationMatrix[2][1] * PLATFORM_JOINT_COORDINATES[i][1];
+
+    float dx = platX - BASE_SERVO_COORDINATES[i][0];
+    float dy = platY - BASE_SERVO_COORDINATES[i][1];
+    float dz = platZ - BASE_SERVO_COORDINATES[i][2];
+
+    float segmentLengthSq = dx * dx + dy * dy + dz * dz;
 
     float ax = _2a * dz;
-    float ay = _2a * (cosBeta * dx + sinBeta * dy);  // oft benutzter Term
+    float ay = _2a * (cosBeta * dx + sinBeta * dy);
+    float r  = sqrtf(ax * ax + ay * ay);
 
-    float r2 = ax*ax + ay*ay;      // ersetzt pow() + sqrt später
-    float r = sqrt(r2);
-
-    // ######### Berechnung #########
-
-    float num = segmentLength*segmentLength 
-            - (SERVOARM_ARM_LENGHT*SERVOARM_ARM_LENGHT 
-            - SERVOARM_LENGHT*SERVOARM_LENGHT);
-
-    float x = num / r;
-    x = constrain(x, -1.0, 1.0);
-    float asinTerm = asin(x);
-
-    // atan-Term
-    float atanTerm = atan2(ay, ax);
-
-    servoAlpha = asinTerm - atanTerm;
-
-    if (isnan(servoAlpha)) {
-      DEBUG_PRINTLN("FEHLER: Zielposition mathematisch nicht erreichbar!");
-      systemState = STATE_ERROR; 
-      continue; 
+    if (r < 0.0001f) {
+      systemState = STATE_ERROR;
+      return;
     }
+
+    float x = (segmentLengthSq - rodLenSqDiff) / r;
+
+    // Erreichbarkeitsprüfung VOR dem Clamping
+    if (x < -1.05f || x > 1.05f) {
+      DEBUG_PRINTLN("WARNUNG: Zielposition ausserhalb Arbeitsraum auf Motor " + String(i));
+    }
+    x = constrain(x, -1.0f, 1.0f);
+
+    // Lokaler Winkel relativ zur Horizontalen (-PI/2 bis +PI/2, wobei +PI/2 = Oben/Home)
+    float servoAlpha = asinf(x) - atan2f(ay, ax);
 
     float diff = servoAlpha - lastValidTarget[i];
-
-    if (abs(diff) > MAX_STEP_CHANGE) {
-      servoAlpha = lastValidTarget[i] + (diff > 0 ? MAX_STEP_CHANGE : -MAX_STEP_CHANGE);
+    if (fabsf(diff) > MAX_STEP_CHANGE) {
+      servoAlpha = lastValidTarget[i] + (diff > 0.0f ? MAX_STEP_CHANGE : -MAX_STEP_CHANGE);
     }
-    lastValidTarget[i] = servoAlpha;
-
+    lastValidTarget[i]     = servoAlpha;
     motorTargetPosition[i] = servoAlpha;
-
-    DEBUG_PRINT(String(servoAlpha) + ", ");
   }
-}
-
-// Berechnet die Rotationmatrix aus den gegebenen Werten
-void CalculateRotationMatrix(float normalizedDataArray[], float rotationMatrix[3][3]) {
-  float psi = normalizedDataArray[3];     // Roll
-  float theta = normalizedDataArray[4];   // Pitch
-  float phi = normalizedDataArray[5];     // Yaw
-  
-  
-  // Berechnung der Rotationmatrix
-/*  rotationMatrix = {
-    {cos(psi)*cos(theta), (-sin(psi)*cos(phi)) + (cos(psi)*sin(theta)*sin(phi)), (sin(psi)*sin(phi)) + (cos(psi)*sin(theta)*cos(phi))},
-    {sin(psi)*cos(theta), (cos(psi)*cos(phi)) + (sin(psi)*sin(theta)*sin(phi)), (-cos(psi)*sin(phi)) + (sin(psi)*sin(theta)*cos(phi))},
-    {-sin(theta),         cos(theta)*sin(phi),                                  cos(theta)*cos(phi)}
-    };*/
-
-  rotationMatrix[0][0] = cos(psi) * cos(theta);
-  rotationMatrix[0][1] = (-sin(psi) * cos(phi)) + (cos(psi) * sin(theta) * sin(phi));
-  rotationMatrix[0][2] = (sin(psi) * sin(phi)) + (cos(psi) * sin(theta) * cos(phi));
-
-  rotationMatrix[1][0] = sin(psi) * cos(theta);
-  rotationMatrix[1][1] = (cos(psi) * cos(phi)) + (sin(psi) * sin(theta) * sin(phi));
-  rotationMatrix[1][2] = (-cos(psi) * sin(phi)) + (sin(psi) * sin(theta) * cos(phi));
-
-  rotationMatrix[2][0] = -sin(theta);
-  rotationMatrix[2][1] = cos(theta) * sin(phi);
-  rotationMatrix[2][2] = cos(theta) * cos(phi);
-}
-
-// Berechnet die Segment Länge für den i-ten Servo
-float CalculateSegmentLength(float rotationMatrix[3][3], int index){
-  
-  // Erstellt platformJoint Vectoren nach den realen Abmessungen, z auf Null damit das von der Mitte der Platform ausgeht nicht von der Base
-  float platformJoints[3] = {
-    PLATFORM_JOINT_COORDINATES[index][0],
-    PLATFORM_JOINT_COORDINATES[index][1],
-    0
-  };
-  
-  // Multipliziert die Rotationsmatrix mit dem Verbingungs Punkt an der Platform
-  float tempPoint[3] = {0,0,0};
-
-  for(int i = 0; i<3; i++){
-    for(int j = 0; j<3; j++){
-      tempPoint[i] += rotationMatrix[i][j] * platformJoints[j];
-    }
-  }
-
-  // Berechnung von dem Vector segmentLenght
-  float segmentLength[3] = {0,0,0};
-
-  // Berechnet den T Vector der das Displacment von der der Mitte der Base zur der Mitte der Platform wieder gibt.
-  float translationVector[3] = {
-    PLATFORM_TO_BASE_DISPLACMENT[0] + normalizedAxisDataArray[0], // Surge
-    PLATFORM_TO_BASE_DISPLACMENT[1] + normalizedAxisDataArray[1], // Sway
-    PLATFORM_TO_BASE_DISPLACMENT[2] + normalizedAxisDataArray[2]  // Heave
-  };
-
-  for (int i = 0; i < 3; i++) {
-    segmentLength[i] = translationVector[i] + tempPoint[i] - BASE_SERVO_COORDINATES[index][i];
-  }
-
-  // Berechnet Betrag von dem Vector
-  return sqrt(
-    pow(segmentLength[0], 2) +
-    pow(segmentLength[1], 2) +
-    pow(segmentLength[2], 2)
-  );
 }
 
 void UpdatePWM() {
-  unsigned long now = millis();
+  unsigned long nowUs = micros();
+  bool portChanged = false;
 
   for (int i = 0; i < motorCount; i++) {
     if (!motorActive[i]) {
-      // Motor deaktiviert → ausschalten
-      mcp.digitalWrite(pwmPins[i], LOW);
+      if (pwmState[i]) {
+        pwmState[i] = false;
+        portChanged = true;
+      }
       continue;
     }
 
-    /*if (digitalRead(inductionSensorPins[i]) == LOW && systemState == STATE_RUNNING) {
-        motorActive[i] = false;
-        DEBUG_PRINTLN("NOT-HALT: Endschalter Motor " + String(i));
-        systemState = STATE_ERROR;
-        continue;
-    }*/
-
-    if (now - lastToggle[i] >= motorInterval) {
-      lastToggle[i] = now;
+    if (nowUs - lastToggleUs[i] >= currentMotorIntervalUs[i]) {
+      lastToggleUs[i] = nowUs;
       pwmState[i] = !pwmState[i];
-      mcp.digitalWrite(pwmPins[i], pwmState[i]);
+      portChanged = true;
 
-      // Richtung setzen
-      mcp.digitalWrite(directionPins[i], motorDirection[i]);
-
-      // Rad hinzufügen zu aktueller Position
-      if(pwmState[i] == HIGH){
-        if(systemState == STATE_RUNNING || systemState == STATE_GOING_BASE){
-          //DEBUG_PRINTLN("Before Motor" + String(i) + " Direction:" + String(motorDirection[i]) + " Target:" + String(motorTargetPosition[i]) + " Current" + String(motorCurrentPosition[i]));
+      if (pwmState[i]) { // Steigende Flanke zählt den Schritt
+        if (systemState == STATE_RUNNING || systemState == STATE_GOING_BASE) {
           motorCurrentPosition[i] += motorDirection[i] ? +RAD_PER_SIGNAL : -RAD_PER_SIGNAL;
-          DEBUG_PRINTLN("After Motor" + String(i) + " Direction:" + String(motorDirection[i]) + " Target:" + String(motorTargetPosition[i]) + " Current" + String(motorCurrentPosition[i]));
-          motorActive[i] = !CheckIfMotorIsAtPosition(i);
-          //DEBUG_PRINTLN("Set Motor Line 375: " + String(motorActive[i]) + String(i));
+          if (CheckIfMotorIsAtPosition(i)) {
+            motorActive[i] = false;
+          }
         }
       }
-    } 
+    }
+  }
+
+  // Alle 16 Pins (DIR + STEP) synchron über SPI schreiben (DIR liegt immer vor/mit STEP an)
+  if (portChanged) {
+    uint16_t gpioState = 0;
+    for (int i = 0; i < motorCount; i++) {
+      if (motorDirection[i]) {
+        gpioState |= (1U << directionPins[i]);
+      }
+    }
+    // Zuerst DIR-Bits sicherstellen, dann STEP-Bits setzen
+    for (int i = 0; i < motorCount; i++) {
+      if (pwmState[i] && motorActive[i]) {
+        gpioState |= (1U << pwmPins[i]);
+      }
+    }
+    mcp.writeGPIOAB(gpioState);
   }
 }
 
-void GoToHomePosition(){
-  tryingToReachHome = true;
-
-  for (int i = 0; i < motorCount; i++){
+void GoToHomePosition() {
+  for (int i = 0; i < motorCount; i++) {
     motorActive[i] = true;
-    
-    if(oddMotor[i]){
-      motorDirection[i] = 1;
-      motorCurrentPosition[i] = PI / 2 + RAD_BEFORE_IND_SENSOR;
+    pwmState[i]    = false;
+
+    if (oddMotor[i]) {
+      motorDirection[i]       = 1;
+      motorCurrentPosition[i] = (PI / 2.0f) + RAD_BEFORE_IND_SENSOR;
     } else {
-      motorDirection[i] = 0;
-      motorCurrentPosition[i] = PI / 2 - RAD_BEFORE_IND_SENSOR;
+      motorDirection[i]       = 0;
+      motorCurrentPosition[i] = (PI / 2.0f) - RAD_BEFORE_IND_SENSOR;
     }
   }
+  // Richtungs-Pins vorab an den Treibern anlegen
+  uint16_t dirMask = 0;
+  for (int i = 0; i < motorCount; i++) {
+    if (motorDirection[i]) dirMask |= (1U << directionPins[i]);
+  }
+  mcp.writeGPIOAB(dirMask);
 }
 
 bool CheckIfAtHome() {
   bool allAtHome = true;
 
-  for(int i = 0; i < motorCount; i++) {
-    if(!motorActive[i]) continue;
+  for (int i = 0; i < motorCount; i++) {
+    if (!motorActive[i]) continue;
 
-    // Beispiel: Wenn Induktivsensor ausgelöst hat → HOME erreicht
-    if(digitalRead(inductionSensorPins[i])) {
-      allAtHome = false;      // Noch nicht am Home-Punkt
+    if (digitalRead(inductionSensorPins[i])) {
+      allAtHome = false;
     } else {
-      motorActive[i] = false; // Motor stoppen
+      motorActive[i] = false;
+      pwmState[i]    = false;
     }
   }
-
   return allAtHome;
 }
 
 void CalculateMotorDirectionAndPosition() {
   for (int i = 0; i < motorCount; i++) {
-
     float target = motorTargetPosition[i];
 
-    // Nicht-odd Motoren drehen von der negativen X-Achse aus
+    // Da oddMotor bereits in CalculateServoAlpha über betaRad + PI berücksichtigt wurde,
+    // ist target für alle Motoren einheitlich im lokalen Winkelbereich (~0 rad = horizontal, PI/2 = oben).
+    // Für !oddMotor transformieren wir lediglich in das Zähl-Koordinatensystem des Encoders/Steppers:
     if (!oddMotor[i]) {
       target = PI - target;
       motorTargetPosition[i] = target;
     }
-    // DEBUG_PRINTLN("Motor" + String(i) + " Target:" + String(target) + " Current" + String(motorCurrentPosition[i]));
-    // Delta berechnen — je nach Motor-Typ dreht er „umgekehrt“
-    float delta;
-    if(oddMotor[i]){
-      delta = motorCurrentPosition[i] - target; 
-      
-      if(delta<0){ 
-        motorDirection[i] = 1; 
-      }else{ 
-        motorDirection[i] = 0; } 
-    }else{ 
-      delta = target - motorCurrentPosition[i]; 
-        
-      if(delta<0){ 
-        motorDirection[i] = 0; 
-      }else{ 
-        motorDirection[i] = 1; 
-      }
+
+    if (motorCurrentPosition[i] < target) {
+      motorDirection[i] = 1;
+    } else {
+      motorDirection[i] = 0;
     }
   }
 }
 
 bool CheckIfMotorIsAtPosition(int index) {
-    return fabs(motorCurrentPosition[index] - motorTargetPosition[index]) <= MOTOR_RAD_OFFSET_TOLERANCE;
+  return fabsf(motorCurrentPosition[index] - motorTargetPosition[index]) <= MOTOR_RAD_OFFSET_TOLERANCE;
 }
