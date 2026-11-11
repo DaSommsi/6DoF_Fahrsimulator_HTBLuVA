@@ -2,15 +2,20 @@
 #include <math.h>
 
 /**
- * Initializes motor state arrays to safe default values.
+ * Initializes motor state arrays and default speeds/positions.
  */
-MotorController::MotorController() {
+MotorController::MotorController()
+    : _runningIntervalUs(MOTOR_INTERVAL_RUNNING_US),
+      _transitIntervalUs(MOTOR_INTERVAL_TRANSIT_US),
+      _homeIntervalUs(MOTOR_INTERVAL_HOME_US) {
   for (int i = 0; i < MOTOR_COUNT; i++) {
     _motorActive[i]        = false;
     _motorDirection[i]     = 0;
     _pwmState[i]           = false;
     _lastToggleUs[i]       = 0UL;
-    _currentIntervalUs[i]  = MOTOR_INTERVAL_HOME_US;
+    _currentIntervalUs[i]  = _homeIntervalUs;
+    _normalPositionsRad[i] = NORMAL_MOTOR_POSITIONS[i];
+    _basePositionsRad[i]   = BASE_MOTOR_POSITIONS[i];
     _currentPositionRad[i] = 0.0f;
     _targetPositionRad[i]  = NORMAL_MOTOR_POSITIONS[i];
     _lastValidTargetRad[i] = NORMAL_MOTOR_POSITIONS[i];
@@ -34,7 +39,7 @@ bool MotorController::begin() {
   }
 
   _mcp.writeGPIOAB(0x0000);
-  setAllIntervals(MOTOR_INTERVAL_HOME_US);
+  setAllIntervals(_homeIntervalUs);
   return true;
 }
 
@@ -54,7 +59,7 @@ void MotorController::emergencyStop() {
  * Prepares all 6 motors to drive upwards towards the inductive home sensors.
  */
 void MotorController::startHoming() {
-  setAllIntervals(MOTOR_INTERVAL_HOME_US);
+  setAllIntervals(_homeIntervalUs);
 
   uint16_t dirMask = 0;
 
@@ -76,7 +81,6 @@ void MotorController::startHoming() {
     }
   }
 
-  // Apply direction bits before the first step pulse
   _mcp.writeGPIOAB(dirMask);
 }
 
@@ -112,6 +116,20 @@ bool MotorController::checkHomingComplete() {
   }
 
   return allAtHome;
+}
+
+/**
+ * Drives all 6 motors to the configured Normal position at transit speed.
+ */
+void MotorController::moveToNormalPosition() {
+  setFixedTargets(_normalPositionsRad, _transitIntervalUs);
+}
+
+/**
+ * Drives all 6 motors to the configured Base (entry/exit) position at transit speed.
+ */
+void MotorController::moveToBasePosition() {
+  setFixedTargets(_basePositionsRad, _transitIntervalUs);
 }
 
 /**
@@ -151,6 +169,35 @@ void MotorController::setDynamicTargets(const float localAnglesRad[MOTOR_COUNT])
 }
 
 /**
+ * Updates step intervals live from the PC GUI (clamped to safe microsecond bounds).
+ */
+void MotorController::setSpeedConfig(unsigned long runningUs, unsigned long transitUs, unsigned long homeUs) {
+  _runningIntervalUs = constrain(runningUs, 1000UL, 30000UL);
+  _transitIntervalUs = constrain(transitUs, 1200UL, 30000UL);
+  _homeIntervalUs    = constrain(homeUs,    2000UL, 30000UL);
+}
+
+/**
+ * Updates the Normal and Base (entry/exit) positions live from the PC GUI.
+ */
+void MotorController::setPositionConfig(float normalAngleRad, float baseAngleRad) {
+  float safeNormal = constrain(normalAngleRad, MIN_SAFE_ANGLE_RAD, MAX_SAFE_ANGLE_RAD);
+  float safeBase   = constrain(baseAngleRad,   MIN_SAFE_ANGLE_RAD, MAX_SAFE_ANGLE_RAD);
+
+  for (int i = 0; i < MOTOR_COUNT; i++) {
+    _normalPositionsRad[i] = safeNormal;
+    _basePositionsRad[i]   = safeBase;
+  }
+}
+
+/**
+ * Applies the configured running interval to all 6 motors.
+ */
+void MotorController::activateRunningSpeed() {
+  setAllIntervals(_runningIntervalUs);
+}
+
+/**
  * Checks whether any motor is still actively moving towards its target.
  */
 bool MotorController::isAnyMotorMoving() const {
@@ -169,6 +216,28 @@ bool MotorController::isAnyMotorMoving() const {
 void MotorController::setAllIntervals(unsigned long intervalUs) {
   for (int i = 0; i < MOTOR_COUNT; i++) {
     _currentIntervalUs[i] = intervalUs;
+  }
+}
+
+/**
+ * Converts internal encoder positions back into local servo angles (0.0 = horizontal).
+ */
+void MotorController::getLocalPositionsRad(float outLocalAnglesRad[MOTOR_COUNT]) const {
+  for (int i = 0; i < MOTOR_COUNT; i++) {
+    if (ODD_MOTOR[i]) {
+      outLocalAnglesRad[i] = _currentPositionRad[i];
+    } else {
+      outLocalAnglesRad[i] = PI - _currentPositionRad[i];
+    }
+  }
+}
+
+/**
+ * Reads the 6 inductive home sensors directly from ESP32 GPIO pins (active LOW).
+ */
+void MotorController::getSensorStates(bool outSensorStates[MOTOR_COUNT]) const {
+  for (int i = 0; i < MOTOR_COUNT; i++) {
+    outSensorStates[i] = (digitalRead(INDUCTION_SENSOR_PINS[i]) == LOW);
   }
 }
 
@@ -234,7 +303,6 @@ void MotorController::calculateDirectionAndTarget() {
     _motorDirection[i] = (_currentPositionRad[i] < target) ? 1 : 0;
   }
 
-  // Pre-write DIR signals before the next STEP edge to respect optocoupler setup time
   writePortState();
 }
 
@@ -254,10 +322,10 @@ void MotorController::updateSyncIntervals() {
 
   for (int i = 0; i < MOTOR_COUNT; i++) {
     if (deltas[i] > MOTOR_RAD_OFFSET_TOLERANCE && maxDelta > 0.001f) {
-      unsigned long scaled  = static_cast<unsigned long>(MOTOR_INTERVAL_RUNNING_US * (maxDelta / deltas[i]));
+      unsigned long scaled  = static_cast<unsigned long>(_runningIntervalUs * (maxDelta / deltas[i]));
       _currentIntervalUs[i] = (scaled > MAX_SYNC_INTERVAL_US) ? MAX_SYNC_INTERVAL_US : scaled;
     } else {
-      _currentIntervalUs[i] = MOTOR_INTERVAL_RUNNING_US;
+      _currentIntervalUs[i] = _runningIntervalUs;
     }
   }
 }

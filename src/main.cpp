@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <stdio.h>
 #include "Config.h"
 #include "MotorController.h"
 #include "SerialProtocol.h"
@@ -6,7 +7,8 @@
 MotorController motorController;
 SerialProtocol serialProtocol;
 
-SystemState systemState = STATE_WAITING;
+SystemState systemState     = STATE_WAITING;
+SystemState lastStatusState = STATE_WAITING;
 
 bool isHomed           = false;
 bool goToBaseAfterHome = false;
@@ -15,13 +17,16 @@ volatile bool eStopInterruptTriggered = false;
 
 unsigned long lastDebounceStart = 0UL;
 unsigned long lastDebounceStop  = 0UL;
+unsigned long lastStatusSentMs  = 0UL;
+
+static constexpr unsigned long STATUS_REPORT_INTERVAL_MS = 250UL;
 
 bool lastStartState  = HIGH;
 bool lastStopState   = HIGH;
 int buttonStateStart = HIGH;
 int buttonStateStop  = HIGH;
 
-float incomingTargetAnglesRad[MOTOR_COUNT] = {0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f};
+SerialCommandEvents serialEvents;
 
 /**
  * Hardware interrupt handler for immediate E-Stop detection.
@@ -30,6 +35,57 @@ void IRAM_ATTR onEStopInterrupt() {
   if (digitalRead(E_STOP_GPIO) == HIGH) {
     eStopInterruptTriggered = true;
   }
+}
+
+/**
+ * Emits a non-blocking status telemetry line to the PC GUI if UART TX buffer space is available.
+ * Format: STAT:<state>,<homed>,<estop>,<s0..s5>,<m0>,<m1>,<m2>,<m3>,<m4>,<m5>
+ */
+void sendStatusTelemetry(bool forceSend) {
+  unsigned long nowMs = millis();
+  bool stateChanged   = (systemState != lastStatusState);
+
+  if (!forceSend && !stateChanged && (nowMs - lastStatusSentMs < STATUS_REPORT_INTERVAL_MS)) {
+    return;
+  }
+
+  if (Serial.availableForWrite() < 80) {
+    return;
+  }
+
+  lastStatusSentMs = nowMs;
+  lastStatusState  = systemState;
+
+  bool sensorStates[MOTOR_COUNT];
+  float localAnglesRad[MOTOR_COUNT];
+
+  motorController.getSensorStates(sensorStates);
+  motorController.getLocalPositionsRad(localAnglesRad);
+
+  int eStopActive = (digitalRead(E_STOP_GPIO) == HIGH) ? 1 : 0;
+
+  char statusLine[112];
+  snprintf(
+      statusLine,
+      sizeof(statusLine),
+      "STAT:%d,%d,%d,%d%d%d%d%d%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f",
+      static_cast<int>(systemState),
+      isHomed ? 1 : 0,
+      eStopActive,
+      sensorStates[0] ? 1 : 0,
+      sensorStates[1] ? 1 : 0,
+      sensorStates[2] ? 1 : 0,
+      sensorStates[3] ? 1 : 0,
+      sensorStates[4] ? 1 : 0,
+      sensorStates[5] ? 1 : 0,
+      localAnglesRad[0],
+      localAnglesRad[1],
+      localAnglesRad[2],
+      localAnglesRad[3],
+      localAnglesRad[4],
+      localAnglesRad[5]);
+
+  Serial.println(statusLine);
 }
 
 /**
@@ -45,12 +101,55 @@ bool handleEmergencyStop() {
       systemState       = STATE_ERROR;
       isHomed           = false;
       goToBaseAfterHome = false;
+      sendStatusTelemetry(true);
+    } else {
+      sendStatusTelemetry(false);
     }
 
     return true;
   }
 
   return false;
+}
+
+/**
+ * Executes the Start action (triggered either by hardware Start button or GUI command).
+ */
+void triggerStartAction() {
+  if (digitalRead(E_STOP_GPIO) == HIGH) {
+    return;
+  }
+
+  if (systemState == STATE_WAITING ||
+      systemState == STATE_AT_BASE ||
+      systemState == STATE_GOING_BASE ||
+      systemState == STATE_ERROR) {
+    DEBUG_PRINTLN("Start -> Go Home -> Normal -> Running");
+    goToBaseAfterHome = false;
+    systemState       = STATE_GOTO_HOME;
+  } else if (systemState == STATE_WAIT_FOR_HOME) {
+    goToBaseAfterHome = false;
+  }
+}
+
+/**
+ * Executes the Stop action (triggered either by hardware Stop button or GUI command).
+ */
+void triggerStopAction() {
+  if (digitalRead(E_STOP_GPIO) == HIGH) {
+    return;
+  }
+
+  if (!isHomed || systemState == STATE_WAIT_FOR_HOME || systemState == STATE_GOTO_HOME) {
+    DEBUG_PRINTLN("Stop -> Erst Nullen, dann ganz runter (Einstieg)");
+    goToBaseAfterHome = true;
+    if (systemState != STATE_WAIT_FOR_HOME) {
+      systemState = STATE_GOTO_HOME;
+    }
+  } else if (systemState != STATE_AT_BASE && systemState != STATE_GOING_BASE) {
+    DEBUG_PRINTLN("Stop -> Fahre ganz runter zum Einsteigen (Base)");
+    systemState = STATE_GOTO_BASE;
+  }
 }
 
 /**
@@ -68,16 +167,7 @@ void handleStartButton() {
       buttonStateStart = readingStart;
 
       if (buttonStateStart == LOW) {
-        if (systemState == STATE_WAITING ||
-            systemState == STATE_AT_BASE ||
-            systemState == STATE_GOING_BASE ||
-            (systemState == STATE_ERROR && digitalRead(E_STOP_GPIO) == LOW)) {
-          DEBUG_PRINTLN("Start -> Go Home -> Normal -> Running");
-          goToBaseAfterHome = false;
-          systemState       = STATE_GOTO_HOME;
-        } else if (systemState == STATE_WAIT_FOR_HOME) {
-          goToBaseAfterHome = false;
-        }
+        triggerStartAction();
       }
     }
   }
@@ -100,23 +190,48 @@ void handleStopButton() {
       buttonStateStop = readingStop;
 
       if (buttonStateStop == HIGH) {
-        if (systemState != STATE_ERROR || digitalRead(E_STOP_GPIO) == LOW) {
-          if (!isHomed || systemState == STATE_WAIT_FOR_HOME || systemState == STATE_GOTO_HOME) {
-            DEBUG_PRINTLN("Stop -> Erst Nullen, dann ganz runter (Einstieg)");
-            goToBaseAfterHome = true;
-            if (systemState != STATE_WAIT_FOR_HOME) {
-              systemState = STATE_GOTO_HOME;
-            }
-          } else if (systemState != STATE_AT_BASE && systemState != STATE_GOING_BASE) {
-            DEBUG_PRINTLN("Stop -> Fahre ganz runter zum Einsteigen (Base)");
-            systemState = STATE_GOTO_BASE;
-          }
-        }
+        triggerStopAction();
       }
     }
   }
 
   lastStopState = readingStop;
+}
+
+/**
+ * Polls incoming serial commands for live config updates, remote Start/Stop, and angle targets.
+ */
+void handleSerialCommands() {
+  serialProtocol.pollIncoming(serialEvents);
+
+  if (serialEvents.hasSpeedConfig) {
+    motorController.setSpeedConfig(
+        serialEvents.runningIntervalUs,
+        serialEvents.transitIntervalUs,
+        serialEvents.homeIntervalUs);
+    DEBUG_PRINTLN("Live-Speed-Config aktualisiert.");
+  }
+
+  if (serialEvents.hasPositionConfig) {
+    motorController.setPositionConfig(
+        serialEvents.normalAngleRad,
+        serialEvents.baseAngleRad);
+    DEBUG_PRINTLN("Live-Position-Config aktualisiert.");
+  }
+
+  if (serialEvents.remoteStopRequested) {
+    triggerStopAction();
+  } else if (serialEvents.remoteStartRequested) {
+    triggerStartAction();
+  }
+
+  if (systemState == STATE_RUNNING && serialEvents.hasTargetAngles) {
+    motorController.setDynamicTargets(serialEvents.targetAnglesRad);
+  }
+
+  if (serialEvents.statusRequested) {
+    sendStatusTelemetry(true);
+  }
 }
 
 /**
@@ -146,27 +261,24 @@ void updateStateMachine() {
       break;
 
     case STATE_GOTO_NORMAL:
-      motorController.setFixedTargets(NORMAL_MOTOR_POSITIONS, MOTOR_INTERVAL_TRANSIT_US);
+      motorController.moveToNormalPosition();
       systemState = STATE_GOING_NORMAL;
       break;
 
     case STATE_GOING_NORMAL:
       if (!motorController.isAnyMotorMoving()) {
         serialProtocol.clearBuffer();
-        motorController.setAllIntervals(MOTOR_INTERVAL_RUNNING_US);
+        motorController.activateRunningSpeed();
         systemState = STATE_RUNNING;
         DEBUG_PRINTLN("Normalposition erreicht -> Running.");
       }
       break;
 
     case STATE_RUNNING:
-      if (serialProtocol.readTargetAngles(incomingTargetAnglesRad)) {
-        motorController.setDynamicTargets(incomingTargetAnglesRad);
-      }
       break;
 
     case STATE_GOTO_BASE:
-      motorController.setFixedTargets(BASE_MOTOR_POSITIONS, MOTOR_INTERVAL_TRANSIT_US);
+      motorController.moveToBasePosition();
       systemState = STATE_GOING_BASE;
       break;
 
@@ -223,10 +335,13 @@ void loop() {
 
   handleStartButton();
   handleStopButton();
+  handleSerialCommands();
 
   updateStateMachine();
 
   if (systemState != STATE_ERROR && systemState != STATE_WAITING) {
     motorController.updatePulses(systemState);
   }
+
+  sendStatusTelemetry(false);
 }

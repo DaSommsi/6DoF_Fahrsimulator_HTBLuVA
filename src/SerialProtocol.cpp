@@ -1,6 +1,7 @@
 #include "SerialProtocol.h"
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 /**
  * Initializes the non-blocking serial protocol parser.
@@ -22,10 +23,15 @@ void SerialProtocol::clearBuffer() {
 }
 
 /**
- * Drains the UART buffer and extracts the most recent complete angle packet.
+ * Drains the UART buffer and extracts all complete packets received since the last call.
  */
-bool SerialProtocol::readTargetAngles(float targetAnglesRad[MOTOR_COUNT]) {
-  bool hasValidPacket = false;
+void SerialProtocol::pollIncoming(SerialCommandEvents& outEvents) {
+  outEvents.hasTargetAngles      = false;
+  outEvents.hasSpeedConfig       = false;
+  outEvents.hasPositionConfig    = false;
+  outEvents.remoteStartRequested = false;
+  outEvents.remoteStopRequested  = false;
+  outEvents.statusRequested      = false;
 
   while (Serial.available() > 0) {
     char incomingChar = static_cast<char>(Serial.read());
@@ -34,9 +40,7 @@ bool SerialProtocol::readTargetAngles(float targetAnglesRad[MOTOR_COUNT]) {
       _buffer[_bufferIndex] = '\0';
 
       if (_bufferIndex > 0) {
-        if (parseAnglePacket(_buffer, targetAnglesRad)) {
-          hasValidPacket = true;
-        }
+        dispatchPacket(_buffer, outEvents);
       }
 
       _bufferIndex = 0;
@@ -47,25 +51,77 @@ bool SerialProtocol::readTargetAngles(float targetAnglesRad[MOTOR_COUNT]) {
       _bufferIndex = 0;
     }
   }
-
-  return hasValidPacket;
 }
 
 /**
- * Parses 6 comma-separated radian values and clamps them to safe mechanical bounds.
+ * Routes a null-terminated packet string to the corresponding handler based on its prefix.
  */
-bool SerialProtocol::parseAnglePacket(const char* packet, float targetAnglesRad[MOTOR_COUNT]) {
+void SerialProtocol::dispatchPacket(const char* packet, SerialCommandEvents& outEvents) {
   const char* cursor = packet;
 
-  // Skip optional 'A' packet header and leading whitespace
-  while (*cursor == ' ' || *cursor == '\r' || *cursor == '\t' || *cursor == 'A' || *cursor == 'a') {
+  while (*cursor == ' ' || *cursor == '\r' || *cursor == '\t') {
     cursor++;
   }
 
-  float parsedValues[MOTOR_COUNT];
-  int axisIndex = 0;
+  if (*cursor == '\0') {
+    return;
+  }
 
-  while (*cursor != '\0' && axisIndex < MOTOR_COUNT) {
+  char prefix = *cursor;
+
+  if (prefix == 'C' || prefix == 'c') {
+    cursor++;
+    if (strncmp(cursor, "START", 5) == 0) {
+      outEvents.remoteStartRequested = true;
+    } else if (strncmp(cursor, "STOP", 4) == 0) {
+      outEvents.remoteStopRequested = true;
+    } else if (strncmp(cursor, "STAT", 4) == 0) {
+      outEvents.statusRequested = true;
+    }
+    return;
+  }
+
+  if (prefix == 'S' || prefix == 's') {
+    float speedValues[3];
+    if (parseFloatList(cursor + 1, speedValues, 3)) {
+      outEvents.hasSpeedConfig    = true;
+      outEvents.runningIntervalUs = static_cast<unsigned long>(constrain(speedValues[0], 1000.0f, 30000.0f));
+      outEvents.transitIntervalUs = static_cast<unsigned long>(constrain(speedValues[1], 1200.0f, 30000.0f));
+      outEvents.homeIntervalUs    = static_cast<unsigned long>(constrain(speedValues[2], 2000.0f, 30000.0f));
+    }
+    return;
+  }
+
+  if (prefix == 'P' || prefix == 'p') {
+    float posValues[2];
+    if (parseFloatList(cursor + 1, posValues, 2)) {
+      outEvents.hasPositionConfig = true;
+      outEvents.normalAngleRad    = constrain(posValues[0], MIN_SAFE_ANGLE_RAD, MAX_SAFE_ANGLE_RAD);
+      outEvents.baseAngleRad      = constrain(posValues[1], MIN_SAFE_ANGLE_RAD, MAX_SAFE_ANGLE_RAD);
+    }
+    return;
+  }
+
+  if (prefix == 'A' || prefix == 'a') {
+    cursor++;
+  }
+
+  float parsedAngles[MOTOR_COUNT];
+  if (parseFloatList(cursor, parsedAngles, MOTOR_COUNT)) {
+    for (int i = 0; i < MOTOR_COUNT; i++) {
+      outEvents.targetAnglesRad[i] = constrain(parsedAngles[i], MIN_SAFE_ANGLE_RAD, MAX_SAFE_ANGLE_RAD);
+    }
+    outEvents.hasTargetAngles = true;
+  }
+}
+
+/**
+ * Parses a fixed number of comma-separated floating-point numbers from cursor.
+ */
+bool SerialProtocol::parseFloatList(const char* cursor, float* outValues, int expectedCount) {
+  int parsedCount = 0;
+
+  while (*cursor != '\0' && parsedCount < expectedCount) {
     if ((*cursor >= '0' && *cursor <= '9') || *cursor == '-' || *cursor == '+' || *cursor == '.') {
       char* endPtr = nullptr;
       float value  = strtof(cursor, &endPtr);
@@ -74,20 +130,12 @@ bool SerialProtocol::parseAnglePacket(const char* packet, float targetAnglesRad[
         return false;
       }
 
-      parsedValues[axisIndex++] = constrain(value, MIN_SAFE_ANGLE_RAD, MAX_SAFE_ANGLE_RAD);
+      outValues[parsedCount++] = value;
       cursor = endPtr;
     } else {
       cursor++;
     }
   }
 
-  if (axisIndex != MOTOR_COUNT) {
-    return false;
-  }
-
-  for (int i = 0; i < MOTOR_COUNT; i++) {
-    targetAnglesRad[i] = parsedValues[i];
-  }
-
-  return true;
+  return (parsedCount == expectedCount);
 }

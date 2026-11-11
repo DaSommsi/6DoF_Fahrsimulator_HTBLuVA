@@ -8,7 +8,7 @@
 
 /**
  * Manages the 6 AC servo motor drivers via the MCP23S17 SPI port expander.
- * Ensures drift-free pulse generation and direction setup timing.
+ * Supports live configuration of speeds and positions from the PC GUI.
  */
 class MotorController {
 public:
@@ -35,15 +35,39 @@ public:
   bool checkHomingComplete();
 
   /**
-   * Sets a uniform target position for all motors without step-jump rate limiting
-   * (used for clean transitions to Normal or Base positions).
+   * Moves all 6 motors to the configured Normal position at transit speed.
+   */
+  void moveToNormalPosition();
+
+  /**
+   * Moves all 6 motors to the configured Base (entry/exit) position at transit speed.
+   */
+  void moveToBasePosition();
+
+  /**
+   * Sets a uniform target position array for all motors at the given interval.
    */
   void setFixedTargets(const float localAnglesRad[MOTOR_COUNT], unsigned long intervalUs);
 
   /**
-   * Sets dynamic target positions from serial telemetry with rate limiting and sync scaling.
+   * Sets dynamic target positions from serial telemetry with workspace clamping and sync scaling.
    */
   void setDynamicTargets(const float localAnglesRad[MOTOR_COUNT]);
+
+  /**
+   * Updates the step intervals (in microseconds) live without reflashing.
+   */
+  void setSpeedConfig(unsigned long runningUs, unsigned long transitUs, unsigned long homeUs);
+
+  /**
+   * Updates the Normal and Base (entry/exit) target angles live without reflashing.
+   */
+  void setPositionConfig(float normalAngleRad, float baseAngleRad);
+
+  /**
+   * Applies the configured running interval to all motors.
+   */
+  void activateRunningSpeed();
 
   /**
    * Returns true if any of the 6 motors is still actively stepping towards its target.
@@ -60,6 +84,16 @@ public:
    */
   void setAllIntervals(unsigned long intervalUs);
 
+  /**
+   * Fills outLocalAnglesRad with the current motor positions in local servo radians.
+   */
+  void getLocalPositionsRad(float outLocalAnglesRad[MOTOR_COUNT]) const;
+
+  /**
+   * Reads the 6 inductive home sensors (true = triggered/at home, false = open).
+   */
+  void getSensorStates(bool outSensorStates[MOTOR_COUNT]) const;
+
 private:
   Adafruit_MCP23X17 _mcp;
 
@@ -69,6 +103,13 @@ private:
 
   unsigned long _lastToggleUs[MOTOR_COUNT];
   unsigned long _currentIntervalUs[MOTOR_COUNT];
+
+  unsigned long _runningIntervalUs;
+  unsigned long _transitIntervalUs;
+  unsigned long _homeIntervalUs;
+
+  float _normalPositionsRad[MOTOR_COUNT];
+  float _basePositionsRad[MOTOR_COUNT];
 
   float _currentPositionRad[MOTOR_COUNT];
   float _targetPositionRad[MOTOR_COUNT];
