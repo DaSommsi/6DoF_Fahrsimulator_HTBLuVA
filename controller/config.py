@@ -1,10 +1,22 @@
-"""Configuration constants and tunable motion parameters for the 6DoF Simulator."""
+"""Configuration constants, hardware settings, and tunable motion parameters for the 6DoF Simulator."""
 
 DEFAULT_SERIAL_PORT = "COM6"
 DEFAULT_BAUD_RATE   = 115200
 DEFAULT_UDP_IP      = "0.0.0.0"
 DEFAULT_F1_UDP_PORT = 4123
 UPDATE_RATE_HZ      = 60
+
+DEFAULT_CONFIG_PATH = "simulator_config.json"
+
+# ============================================================================
+# ESP32 DEFAULT HARDWARE SPEED & POSITION PARAMETERS
+# ============================================================================
+DEFAULT_RUNNING_INTERVAL_US = 3200
+DEFAULT_TRANSIT_INTERVAL_US = 3800
+DEFAULT_HOME_INTERVAL_US    = 4500
+
+DEFAULT_NORMAL_POSITION_RAD = 0.10
+DEFAULT_BASE_POSITION_RAD   = -0.78
 
 # ============================================================================
 # STEWART PLATFORM GEOMETRY (in cm and degrees)
@@ -49,6 +61,63 @@ MAX_SERVO_ANGLE_RAD = 1.50
 NEUTRAL_ANGLE_RAD   = 0.10
 
 
+class HardwareConfig:
+    """
+    Stores serial connection settings and live ESP32 speed/position parameters.
+    """
+
+    def __init__(self):
+        self.serialPort        = DEFAULT_SERIAL_PORT
+        self.baudRate          = DEFAULT_BAUD_RATE
+        self.autoReconnect     = True
+        self.f1UdpPort         = DEFAULT_F1_UDP_PORT
+
+        self.runningIntervalUs = DEFAULT_RUNNING_INTERVAL_US
+        self.transitIntervalUs = DEFAULT_TRANSIT_INTERVAL_US
+        self.homeIntervalUs    = DEFAULT_HOME_INTERVAL_US
+
+        self.normalPositionRad = DEFAULT_NORMAL_POSITION_RAD
+        self.basePositionRad   = DEFAULT_BASE_POSITION_RAD
+
+    def resetToDefaults(self):
+        """Restores all hardware speed and position settings to factory defaults."""
+        self.runningIntervalUs = DEFAULT_RUNNING_INTERVAL_US
+        self.transitIntervalUs = DEFAULT_TRANSIT_INTERVAL_US
+        self.homeIntervalUs    = DEFAULT_HOME_INTERVAL_US
+        self.normalPositionRad = DEFAULT_NORMAL_POSITION_RAD
+        self.basePositionRad   = DEFAULT_BASE_POSITION_RAD
+        self.f1UdpPort         = DEFAULT_F1_UDP_PORT
+
+    def toDict(self):
+        """Serializes hardware settings to a JSON-compatible dictionary."""
+        return {
+            "serialPort": self.serialPort,
+            "baudRate": int(self.baudRate),
+            "autoReconnect": bool(self.autoReconnect),
+            "f1UdpPort": int(self.f1UdpPort),
+            "runningIntervalUs": int(self.runningIntervalUs),
+            "transitIntervalUs": int(self.transitIntervalUs),
+            "homeIntervalUs": int(self.homeIntervalUs),
+            "normalPositionRad": float(self.normalPositionRad),
+            "basePositionRad": float(self.basePositionRad),
+        }
+
+    def fromDict(self, data):
+        """Loads hardware settings from a dictionary with safe fallbacks."""
+        if not isinstance(data, dict):
+            return
+
+        self.serialPort        = str(data.get("serialPort", self.serialPort))
+        self.baudRate          = int(data.get("baudRate", self.baudRate))
+        self.autoReconnect     = bool(data.get("autoReconnect", self.autoReconnect))
+        self.f1UdpPort         = int(data.get("f1UdpPort", self.f1UdpPort))
+        self.runningIntervalUs = int(data.get("runningIntervalUs", self.runningIntervalUs))
+        self.transitIntervalUs = int(data.get("transitIntervalUs", self.transitIntervalUs))
+        self.homeIntervalUs    = int(data.get("homeIntervalUs", self.homeIntervalUs))
+        self.normalPositionRad = float(data.get("normalPositionRad", self.normalPositionRad))
+        self.basePositionRad   = float(data.get("basePositionRad", self.basePositionRad))
+
+
 class MotionTuningConfig:
     """
     Holds live-adjustable intensity and direction settings for all 6 DoF axes
@@ -56,39 +125,147 @@ class MotionTuningConfig:
     """
 
     def __init__(self):
-        # Master multiplier for all platform motions (0.0 to 2.0)
-        self.masterIntensity = 1.0
+        self.resetToDefaults()
 
-        # Per-axis strength multipliers (0.0 = off, 1.0 = standard, >1.0 = amplified)
-        self.surgeIntensity = 1.2
-        self.swayIntensity  = 1.2
-        self.heaveIntensity = 1.2
-        self.rollIntensity  = 1.3
-        self.pitchIntensity = 1.4
-        self.yawIntensity   = 1.1
+    def resetToDefaults(self):
+        """Restores all motion tuning parameters to the Standard preset."""
+        self.masterIntensity      = 1.0
 
-        # Direction inversion switches (+1.0 = normal, -1.0 = inverted)
-        self.surgeDirection = 1.0
-        self.swayDirection  = 1.0
-        self.heaveDirection = 1.0
-        self.rollDirection  = 1.0
-        self.pitchDirection = 1.0
-        self.yawDirection   = 1.0
+        self.surgeIntensity       = 1.2
+        self.swayIntensity        = 1.2
+        self.heaveIntensity       = 1.2
+        self.rollIntensity        = 1.3
+        self.pitchIntensity       = 1.4
+        self.yawIntensity         = 1.1
 
-        # Intensive Motion-Cueing (Tilt-Coordination) gains for realistic G-force feel
-        # Braking pitches nose down strongly + surges forward + dips front slightly
-        self.brakePitchDegPerG     = 13.5
-        self.accelPitchDegPerG     = 10.5
-        self.longitudinalSurgeCmG  = 6.0
-        self.brakeDiveHeaveCmPerG  = 2.5
+        self.surgeDirection       = 1.0
+        self.swayDirection        = 1.0
+        self.heaveDirection       = 1.0
+        self.rollDirection        = 1.0
+        self.pitchDirection       = 1.0
+        self.yawDirection         = 1.0
 
-        # Cornering tilts platform sideways (roll) + shifts laterally (sway)
-        self.cornerRollDegPerG     = 11.5
-        self.lateralSwayCmPerG     = 5.5
+        self.brakePitchDegPerG    = 13.5
+        self.accelPitchDegPerG    = 10.5
+        self.longitudinalSurgeCmG = 6.0
+        self.brakeDiveHeaveCmPerG = 2.5
 
-        # Road bumps, curbs, and elevation changes
-        self.verticalHeaveCmPerG   = 6.5
-        self.yawDegPerRadSec       = 9.0
+        self.cornerRollDegPerG    = 11.5
+        self.lateralSwayCmPerG    = 5.5
 
-        # Exponential smoothing factor (0.1 = very soft, 0.5 = crisp/direct, 1.0 = raw)
-        self.smoothingAlpha        = 0.45
+        self.verticalHeaveCmPerG  = 6.5
+        self.yawDegPerRadSec      = 9.0
+
+        self.smoothingAlpha       = 0.45
+
+    def toDict(self):
+        """Serializes all tuning parameters into a JSON-compatible dictionary."""
+        return {
+            "masterIntensity": float(self.masterIntensity),
+            "surgeIntensity": float(self.surgeIntensity),
+            "swayIntensity": float(self.swayIntensity),
+            "heaveIntensity": float(self.heaveIntensity),
+            "rollIntensity": float(self.rollIntensity),
+            "pitchIntensity": float(self.pitchIntensity),
+            "yawIntensity": float(self.yawIntensity),
+            "surgeDirection": float(self.surgeDirection),
+            "swayDirection": float(self.swayDirection),
+            "heaveDirection": float(self.heaveDirection),
+            "rollDirection": float(self.rollDirection),
+            "pitchDirection": float(self.pitchDirection),
+            "yawDirection": float(self.yawDirection),
+            "brakePitchDegPerG": float(self.brakePitchDegPerG),
+            "accelPitchDegPerG": float(self.accelPitchDegPerG),
+            "longitudinalSurgeCmG": float(self.longitudinalSurgeCmG),
+            "brakeDiveHeaveCmPerG": float(self.brakeDiveHeaveCmPerG),
+            "cornerRollDegPerG": float(self.cornerRollDegPerG),
+            "lateralSwayCmPerG": float(self.lateralSwayCmPerG),
+            "verticalHeaveCmPerG": float(self.verticalHeaveCmPerG),
+            "yawDegPerRadSec": float(self.yawDegPerRadSec),
+            "smoothingAlpha": float(self.smoothingAlpha),
+        }
+
+    def fromDict(self, data):
+        """Updates tuning parameters in-place from a dictionary so live references stay valid."""
+        if not isinstance(data, dict):
+            return
+
+        for key in self.toDict().keys():
+            if key in data:
+                setattr(self, key, float(data[key]))
+
+
+BUILTIN_PRESETS = {
+    "Sanft / Besucher": {
+        "masterIntensity": 0.65,
+        "surgeIntensity": 0.9,
+        "swayIntensity": 0.9,
+        "heaveIntensity": 0.85,
+        "rollIntensity": 0.95,
+        "pitchIntensity": 1.0,
+        "yawIntensity": 0.8,
+        "surgeDirection": 1.0,
+        "swayDirection": 1.0,
+        "heaveDirection": 1.0,
+        "rollDirection": 1.0,
+        "pitchDirection": 1.0,
+        "yawDirection": 1.0,
+        "brakePitchDegPerG": 10.0,
+        "accelPitchDegPerG": 8.0,
+        "longitudinalSurgeCmG": 4.5,
+        "brakeDiveHeaveCmPerG": 1.8,
+        "cornerRollDegPerG": 8.5,
+        "lateralSwayCmPerG": 4.0,
+        "verticalHeaveCmPerG": 4.5,
+        "yawDegPerRadSec": 6.5,
+        "smoothingAlpha": 0.30,
+    },
+    "Standard": {
+        "masterIntensity": 1.0,
+        "surgeIntensity": 1.2,
+        "swayIntensity": 1.2,
+        "heaveIntensity": 1.2,
+        "rollIntensity": 1.3,
+        "pitchIntensity": 1.4,
+        "yawIntensity": 1.1,
+        "surgeDirection": 1.0,
+        "swayDirection": 1.0,
+        "heaveDirection": 1.0,
+        "rollDirection": 1.0,
+        "pitchDirection": 1.0,
+        "yawDirection": 1.0,
+        "brakePitchDegPerG": 13.5,
+        "accelPitchDegPerG": 10.5,
+        "longitudinalSurgeCmG": 6.0,
+        "brakeDiveHeaveCmPerG": 2.5,
+        "cornerRollDegPerG": 11.5,
+        "lateralSwayCmPerG": 5.5,
+        "verticalHeaveCmPerG": 6.5,
+        "yawDegPerRadSec": 9.0,
+        "smoothingAlpha": 0.45,
+    },
+    "Intensiv / Racer": {
+        "masterIntensity": 1.35,
+        "surgeIntensity": 1.45,
+        "swayIntensity": 1.45,
+        "heaveIntensity": 1.40,
+        "rollIntensity": 1.55,
+        "pitchIntensity": 1.65,
+        "yawIntensity": 1.30,
+        "surgeDirection": 1.0,
+        "swayDirection": 1.0,
+        "heaveDirection": 1.0,
+        "rollDirection": 1.0,
+        "pitchDirection": 1.0,
+        "yawDirection": 1.0,
+        "brakePitchDegPerG": 16.0,
+        "accelPitchDegPerG": 13.0,
+        "longitudinalSurgeCmG": 7.5,
+        "brakeDiveHeaveCmPerG": 3.2,
+        "cornerRollDegPerG": 14.0,
+        "lateralSwayCmPerG": 7.0,
+        "verticalHeaveCmPerG": 8.0,
+        "yawDegPerRadSec": 11.5,
+        "smoothingAlpha": 0.65,
+    },
+}

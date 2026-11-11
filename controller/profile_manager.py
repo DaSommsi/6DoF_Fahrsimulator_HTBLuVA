@@ -1,0 +1,174 @@
+"""Manages persistent JSON configurations, game profiles, and presets for the 6DoF Simulator."""
+
+import copy
+import json
+import os
+
+from controller.config import (
+    BUILTIN_PRESETS,
+    DEFAULT_CONFIG_PATH,
+    HardwareConfig,
+    MotionTuningConfig,
+)
+
+
+class ProfileManager:
+    """
+    Loads, saves, exports, and imports simulator configurations and per-game presets.
+    Keeps a single MotionTuningConfig and HardwareConfig instance updated in-place
+    so running telemetry threads immediately see every GUI change.
+    """
+
+    def __init__(self, configPath=DEFAULT_CONFIG_PATH):
+        self.configPath   = configPath
+        self.hardware     = HardwareConfig()
+        self.tuning       = MotionTuningConfig()
+        self.selectedGame = "F1 24"
+        self.activePreset = "Standard"
+
+        self._presetsByGame = {
+            "F1 24": copy.deepcopy(BUILTIN_PRESETS)
+        }
+
+        self.loadConfig()
+
+    def getAvailableGames(self):
+        """Returns the list of supported game modules."""
+        return ["F1 24"]
+
+    def getPresetNames(self, gameName=None):
+        """Returns all preset names (built-in + custom) for the selected game."""
+        targetGame = gameName or self.selectedGame
+        gamePresets = self._presetsByGame.get(targetGame, BUILTIN_PRESETS)
+        return list(gamePresets.keys())
+
+    def selectPreset(self, presetName):
+        """Applies the named preset to the live tuning config and saves."""
+        gamePresets = self._presetsByGame.setdefault(
+            self.selectedGame, copy.deepcopy(BUILTIN_PRESETS)
+        )
+
+        if presetName not in gamePresets:
+            return False
+
+        self.activePreset = presetName
+        self.tuning.fromDict(gamePresets[presetName])
+        self.saveConfig()
+        return True
+
+    def saveCurrentToActivePreset(self):
+        """Stores the current live tuning values into the currently active preset and saves JSON."""
+        gamePresets = self._presetsByGame.setdefault(
+            self.selectedGame, copy.deepcopy(BUILTIN_PRESETS)
+        )
+        gamePresets[self.activePreset] = self.tuning.toDict()
+        self.saveConfig()
+
+    def saveCustomPreset(self, presetName):
+        """Creates or overwrites a named preset with the current tuning values."""
+        cleanedName = presetName.strip()
+        if not cleanedName:
+            return False
+
+        gamePresets = self._presetsByGame.setdefault(
+            self.selectedGame, copy.deepcopy(BUILTIN_PRESETS)
+        )
+        gamePresets[cleanedName] = self.tuning.toDict()
+        self.activePreset = cleanedName
+        self.saveConfig()
+        return True
+
+    def deleteCustomPreset(self, presetName):
+        """Deletes a user-created preset (built-in presets are protected)."""
+        if presetName in BUILTIN_PRESETS:
+            return False
+
+        gamePresets = self._presetsByGame.get(self.selectedGame, {})
+        if presetName in gamePresets:
+            del gamePresets[presetName]
+            self.selectPreset("Standard")
+            return True
+
+        return False
+
+    def resetPresetToFactory(self, presetName=None):
+        """Resets the specified (or active) preset back to factory defaults."""
+        targetPreset = presetName or self.activePreset
+        gamePresets = self._presetsByGame.setdefault(
+            self.selectedGame, copy.deepcopy(BUILTIN_PRESETS)
+        )
+
+        if targetPreset in BUILTIN_PRESETS:
+            gamePresets[targetPreset] = copy.deepcopy(BUILTIN_PRESETS[targetPreset])
+            self.tuning.fromDict(gamePresets[targetPreset])
+        else:
+            self.tuning.resetToDefaults()
+            gamePresets[targetPreset] = self.tuning.toDict()
+
+        self.saveConfig()
+
+    def toFullDict(self):
+        """Builds the complete configuration dictionary for JSON persistence."""
+        return {
+            "selectedGame": self.selectedGame,
+            "activePreset": self.activePreset,
+            "hardware": self.hardware.toDict(),
+            "activeTuning": self.tuning.toDict(),
+            "presetsByGame": self._presetsByGame,
+        }
+
+    def fromFullDict(self, data):
+        """Restores state from a full configuration dictionary."""
+        if not isinstance(data, dict):
+            return
+
+        self.selectedGame = str(data.get("selectedGame", "F1 24"))
+        self.activePreset = str(data.get("activePreset", "Standard"))
+
+        if "hardware" in data:
+            self.hardware.fromDict(data["hardware"])
+
+        loadedPresets = data.get("presetsByGame")
+        if isinstance(loadedPresets, dict) and "F1 24" in loadedPresets:
+            merged = copy.deepcopy(BUILTIN_PRESETS)
+            merged.update(loadedPresets["F1 24"])
+            self._presetsByGame["F1 24"] = merged
+
+        if "activeTuning" in data and isinstance(data["activeTuning"], dict):
+            self.tuning.fromDict(data["activeTuning"])
+        elif self.activePreset in self._presetsByGame.get(self.selectedGame, {}):
+            self.tuning.fromDict(self._presetsByGame[self.selectedGame][self.activePreset])
+
+    def loadConfig(self, customPath=None):
+        """Loads configuration from disk if the file exists, otherwise writes defaults."""
+        targetPath = customPath or self.configPath
+
+        if not os.path.exists(targetPath):
+            self.saveConfig(targetPath)
+            return True
+
+        try:
+            with open(targetPath, "r", encoding="utf-8") as fileHandle:
+                data = json.load(fileHandle)
+            self.fromFullDict(data)
+            return True
+        except (OSError, ValueError, json.JSONDecodeError) as err:
+            print(f"[ProfileManager] Warnung beim Laden von {targetPath}: {err}")
+            return False
+
+    def saveConfig(self, customPath=None):
+        """Saves the full configuration dictionary to disk as formatted JSON."""
+        targetPath = customPath or self.configPath
+
+        gamePresets = self._presetsByGame.setdefault(
+            self.selectedGame, copy.deepcopy(BUILTIN_PRESETS)
+        )
+        gamePresets[self.activePreset] = self.tuning.toDict()
+
+        try:
+            with open(targetPath, "w", encoding="utf-8") as fileHandle:
+                json.dump(self.toFullDict(), fileHandle, indent=2, ensure_ascii=False)
+            return True
+        except OSError as err:
+            print(f"[ProfileManager] Fehler beim Speichern von {targetPath}: {err}")
+            return False
