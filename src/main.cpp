@@ -37,9 +37,11 @@ const int inductionSensorPins[motorCount] = {33, 32, 35, 34, 39, 36};
 const int oddMotor[motorCount]  = {1, 0, 1, 0, 1, 0};
 bool motorActive[motorCount]    = {false, false, false, false, false, false};
 
-// Timing in Mikrosekunden (micros) für präzise, ruckelfreie Schritte
-const unsigned long MOTOR_INTERVAL_HOME_US    = 15000UL; // 15 ms (Homing langsam)
-const unsigned long MOTOR_INTERVAL_RUNNING_US = 2500UL;  // 2.5 ms (Running: 200 Hz, bei Bedarf auf 1000-2000 senken)
+// Timing in Mikrosekunden (micros) für präzise Schritte
+// Kleinerer Wert = Schneller! (z.B. 2500 = schnell, 6000 = mittel, 15000 = langsam)
+const unsigned long MOTOR_INTERVAL_HOME_US    = 6000UL;  // Homing / Nullen an den Sensoren (vorher 15000, jetzt 2.5x schneller)
+const unsigned long MOTOR_INTERVAL_TRANSIT_US = 3000UL;  // Anfahrgeschwindigkeit für Einstiegs- & Normalposition (vorher 15000, jetzt 5x schneller!)
+const unsigned long MOTOR_INTERVAL_RUNNING_US = 2500UL;  // Fahrbetrieb / SimTools (200 Hz)
 const unsigned long MAX_SYNC_INTERVAL_US      = 25000UL; // Deckelung gegen Einfrieren einzelner Achsen
 
 int motorDirection[motorCount]                = {0, 0, 0, 0, 0, 0};
@@ -68,7 +70,8 @@ bool lastStopState   = HIGH;
 int buttonStateStart = HIGH;
 int buttonStateStop  = HIGH;
 
-bool fromBeginningToBase = true;
+bool isHomed           = false;
+bool goToBaseAfterHome = false;
 
 // Safety
 float lastValidTarget[6] = {0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f};
@@ -112,11 +115,16 @@ const float RAD_PER_SIGNAL             = (MOTOR_STEPS_PER_SIGNAL / MOTOR_MAX_STE
 const float MOTOR_RAD_OFFSET_TOLERANCE = 1.0f * PI / 180.0f;
 const float RAD_BEFORE_IND_SENSOR      = 5.0f * PI / 180.0f;
 
-const float BASE_MOTOR_POSITIONS[6] = {0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f};
+// ######## POSITIONEN (in Radiant) ########
+// 0.0 rad = Waagerecht, +1.57 rad = 90 Grad oben (Sensoren), negative Werte = nach unten geneigt
+const float NORMAL_MOTOR_POSITIONS[6] = { 0.1f,  0.1f,  0.1f,  0.1f,  0.1f,  0.1f}; // Waagerechte Mittelposition (Betriebsbereit)
+const float BASE_MOTOR_POSITIONS[6]   = {-0.7f, -0.7f, -0.7f, -0.7f, -0.7f, -0.7f}; // Tiefe Einstiegsposition (vorher -0.5, jetzt ca. -40 Grad tiefer)
 
 enum SystemState {
   STATE_GOTO_HOME,
   STATE_WAIT_FOR_HOME,
+  STATE_GOTO_NORMAL,
+  STATE_GOING_NORMAL,
   STATE_RUNNING,
   STATE_GOTO_BASE,
   STATE_GOING_BASE,
@@ -167,6 +175,11 @@ void setup() {
   pinMode(startTasterGPIO, INPUT_PULLUP);
   pinMode(stopTasterGPIO, INPUT_PULLUP);
 
+  lastStartState   = digitalRead(startTasterGPIO);
+  buttonStateStart = lastStartState;
+  lastStopState    = digitalRead(stopTasterGPIO);
+  buttonStateStop  = lastStopState;
+
   pinMode(25, OUTPUT);
   digitalWrite(25, HIGH);
 
@@ -178,8 +191,9 @@ void loop() {
   if (digitalRead(eStopGPIO) == HIGH) {
     if (systemState != STATE_ERROR) {
       Serial.println("!!! E-STOP AUSGELOEST !!!");
-      systemState = STATE_ERROR;
-      fromBeginningToBase = true;
+      systemState       = STATE_ERROR;
+      isHomed           = false;
+      goToBaseAfterHome = false;
       mcp.writeGPIOAB(0x0000);
     }
   }
@@ -191,15 +205,15 @@ void loop() {
     if (readingStart != buttonStateStart) {
       buttonStateStart = readingStart;
       if (buttonStateStart == LOW) {
-        if (systemState == STATE_AT_BASE && !fromBeginningToBase) {
-          DEBUG_PRINTLN("Start -> Running");
-          while (Serial.available() > 0) Serial.read();
-          serialBufferIdx = 0;
-          SetAllMotorIntervals(MOTOR_INTERVAL_RUNNING_US);
-          systemState = STATE_RUNNING;
-        } else {
-          DEBUG_PRINTLN("Start -> Go Home");
-          systemState = STATE_GOTO_HOME;
+        if (systemState == STATE_WAITING ||
+            systemState == STATE_AT_BASE ||
+            systemState == STATE_GOING_BASE ||
+            (systemState == STATE_ERROR && digitalRead(eStopGPIO) == LOW)) {
+          DEBUG_PRINTLN("Start -> Go Home -> Normal -> Running");
+          goToBaseAfterHome = false;
+          systemState       = STATE_GOTO_HOME;
+        } else if (systemState == STATE_WAIT_FOR_HOME) {
+          goToBaseAfterHome = false;
         }
       }
     }
@@ -213,12 +227,17 @@ void loop() {
     if (readingStop != buttonStateStop) {
       buttonStateStop = readingStop;
       if (buttonStateStop == HIGH) {
-        if (systemState != STATE_AT_BASE && !fromBeginningToBase && systemState != STATE_ERROR) {
-          DEBUG_PRINTLN("Stop -> Go Base");
-          systemState = STATE_GOTO_BASE;
-        } else if (systemState != STATE_AT_BASE && fromBeginningToBase && systemState != STATE_ERROR) {
-          DEBUG_PRINTLN("Stop (Init) -> Go Home");
-          systemState = STATE_GOTO_HOME;
+        if (systemState != STATE_ERROR || digitalRead(eStopGPIO) == LOW) {
+          if (!isHomed || systemState == STATE_WAIT_FOR_HOME || systemState == STATE_GOTO_HOME) {
+            DEBUG_PRINTLN("Stop -> Erst Nullen, dann ganz runter (Einstieg)");
+            goToBaseAfterHome = true;
+            if (systemState != STATE_WAIT_FOR_HOME) {
+              systemState = STATE_GOTO_HOME;
+            }
+          } else if (systemState != STATE_AT_BASE && systemState != STATE_GOING_BASE) {
+            DEBUG_PRINTLN("Stop -> Fahre ganz runter zum Einsteigen (Base)");
+            systemState = STATE_GOTO_BASE;
+          }
         }
       }
     }
@@ -234,18 +253,50 @@ void loop() {
 
     case STATE_WAIT_FOR_HOME:
       if (CheckIfAtHome()) {
+        isHomed = true;
         while (Serial.available() > 0) Serial.read();
         serialBufferIdx = 0;
-        if (!fromBeginningToBase) {
-          SetAllMotorIntervals(MOTOR_INTERVAL_RUNNING_US);
-          systemState = STATE_RUNNING;
-        } else {
+
+        if (goToBaseAfterHome) {
+          goToBaseAfterHome = false;
+          DEBUG_PRINTLN("Home erreicht -> Fahre in Einstiegsposition (Base)");
           systemState = STATE_GOTO_BASE;
+        } else {
+          DEBUG_PRINTLN("Home erreicht -> Fahre in Normalposition");
+          systemState = STATE_GOTO_NORMAL;
         }
-        fromBeginningToBase = false;
-        DEBUG_PRINTLN("Home erreicht!");
       }
       break;
+
+    case STATE_GOTO_NORMAL:
+      for (int i = 0; i < motorCount; i++) {
+        motorTargetPosition[i]     = NORMAL_MOTOR_POSITIONS[i];
+        lastValidTarget[i]         = NORMAL_MOTOR_POSITIONS[i];
+        rawAxisDataArray[i]        = 2048.0f;
+        normalizedAxisDataArray[i] = 0.0f;
+      }
+      CalculateMotorDirectionAndPosition();
+      SetAllMotorIntervals(MOTOR_INTERVAL_TRANSIT_US);
+      for (int i = 0; i < motorCount; i++) {
+        motorActive[i] = !CheckIfMotorIsAtPosition(i);
+      }
+      systemState = STATE_GOING_NORMAL;
+      break;
+
+    case STATE_GOING_NORMAL: {
+      bool stillMoving = false;
+      for (int i = 0; i < motorCount; i++) {
+        if (motorActive[i]) stillMoving = true;
+      }
+      if (!stillMoving) {
+        while (Serial.available() > 0) Serial.read();
+        serialBufferIdx = 0;
+        SetAllMotorIntervals(MOTOR_INTERVAL_RUNNING_US);
+        systemState = STATE_RUNNING;
+        DEBUG_PRINTLN("Normalposition erreicht -> Running.");
+      }
+      break;
+    }
 
     case STATE_RUNNING:
       if (ProcessIncomingDataFromSimTools(rawAxisDataArray, normalizedAxisDataArray)) {
@@ -265,7 +316,7 @@ void loop() {
         lastValidTarget[i]     = BASE_MOTOR_POSITIONS[i];
       }
       CalculateMotorDirectionAndPosition();
-      UpdateSyncIntervals();
+      SetAllMotorIntervals(MOTOR_INTERVAL_TRANSIT_US);
       for (int i = 0; i < motorCount; i++) {
         motorActive[i] = !CheckIfMotorIsAtPosition(i);
       }
@@ -275,12 +326,11 @@ void loop() {
     case STATE_GOING_BASE: {
       bool stillMoving = false;
       for (int i = 0; i < motorCount; i++) {
-        motorActive[i] = !CheckIfMotorIsAtPosition(i);
         if (motorActive[i]) stillMoving = true;
       }
       if (!stillMoving) {
         systemState = STATE_AT_BASE;
-        DEBUG_PRINTLN("Base erreicht.");
+        DEBUG_PRINTLN("Einstiegsposition (Base) erreicht.");
       }
       break;
     }
@@ -499,9 +549,12 @@ void UpdatePWM() {
       pwmState[i] = !pwmState[i];
       portChanged = true;
 
-      if (pwmState[i]) { // Steigende Flanke zählt den Schritt
-        if (systemState == STATE_RUNNING || systemState == STATE_GOING_BASE) {
+      if (pwmState[i]) { // Steigende Flanke zählt den Schritt (Puls bleibt voll erhalten)
+        if (systemState == STATE_RUNNING || systemState == STATE_GOING_NORMAL || systemState == STATE_GOING_BASE) {
           motorCurrentPosition[i] += motorDirection[i] ? +RAD_PER_SIGNAL : -RAD_PER_SIGNAL;
+        }
+      } else { // Fallende Flanke: Erst nach vollständig gesendetem HIGH-Puls deaktivieren
+        if (systemState == STATE_RUNNING || systemState == STATE_GOING_NORMAL || systemState == STATE_GOING_BASE) {
           if (CheckIfMotorIsAtPosition(i)) {
             motorActive[i] = false;
           }
@@ -566,6 +619,8 @@ bool CheckIfAtHome() {
 }
 
 void CalculateMotorDirectionAndPosition() {
+  uint16_t gpioState = 0;
+
   for (int i = 0; i < motorCount; i++) {
     float target = motorTargetPosition[i];
 
@@ -582,7 +637,17 @@ void CalculateMotorDirectionAndPosition() {
     } else {
       motorDirection[i] = 0;
     }
+
+    if (motorDirection[i]) {
+      gpioState |= (1U << directionPins[i]);
+    }
+    if (pwmState[i] && motorActive[i]) {
+      gpioState |= (1U << pwmPins[i]);
+    }
   }
+
+  // Richtungs-Pins vorab anlegen, damit DIR vor der nächsten STEP-Flanke stabil ist
+  mcp.writeGPIOAB(gpioState);
 }
 
 bool CheckIfMotorIsAtPosition(int index) {
