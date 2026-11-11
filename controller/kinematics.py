@@ -72,6 +72,7 @@ class StewartKinematics:
         roadRollRad: float = 0.0,
         roadPitchRad: float = 0.0,
         yawRateRadSec: float = 0.0,
+        useSmoothing: bool = True,
     ) -> PlatformPose:
         """
         Converts vehicle G-forces and angular rates into a 6DoF platform pose using
@@ -81,17 +82,17 @@ class StewartKinematics:
 
         # Longitudinal G: Braking (gLong < 0) tilts nose down; Acceleration (gLong > 0) tilts nose up
         if gLongitudinal < 0.0:
-            cuedPitchDeg = gLongitudinal * cfg.brakePitchDegPerG
+            cuedPitchDeg = -gLongitudinal * cfg.brakePitchDegPerG
             brakeDiveCm  = gLongitudinal * cfg.brakeDiveHeaveCmPerG
         else:
-            cuedPitchDeg = gLongitudinal * cfg.accelPitchDegPerG
+            cuedPitchDeg = -gLongitudinal * cfg.accelPitchDegPerG
             brakeDiveCm  = 0.0
 
-        rawSurgeCm  = gLongitudinal * cfg.longitudinalSurgeCmG
-        rawSwayCm   = gLateral * cfg.lateralSwayCmPerG
+        rawSurgeCm  = -gLongitudinal * cfg.longitudinalSurgeCmG
+        rawSwayCm   = -gLateral * cfg.lateralSwayCmPerG
         rawHeaveCm  = (gVertical * cfg.verticalHeaveCmPerG) + brakeDiveCm
-        rawRollDeg  = (-gLateral * cfg.cornerRollDegPerG) + math.degrees(roadRollRad)
-        rawPitchDeg = cuedPitchDeg + math.degrees(roadPitchRad)
+        rawRollDeg  = (gLateral * cfg.cornerRollDegPerG) - math.degrees(roadRollRad)
+        rawPitchDeg = cuedPitchDeg - math.degrees(roadPitchRad)
         rawYawDeg   = yawRateRadSec * cfg.yawDegPerRadSec
 
         targetPose = PlatformPose(
@@ -102,6 +103,17 @@ class StewartKinematics:
             pitchDeg=rawPitchDeg,
             yawDeg=rawYawDeg,
         )
+
+        if not useSmoothing:
+            self._smoothedPose = PlatformPose(
+                surgeCm=targetPose.surgeCm,
+                swayCm=targetPose.swayCm,
+                heaveCm=targetPose.heaveCm,
+                rollDeg=targetPose.rollDeg,
+                pitchDeg=targetPose.pitchDeg,
+                yawDeg=targetPose.yawDeg,
+            )
+            return targetPose
 
         return self.applySmoothing(targetPose)
 

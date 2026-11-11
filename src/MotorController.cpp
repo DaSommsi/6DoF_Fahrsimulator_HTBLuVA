@@ -133,17 +133,11 @@ void MotorController::setFixedTargets(const float localAnglesRad[MOTOR_COUNT], u
 }
 
 /**
- * Sets dynamic targets from Python telemetry with step-change clamping and axis sync.
+ * Sets dynamic targets from Python telemetry with workspace clamping and axis sync.
  */
 void MotorController::setDynamicTargets(const float localAnglesRad[MOTOR_COUNT]) {
   for (int i = 0; i < MOTOR_COUNT; i++) {
-    float targetAngle = constrain(localAnglesRad[i], MIN_SAFE_ANGLE_RAD, MAX_SAFE_ANGLE_RAD);
-    float diff        = targetAngle - _lastValidTargetRad[i];
-
-    if (fabsf(diff) > MAX_STEP_CHANGE_RAD) {
-      targetAngle = _lastValidTargetRad[i] + (diff > 0.0f ? MAX_STEP_CHANGE_RAD : -MAX_STEP_CHANGE_RAD);
-    }
-
+    float targetAngle      = constrain(localAnglesRad[i], MIN_SAFE_ANGLE_RAD, MAX_SAFE_ANGLE_RAD);
     _lastValidTargetRad[i] = targetAngle;
     _targetPositionRad[i]  = targetAngle;
   }

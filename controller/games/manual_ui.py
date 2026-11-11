@@ -36,9 +36,10 @@ class ManualControlModule(IGameTelemetrySource):
         tuningConfig: MotionTuningConfig,
     ):
         super().__init__(kinematics, serialClient)
-        self._tuning      = tuningConfig
-        self._sineActive  = False
-        self._sineStart   = 0.0
+        self._tuning          = tuningConfig
+        self._sineActive      = False
+        self._sineStart       = 0.0
+        self._updatingSliders = False
         self._poseVars: Dict[str, tk.StringVar] = {}
         self._sliderVars: Dict[str, tk.DoubleVar] = {}
         self._gainVars: Dict[str, tk.DoubleVar] = {}
@@ -280,6 +281,8 @@ class ManualControlModule(IGameTelemetrySource):
 
     def _onPoseSliderChanged(self, key: str, value: float) -> None:
         """Updates entry text and sends updated pose when a slider moves."""
+        if self._updatingSliders:
+            return
         self._sineActive = False
         self._poseVars[key].set(f"{value:.2f}")
         self._sendCurrentPoseFromVars()
@@ -287,44 +290,55 @@ class ManualControlModule(IGameTelemetrySource):
     def _onPoseEntryCommitted(self, key: str) -> None:
         """Updates slider from typed text value and sends updated pose."""
         self._sineActive = False
+        self._updatingSliders = True
         try:
             val = float(self._poseVars[key].get())
             self._sliderVars[key].set(val)
         except ValueError:
             pass
+        finally:
+            self._updatingSliders = False
         self._sendCurrentPoseFromVars()
 
     def _onSendTypedPose(self) -> None:
         """Reads all 6 typed pose entry fields, updates sliders, and sends to ESP32."""
         self._sineActive = False
-        for key, textVar in self._poseVars.items():
-            try:
-                self._sliderVars[key].set(float(textVar.get()))
-            except ValueError:
-                pass
+        self._updatingSliders = True
+        try:
+            for key, textVar in self._poseVars.items():
+                try:
+                    self._sliderVars[key].set(float(textVar.get()))
+                except ValueError:
+                    pass
+        finally:
+            self._updatingSliders = False
         self._sendCurrentPoseFromVars()
 
     def _onResetPose(self) -> None:
         """Resets all 6 pose sliders to 0 and sends neutral pose."""
         self._sineActive = False
-        for key in self._sliderVars:
-            self._sliderVars[key].set(0.0)
-            self._poseVars[key].set("0.00")
+        self._updatingSliders = True
+        try:
+            for key in self._sliderVars:
+                self._sliderVars[key].set(0.0)
+                self._poseVars[key].set("0.00")
+        finally:
+            self._updatingSliders = False
         self._sendCurrentPoseFromVars()
 
     def _triggerSimulatedG(self, gLong: float, gLat: float, gVert: float) -> None:
         """Simulates a driving G-force maneuver and updates the sliders and ESP32."""
         self._sineActive = False
-        self._kinematics.resetFilter()
-        oldAlpha = self._tuning.smoothingAlpha
-        self._tuning.smoothingAlpha = 1.0
-        pose = self._kinematics.convertTelemetryToPose(gLong, gLat, gVert)
-        self._tuning.smoothingAlpha = oldAlpha
+        pose = self._kinematics.convertTelemetryToPose(gLong, gLat, gVert, useSmoothing=False)
 
-        for key in self._sliderVars:
-            val = getattr(pose, key)
-            self._sliderVars[key].set(val)
-            self._poseVars[key].set(f"{val:.2f}")
+        self._updatingSliders = True
+        try:
+            for key in self._sliderVars:
+                val = getattr(pose, key)
+                self._sliderVars[key].set(val)
+                self._poseVars[key].set(f"{val:.2f}")
+        finally:
+            self._updatingSliders = False
 
         self._sendCurrentPoseFromVars()
 
@@ -378,10 +392,14 @@ class ManualControlModule(IGameTelemetrySource):
                 pitchDeg=8.0 * math.cos(elapsed * 2.2),
                 yawDeg=6.0 * math.sin(elapsed * 1.2),
             )
-            for key in self._sliderVars:
-                val = getattr(pose, key)
-                self._sliderVars[key].set(val)
-                self._poseVars[key].set(f"{val:.2f}")
+            self._updatingSliders = True
+            try:
+                for key in self._sliderVars:
+                    val = getattr(pose, key)
+                    self._sliderVars[key].set(val)
+                    self._poseVars[key].set(f"{val:.2f}")
+            finally:
+                self._updatingSliders = False
             self._sendCurrentPoseFromVars()
 
         root.after(20, lambda: self._scheduleSineUpdate(root))
@@ -406,7 +424,7 @@ class ManualControlModule(IGameTelemetrySource):
             if cmd == "neutral":
                 print("Gesendet:", self._serialClient.sendNeutral())
             elif cmd == "brake":
-                pose = self._kinematics.convertTelemetryToPose(-1.4, 0.0, 0.0)
+                pose = self._kinematics.convertTelemetryToPose(-1.4, 0.0, 0.0, useSmoothing=False)
                 print("Gesendet:", self._serialClient.sendAnglesRad(self._kinematics.calculateServoAnglesRad(pose)))
             elif cmd.startswith("a "):
                 vals = [float(x) for x in cmd[2:].split(",")]
