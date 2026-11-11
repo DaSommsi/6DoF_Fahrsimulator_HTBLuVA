@@ -4,3 +4,5 @@
 .vscode/launch.json
 .vscode/extensions.json
 src/test.cpp
+__pycache__/
+*.pyc
