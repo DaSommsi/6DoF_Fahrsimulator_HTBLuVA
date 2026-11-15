@@ -217,6 +217,14 @@ class QueueDatabaseManager:
                     (json.dumps(100),),
                 )
 
+            cur.execute("SELECT valueJson FROM system_settings WHERE key = 'endScreenDurationSec'")
+            endRow = cur.fetchone()
+            if endRow is not None and float(json.loads(endRow["valueJson"]) or 0) < 15:
+                cur.execute(
+                    "UPDATE system_settings SET valueJson = ? WHERE key = 'endScreenDurationSec'",
+                    (json.dumps(15),),
+                )
+
             cur.execute("SELECT valueJson FROM system_settings WHERE key = 'adminPinHash'")
             if cur.fetchone() is None:
                 salt, pinHash = self._hashPin("2026")

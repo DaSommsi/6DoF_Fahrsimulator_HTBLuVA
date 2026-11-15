@@ -231,19 +231,24 @@ class F1TelemetryModule(IGameTelemetrySource):
             )
 
     def _computeLiveDeltaLocked(self, refLapMs: Optional[int]) -> int:
-        """Computes smooth live delta (ms) against refLapMs using distance buckets or track progress."""
-        if refLapMs is not None and refLapMs > 0 and self._currentLapTimeMs > 0:
+        """Computes smooth live delta (ms) against refLapMs using recorded 25m distance buckets or sector splits."""
+        if refLapMs is not None and refLapMs > 0 and self._currentLapTimeMs > 0 and self._bestSessionLapMs > 0:
             bucket = int(max(0.0, self._lapDistance) // 25.0)
-            if bucket in self._bestLapDistMap and self._bestSessionLapMs > 0:
-                expectedMs = int(self._bestLapDistMap[bucket] * (float(refLapMs) / float(self._bestSessionLapMs)))
+            refBucketMs: Optional[int] = None
+            for candidate in (bucket, bucket - 1, bucket + 1):
+                if candidate in self._bestLapDistMap:
+                    refBucketMs = self._bestLapDistMap[candidate]
+                    break
+            if refBucketMs is not None:
+                expectedMs = int(refBucketMs * (float(refLapMs) / float(self._bestSessionLapMs)))
                 return max(-9999, min(9999, int(self._currentLapTimeMs) - expectedMs))
 
-            if self._lapDistance > 25.0 and self._trackLengthMeters > 500.0:
-                progress = max(0.02, min(0.995, self._lapDistance / self._trackLengthMeters))
-                expectedMs = int(progress * float(refLapMs))
-                return max(-9999, min(9999, int(self._currentLapTimeMs) - expectedMs))
+        if self._deltaToBestMs != 0:
+            if refLapMs is not None and refLapMs > 0 and self._bestSessionLapMs > 0:
+                return max(-9999, min(9999, int(self._deltaToBestMs) + (self._bestSessionLapMs - int(refLapMs))))
+            return int(self._deltaToBestMs)
 
-        return int(self._deltaToBestMs)
+        return 0
 
     def computeLiveDeltaMs(self, refLapMs: Optional[int]) -> int:
         """Thread-safe computation of live timing delta in ms against any reference lap time."""
@@ -437,11 +442,12 @@ class F1TelemetryModule(IGameTelemetrySource):
         lapDistance = max(0.0, rawDist) if math.isfinite(rawDist) else 0.0
 
         with self._snapshotLock:
-            prevLapNum  = self._currentLapNum
-            prevBestLap = self._bestSessionLapMs
-            prevDist    = self._lapDistance
-            prevS1      = self._sector1Ms
-            prevS2      = self._sector2Ms
+            prevLapNum    = self._currentLapNum
+            prevLastLapMs = self._lastLapTimeMs
+            prevBestLap   = self._bestSessionLapMs
+            prevDist      = self._lapDistance
+            prevS1        = self._sector1Ms
+            prevS2        = self._sector2Ms
 
             self._lastLapTimeMs     = int(lastLapMs)
             self._currentLapTimeMs  = int(currentLapMs)
@@ -452,7 +458,10 @@ class F1TelemetryModule(IGameTelemetrySource):
             self._driverStatus      = int(driverStatus)
             self._resultStatus      = int(resultStatus)
 
-            if int(lapNum) > prevLapNum and prevLapNum > 0:
+            lapFinishedEdge = (int(lapNum) > prevLapNum and prevLapNum > 0) or (
+                int(lastLapMs) > 0 and int(lastLapMs) != prevLastLapMs
+            )
+            if lapFinishedEdge:
                 if prevDist > 1000.0 and prevDist > self._trackLengthMeters:
                     self._trackLengthMeters = prevDist
                 if prevS1 > 0 and prevS2 > 0 and int(lastLapMs) > (prevS1 + prevS2):
@@ -465,7 +474,8 @@ class F1TelemetryModule(IGameTelemetrySource):
                 if int(lastLapMs) > 0 and not lapInvalid and (prevBestLap == 0 or int(lastLapMs) < prevBestLap):
                     if self._currentLapDistMap:
                         self._bestLapDistMap = dict(self._currentLapDistMap)
-                self._currentLapDistMap = {}
+                if int(lapNum) > prevLapNum:
+                    self._currentLapDistMap = {}
                 if s1Ms == 0:
                     self._sector1Ms = 0
                 if s2Ms == 0:
@@ -495,7 +505,7 @@ class F1TelemetryModule(IGameTelemetrySource):
             if lastLapMs > 0 and (self._bestSessionLapMs == 0 or lastLapMs < self._bestSessionLapMs):
                 self._bestSessionLapMs = int(lastLapMs)
 
-            if self._bestSessionLapMs > 0 and (lapDistance > 25.0 or int(lapDistance // 25.0) in self._bestLapDistMap):
+            if self._bestSessionLapMs > 0 and self._bestLapDistMap:
                 self._deltaToBestMs = self._computeLiveDeltaLocked(self._bestSessionLapMs)
 
     def _parseCarTelemetryPacket(self, packetData: bytes, playerCarIndex: int) -> None:

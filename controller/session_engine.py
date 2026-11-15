@@ -95,6 +95,8 @@ class AutomatedSessionEngine:
         self._initialLapNum: int = 0
         self._lastObservedLapNum: int = 0
         self._prevLapInvalid: bool = False
+        self._lastFinishedLapValid: bool = True
+        self._lastRecordedLapTimeMs: int = 0
         self.completedFlyingLaps: int = 0
         self.bestValidLapMs: Optional[int] = None
         self.bestAnyLapMs: Optional[int] = None
@@ -523,12 +525,15 @@ class AutomatedSessionEngine:
                 self.mockSender.resetSession()
 
             getSnap = self.f1Module.getSnapshot if self.f1Module is not None else None
-            initialLap = getSnap().currentLapNum if getSnap is not None else 0
-            self._raceStartTs        = now
-            self._initialLapNum      = initialLap
-            self._lastObservedLapNum = initialLap
-            self._prevLapInvalid     = False
-            self.completedFlyingLaps = 0
+            snapInit = getSnap() if getSnap is not None else None
+            initialLap = int(snapInit.currentLapNum) if snapInit is not None else 0
+            self._raceStartTs          = now
+            self._initialLapNum        = initialLap
+            self._lastObservedLapNum   = initialLap
+            self._prevLapInvalid       = False
+            self._lastFinishedLapValid = True
+            self._lastRecordedLapTimeMs = int(snapInit.lastLapTimeMs) if (snapInit and snapInit.isConnected) else 0
+            self.completedFlyingLaps   = 0
             self.bestValidLapMs      = None
             self.bestAnyLapMs        = None
             self.phase               = SessionPhase.RACING
@@ -540,6 +545,14 @@ class AutomatedSessionEngine:
             mode="TIME_TRIAL",
             getTelemetryFn=getSnap,
         )
+
+    def _recordCompletedLapTime(self, lapMs: int, wasValid: bool) -> None:
+        """Records a newly completed lap time into best-any and best-valid trackers."""
+        self._lastRecordedLapTimeMs = lapMs
+        if self.bestAnyLapMs is None or lapMs < self.bestAnyLapMs:
+            self.bestAnyLapMs = lapMs
+        if wasValid and (self.bestValidLapMs is None or lapMs < self.bestValidLapMs):
+            self.bestValidLapMs = lapMs
 
     def _tickRacing(self, now: float) -> None:
         """Tracks Out-Lap vs Flying Laps, invalidation, DNF, track sync, and time limits."""
@@ -569,33 +582,41 @@ class AutomatedSessionEngine:
         elapsedSec = now - self._raceStartTs
         lapJustFinished = False
 
-        # 3. Lap boundary detection with Out-Lap exclusion & invalid-lap latch
+        # 3. Lap boundary detection with Out-Lap exclusion, Time-Trial reset handling & invalid-lap latch
         if snap and snap.isConnected:
-            curLap = int(snap.currentLapNum)
-            if curLap > 0 and self._initialLapNum == 0:
-                self._initialLapNum = curLap
+            curLap    = int(snap.currentLapNum)
+            rawLastMs = int(snap.lastLapTimeMs)
+
+            if curLap > 0 and (self._initialLapNum == 0 or curLap < self._lastObservedLapNum):
+                self._initialLapNum      = curLap
+                self._lastObservedLapNum = curLap
+                self._prevLapInvalid     = bool(snap.currentLapInvalid)
 
             if curLap > self._lastObservedLapNum and self._lastObservedLapNum > 0:
                 finishedLapNum = self._lastObservedLapNum
                 wasLapValid    = not self._prevLapInvalid
-                self._lastObservedLapNum = curLap
-                self._prevLapInvalid     = bool(snap.currentLapInvalid)
+                self._lastFinishedLapValid = wasLapValid
+                self._lastObservedLapNum   = curLap
+                self._prevLapInvalid       = bool(snap.currentLapInvalid)
 
-                countsAsTimedLap = countOut or (finishedLapNum > self._initialLapNum)
+                countsAsTimedLap = (rawLastMs > 0) or countOut or (finishedLapNum > self._initialLapNum)
                 if countsAsTimedLap:
                     self.completedFlyingLaps += 1
                     lapJustFinished = True
-                    lapMs = int(snap.lastLapTimeMs)
-                    if lapMs > 0:
-                        if self.bestAnyLapMs is None or lapMs < self.bestAnyLapMs:
-                            self.bestAnyLapMs = lapMs
-                        if wasLapValid and (self.bestValidLapMs is None or lapMs < self.bestValidLapMs):
-                            self.bestValidLapMs = lapMs
+                    if rawLastMs > 0 and rawLastMs != self._lastRecordedLapTimeMs:
+                        self._recordCompletedLapTime(rawLastMs, wasLapValid)
             else:
-                if snap.currentLapNum > self._lastObservedLapNum:
+                if curLap > self._lastObservedLapNum:
                     self._lastObservedLapNum = curLap
                 if snap.currentLapInvalid:
                     self._prevLapInvalid = True
+
+                # Catch delayed m_lastLapTimeInMS updates arriving one packet after the lap transition
+                if rawLastMs > 0 and rawLastMs != self._lastRecordedLapTimeMs:
+                    self._recordCompletedLapTime(rawLastMs, self._lastFinishedLapValid)
+                    if self.completedFlyingLaps == 0:
+                        self.completedFlyingLaps = 1
+                        lapJustFinished = True
 
         # 4. Auto-stop conditions
         if self.completedFlyingLaps >= targetLaps:
@@ -626,6 +647,16 @@ class AutomatedSessionEngine:
                 if settings.get("autoEspStopOnComplete", True) and hasattr(self.serialClient, "sendRemoteStop"):
                     self.serialClient.sendRemoteStop()
 
+            if self.bestValidLapMs is None and self.bestAnyLapMs is None and self.f1Module is not None:
+                snapEnd = self.f1Module.getSnapshot()
+                if snapEnd and snapEnd.bestSessionLapMs > 0:
+                    self.bestValidLapMs = int(snapEnd.bestSessionLapMs)
+                elif snapEnd and snapEnd.lastLapTimeMs > 0:
+                    if not snapEnd.currentLapInvalid:
+                        self.bestValidLapMs = int(snapEnd.lastLapTimeMs)
+                    else:
+                        self.bestAnyLapMs = int(snapEnd.lastLapTimeMs)
+
             if self.bestValidLapMs is not None:
                 finalMs    = self.bestValidLapMs
                 isValidLap = True
@@ -636,10 +667,11 @@ class AutomatedSessionEngine:
                 finalMs    = None
                 isValidLap = False
 
+            recordedLapCount = max(self.completedFlyingLaps, 1 if finalMs else 0)
             completed = self.db.completeDriverSession(
                 entryId=self.driverEntry["id"],
                 bestLapMs=finalMs,
-                lapCount=self.completedFlyingLaps,
+                lapCount=recordedLapCount,
                 validLaps=(1 if isValidLap and finalMs else 0),
                 isValidLap=isValidLap,
             )
@@ -652,12 +684,12 @@ class AutomatedSessionEngine:
                 "isValidLap": isValidLap,
                 "dailyRank": completed.get("dailyRank"),
                 "dailyTotal": completed.get("dailyTotal", 0),
-                "completedLaps": self.completedFlyingLaps,
+                "completedLaps": recordedLapCount,
                 "reason": reason,
             }
             self.driverEntry           = None
             self._endScreenStartTs     = now
-            self._endScreenTotalSec    = float(settings.get("endScreenDurationSec", 15))
+            self._endScreenTotalSec    = float(settings.get("endScreenDurationSec", 15) or 15)
             self.endScreenRemainingSec = self._endScreenTotalSec
             self.phase                 = SessionPhase.SESSION_END
 
