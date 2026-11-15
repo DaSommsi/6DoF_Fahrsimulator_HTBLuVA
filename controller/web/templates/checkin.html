@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ systemName }} · Check-in</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">{{ systemName }}</span>
+      <span class="brand-sub">{{ systemSubtitle }} · {{ orgName }}</span>
+    </div>
+    <span id="headerStatusBadge" class="badge">Lädt...</span>
+  </header>
+
+  <main class="mobile-container">
+    <!-- Resume Existing Active Ticket Banner -->
+    <div id="existingTicketBanner" class="card hidden" style="border-color: var(--accent-primary);">
+      <div class="card-title">Du bist bereits eingereiht</div>
+      <p style="margin: 0 0 10px 0;">
+        Auf diesem Gerät wurde noch ein aktives Ticket (<strong id="existingNick"></strong>) gefunden.
+      </p>
+      <a id="resumeTicketLink" href="#" class="btn btn-primary btn-block">Zum Live-Ticker wechseln</a>
+    </div>
+
+    <!-- Queue Summary Card -->
+    <section class="card">
+      <div class="card-title">
+        <span>Aktuelle Simulator-Auslastung</span>
+        <span id="trackBadge" class="badge badge-accent mono">--</span>
+      </div>
+      <div class="grid-2" style="gap: 10px;">
+        <div class="hero-stat" style="padding: 12px;">
+          <div class="hero-stat-label">Wartende Personen</div>
+          <div id="waitingCountVal" class="hero-stat-value" style="font-size: 26px;">--</div>
+        </div>
+        <div class="hero-stat" style="padding: 12px;">
+          <div class="hero-stat-label">Geschätzte Wartezeit</div>
+          <div id="waitEstimateVal" class="hero-stat-value" style="font-size: 26px;">--</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Non-Happy-Path Closed / Paused / Full Card -->
+    <section id="closedStateCard" class="card hidden">
+      <div class="card-title">Check-in derzeit nicht verfügbar</div>
+      <div id="closedReasonBox" class="alert-box alert-warn" style="margin-bottom: 10px;"></div>
+      <p class="form-hint" style="margin: 0;">
+        Diese Seite aktualisiert sich automatisch in Echtzeit, sobald wieder Plätze frei werden.
+      </p>
+    </section>
+
+    <!-- Check-in Form Card -->
+    <section id="checkinFormCard" class="card">
+      <div class="card-title">Virtuelle Warteschlange · Check-in</div>
+
+      <div id="formErrorBox" class="alert-box alert-err hidden"></div>
+
+      <form id="checkinForm">
+        <div class="form-group">
+          <label class="form-label" for="nicknameInput">Name / Fahrer-Nickname *</label>
+          <input
+            id="nicknameInput"
+            class="input"
+            type="text"
+            minlength="2"
+            maxlength="20"
+            required
+            placeholder="z.B. Max oder SpeedRacer"
+            autocomplete="nickname"
+          />
+          <div class="form-hint">Wird am Stand-TV und auf der Ergebnis-Bestenliste angezeigt (2–20 Zeichen).</div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="presetSelect">Gewünschtes Fahrgefühl (Motion-Intensität)</label>
+          <select id="presetSelect" class="select">
+            <option value="Sanft / Besucher">Sanft / Besucher (Weich &amp; Einsteigerfreundlich)</option>
+            <option value="Standard" selected>Standard (Realistischer Messe-Mix)</option>
+            <option value="Intensiv / Racer">Intensiv / Racer (Volle 6DoF-G-Kräfte)</option>
+          </select>
+          <div class="form-hint">Kann beim Einsteigen direkt am Cockpit nochmals angepasst werden.</div>
+        </div>
+
+        <div class="grid-2" style="gap: 10px;">
+          <div class="form-group">
+            <label class="form-label" for="phoneInput">Telefonnummer (optional)</label>
+            <input id="phoneInput" class="input" type="tel" placeholder="+43 660 ..." autocomplete="tel" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="emailInput">E-Mail (optional)</label>
+            <input id="emailInput" class="input" type="email" placeholder="name@beispiel.at" autocomplete="email" />
+          </div>
+        </div>
+        <p class="form-hint" style="margin-top: -6px; margin-bottom: 12px;">
+          Kontaktdaten sind freiwillig, niemals öffentlich sichtbar und dienen ausschließlich dem Standpersonal zur kurzfristigen Rückfrage (z.B. bei verpasstem Slot). Am Veranstaltungsende werden alle Kontaktdaten per DSGVO-Cleanup anonymisiert.
+        </p>
+
+        <div class="card-title" style="margin-top: 12px;">Pflicht-Hinweise &amp; Sicherheit</div>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="cbHeightWeight" required />
+          <span>
+            <strong>Körpergröße &amp; Gewicht:</strong> Ich bestätige, dass ich mindestens
+            <strong id="minHeightText">{{ settings.minHeightCm }} cm</strong> groß bin und maximal
+            <strong id="maxWeightText">{{ settings.maxWeightKg }} kg</strong> wiege.
+          </span>
+        </label>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="cbSafetyHealth" required />
+          <span>
+            <strong>Gesundheitliche Eignung (6DoF-Motion):</strong> Ich bestätige, dass keine akuten Herz-Kreislauf-Erkrankungen, Rücken-/Wirbelsäulenschäden, Gleichgewichtsstörungen, Epilepsie oder eine Schwangerschaft vorliegen.
+          </span>
+        </label>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="cbLiability" required />
+          <span>
+            <strong>Haftungsausschluss &amp; Sicherheitsregeln:</strong> Die Nutzung des 6DoF-Simulators erfolgt auf eigene Verantwortung. Sicherheitsgurt anlegen und den Anweisungen des HTBLuVA-Standpersonals ist zwingend Folge zu leisten.
+          </span>
+        </label>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="cbGdpr" required />
+          <span>
+            <strong>DSGVO-Einwilligung:</strong> Ich willige ein, dass mein Nickname und meine Rundenzeit für die Warteschlange, das öffentliche Leaderboard sowie meine Ergebnis-Karte gespeichert werden. Optionale Kontaktdaten werden nach dem Event gelöscht/anonymisiert.
+          </span>
+        </label>
+
+        <button id="submitBtn" type="submit" class="btn btn-primary btn-block" style="padding: 13px; font-size: 15px; margin-top: 8px;">
+          Jetzt verbindlich einreihen
+        </button>
+      </form>
+    </section>
+  </main>
+
+  <script>
+    const TOKEN_STORAGE_KEY = "hexadrive_active_token";
+
+    function formatWaitMinutes(sec) {
+      if (!sec || sec <= 0) return "Sofort";
+      const mins = Math.ceil(sec / 60);
+      return `ca. ${mins} Min.`;
+    }
+
+    async function checkSavedTicket() {
+      const savedToken = localStorage.getItem(TOKEN_STORAGE_KEY);
+      if (!savedToken) return;
+      try {
+        const res = await fetch(`/api/ticket/${encodeURIComponent(savedToken)}`);
+        if (!res.ok) {
+          localStorage.removeItem(TOKEN_STORAGE_KEY);
+          return;
+        }
+        const ticket = await res.json();
+        if (["WAITING", "CALLED", "ACTIVE"].includes(ticket.status)) {
+          document.getElementById("existingNick").textContent = `#${String(ticket.ticketNumber).padStart(3, "0")} ${ticket.nickname}`;
+          document.getElementById("resumeTicketLink").href = `/ticket/${savedToken}`;
+          document.getElementById("existingTicketBanner").classList.remove("hidden");
+        } else {
+          localStorage.removeItem(TOKEN_STORAGE_KEY);
+        }
+      } catch (_err) {}
+    }
+
+    function applyPublicState(state) {
+      const s = state.settings;
+      document.getElementById("trackBadge").textContent = s.activeTrack;
+      document.getElementById("waitingCountVal").textContent = `${state.queueCount} / ${s.maxQueueSize}`;
+      document.getElementById("minHeightText").textContent = `${s.minHeightCm} cm`;
+      document.getElementById("maxWeightText").textContent = `${s.maxWeightKg} kg`;
+
+      const statusBadge = document.getElementById("headerStatusBadge");
+      const closedCard  = document.getElementById("closedStateCard");
+      const closedBox   = document.getElementById("closedReasonBox");
+      const formCard    = document.getElementById("checkinFormCard");
+
+      if (s.operatingMode !== "MESSE") {
+        statusBadge.textContent = `MODUS: ${s.operatingMode}`;
+        statusBadge.className = "badge badge-warn";
+        document.getElementById("waitEstimateVal").textContent = "Pausiert";
+        closedBox.textContent = s.operatingMode === "FREE_PLAY"
+          ? "Der Simulator befindet sich aktuell im Free-Play / Demo-Modus. Der Messe-Check-in ist vorübergehend geschlossen."
+          : "Der Simulator befindet sich aktuell im Wartungsmodus. Bitte hab einen kurzen Moment Geduld.";
+        closedCard.classList.remove("hidden");
+        formCard.classList.add("hidden");
+        return;
+      }
+
+      if (!s.checkinEnabled) {
+        statusBadge.textContent = "CHECK-IN PAUSIERT";
+        statusBadge.className = "badge badge-warn";
+        document.getElementById("waitEstimateVal").textContent = formatWaitMinutes(state.nextCheckinWaitSec);
+        closedBox.textContent = "Die Registrierung wurde vom Standpersonal vorübergehend pausiert.";
+        closedCard.classList.remove("hidden");
+        formCard.classList.add("hidden");
+        return;
+      }
+
+      if (state.queueCount >= s.maxQueueSize) {
+        statusBadge.textContent = "WARTELISTE VOLL";
+        statusBadge.className = "badge badge-err";
+        document.getElementById("waitEstimateVal").textContent = formatWaitMinutes(state.nextCheckinWaitSec);
+        closedBox.textContent = `Aktuell sind alle ${s.maxQueueSize} Warteplätze belegt. Sobald ein Fahrer fertig ist, wird hier automatisch ein Platz frei.`;
+        closedCard.classList.remove("hidden");
+        formCard.classList.add("hidden");
+        return;
+      }
+
+      statusBadge.textContent = "CHECK-IN OFFEN";
+      statusBadge.className = "badge badge-ok";
+      document.getElementById("waitEstimateVal").textContent = formatWaitMinutes(state.nextCheckinWaitSec);
+      closedCard.classList.add("hidden");
+      formCard.classList.remove("hidden");
+    }
+
+    function connectWebSocket() {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const ws = new WebSocket(`${proto}://${location.host}/ws/live?role=public`);
+      ws.onmessage = (evt) => {
+        const msg = JSON.parse(evt.data);
+        if (msg.type === "state") applyPublicState(msg.data);
+      };
+      ws.onclose = () => setTimeout(connectWebSocket, 3000);
+    }
+
+    document.getElementById("checkinForm").addEventListener("submit", async (evt) => {
+      evt.preventDefault();
+      const errBox    = document.getElementById("formErrorBox");
+      const submitBtn = document.getElementById("submitBtn");
+      errBox.classList.add("hidden");
+      submitBtn.disabled = true;
+
+      const payload = {
+        nickname: document.getElementById("nicknameInput").value.trim(),
+        experiencePreset: document.getElementById("presetSelect").value,
+        phone: document.getElementById("phoneInput").value.trim(),
+        email: document.getElementById("emailInput").value.trim(),
+        consentHeightWeight: document.getElementById("cbHeightWeight").checked,
+        consentSafetyHealth: document.getElementById("cbSafetyHealth").checked,
+        consentLiability: document.getElementById("cbLiability").checked,
+        consentGdpr: document.getElementById("cbGdpr").checked,
+      };
+
+      try {
+        const res = await fetch("/api/checkin", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.detail || "Check-in fehlgeschlagen.");
+        }
+        localStorage.setItem(TOKEN_STORAGE_KEY, data.token);
+        window.location.href = `/ticket/${encodeURIComponent(data.token)}`;
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.classList.remove("hidden");
+        submitBtn.disabled = false;
+      }
+    });
+
+    checkSavedTicket();
+    fetch("/api/state").then((r) => r.json()).then(applyPublicState).catch(() => {});
+    connectWebSocket();
+  </script>
+</body>
+</html>

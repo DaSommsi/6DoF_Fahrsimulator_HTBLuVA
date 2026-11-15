@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ systemName }} · Mein Ticket</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">{{ systemName }}</span>
+      <span class="brand-sub" id="ticketHeaderNr">Ticket #---</span>
+    </div>
+    <span id="wsLivePill" class="badge badge-ok">LIVE</span>
+  </header>
+
+  <main class="mobile-container">
+    <!-- Two-Stage Call-Up Alert Banners -->
+    <div id="alertStage1" class="call-stage-prep hidden" style="margin-bottom: 14px;">
+      <div style="font-size: 20px; font-weight: 800;">MACH DICH BEREIT!</div>
+      <div style="margin-top: 4px; font-size: 14px;">
+        Du stehst jetzt auf <strong>Platz #<span id="prepPosVal">-</span></strong>.
+        Bitte begib dich langsam zum {{ systemName }} Simulator-Stand!
+      </div>
+    </div>
+
+    <div id="alertStage2" class="call-stage-now hidden" style="margin-bottom: 14px;">
+      <div style="font-size: 24px; font-weight: 800;">DU BIST DRAN!</div>
+      <div style="margin-top: 6px; font-size: 15px;">
+        Bitte melde dich sofort beim Standpersonal am 6DoF-Cockpit und schnalle dich an!
+      </div>
+    </div>
+
+    <!-- Opt-In Audio & Vibration Permission Banner (required by iOS/Android browsers) -->
+    <section id="notifyUnlockCard" class="card">
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+        <div>
+          <strong style="font-size: 14px;">Ton- &amp; Vibrations-Alarm</strong>
+          <div class="form-hint" style="margin-top: 2px;">
+            Hinweis: Auf Smartphones erfordert die Browser-Sicherheit einmaliges Tippen, damit dein Handy vibrieren &amp; klingeln darf, wenn dein Slot dran ist.
+          </div>
+        </div>
+        <button id="enableSoundBtn" class="btn btn-primary btn-sm" style="flex-shrink: 0;">
+          Alarm aktivieren
+        </button>
+      </div>
+      <div id="soundActiveMsg" class="badge badge-ok hidden" style="margin-top: 8px;">
+        Audio- &amp; Vibrations-Alarm für diesen Tab aktiviert
+      </div>
+    </section>
+
+    <!-- Pause / E-Stop Warning -->
+    <div id="pausedNoticeBox" class="alert-box alert-warn hidden">
+      <strong>Warteschlange pausiert:</strong> <span id="pausedReasonTxt"></span> Deine Position bleibt reserviert.
+    </div>
+
+    <!-- Waiting / Active Status View -->
+    <section id="queueStatusView" class="card">
+      <div class="card-title">
+        <span>Fahrer: <strong id="driverNickLbl">--</strong></span>
+        <span id="statusBadge" class="badge badge-accent">--</span>
+      </div>
+
+      <div class="grid-2" style="gap: 10px; margin-bottom: 12px;">
+        <div class="hero-stat">
+          <div class="hero-stat-label">Aktuelle Position</div>
+          <div id="posValueLbl" class="hero-stat-value">#--</div>
+        </div>
+        <div class="hero-stat">
+          <div class="hero-stat-label">Geschätzte Wartezeit</div>
+          <div id="waitValueLbl" class="hero-stat-value" style="font-size: 28px;">--</div>
+        </div>
+      </div>
+
+      <div class="alert-box" style="background: var(--bg-muted); margin-bottom: 12px;">
+        <div><strong>Strecke:</strong> <span id="trackLbl">--</span></div>
+        <div><strong>Gewähltes Preset:</strong> <span id="presetLbl">--</span></div>
+        <div><strong>Voraussichtlicher Start:</strong> <span id="etaClockLbl" class="mono">--:-- Uhr</span></div>
+      </div>
+
+      <!-- Self-Service Controls -->
+      <div id="selfServiceBox" class="grid-2" style="gap: 10px;">
+        <button id="snoozeBtn" class="btn btn-outline btn-block">
+          Nach hinten schieben (+3)
+        </button>
+        <button id="cancelBtn" class="btn btn-err btn-block">
+          Platz stornieren
+        </button>
+      </div>
+      <div id="snoozeHint" class="form-hint" style="text-align: center; margin-top: 6px;"></div>
+    </section>
+
+    <!-- Terminal States (Cancelled / NoShow) -->
+    <section id="closedTicketView" class="card hidden">
+      <div class="card-title" id="closedTicketTitle">Ticket beendet</div>
+      <p id="closedTicketMsg" style="margin: 0 0 12px 0;"></p>
+      <a href="/checkin" class="btn btn-primary btn-block">Neu einreihen</a>
+    </section>
+
+    <!-- Post-Drive Result & 9:16 Share Card View -->
+    <section id="resultView" class="card hidden">
+      <div class="card-title">
+        <span>Dein {{ systemName }} Ergebnis</span>
+        <span class="badge badge-ok">FAHRT BEENDET</span>
+      </div>
+
+      <div class="hero-stat" style="border-color: var(--accent-primary); margin-bottom: 12px;">
+        <div class="hero-stat-label">Beste Rundenzeit</div>
+        <div id="resLapTime" class="hero-stat-value" style="font-size: 40px;">--:--.---</div>
+      </div>
+
+      <div class="grid-2" style="gap: 10px; margin-bottom: 14px;">
+        <div class="hero-stat" style="padding: 12px;">
+          <div class="hero-stat-label">Tages-Platzierung</div>
+          <div id="resDailyRank" class="hero-stat-value" style="font-size: 24px;">--</div>
+        </div>
+        <div class="hero-stat" style="padding: 12px;">
+          <div class="hero-stat-label">All-Time Strecke</div>
+          <div id="resAllTimeRank" class="hero-stat-value" style="font-size: 24px;">--</div>
+        </div>
+      </div>
+
+      <div class="grid-2" style="gap: 10px; margin-bottom: 14px;">
+        <button id="shareNativeBtn" class="btn btn-primary btn-block">
+          Story teilen (Instagram / WhatsApp)
+        </button>
+        <a id="downloadCardLink" href="#" download class="btn btn-outline btn-block">
+          9:16 Grafik speichern (PNG)
+        </a>
+      </div>
+
+      <div style="text-align: center; background: var(--bg-muted); padding: 10px; border-radius: var(--radius); border: 1px solid var(--border-color);">
+        <div class="form-hint" style="margin-bottom: 8px;">Vorschau deiner 9:16 Ergebnis-Grafik:</div>
+        <img id="shareCardPreview" src="" alt="Ergebnis-Grafik" style="width: 100%; max-width: 280px; border-radius: var(--radius); border: 1px solid var(--border-color);" />
+      </div>
+
+      <a href="/checkin" class="btn btn-outline btn-block" style="margin-top: 12px;">
+        Nochmal fahren / Neu einreihen
+      </a>
+    </section>
+  </main>
+
+  <script>
+    const TICKET_TOKEN = "{{ token }}";
+    const TOKEN_STORAGE_KEY = "hexadrive_active_token";
+
+    let soundUnlocked = false;
+    let lastAlertStage = 0;
+    let audioCtx = null;
+
+    function unlockAlerts() {
+      try {
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        if (AudioContext && !audioCtx) {
+          audioCtx = new AudioContext();
+        }
+        if (audioCtx && audioCtx.state === "suspended") {
+          audioCtx.resume();
+        }
+        if (navigator.vibrate) {
+          navigator.vibrate([80, 40, 80]);
+        }
+        soundUnlocked = true;
+        document.getElementById("enableSoundBtn").classList.add("hidden");
+        document.getElementById("soundActiveMsg").classList.remove("hidden");
+      } catch (_err) {}
+    }
+
+    function playChimeAndVibrate(stage) {
+      if (navigator.vibrate) {
+        if (stage === 2) navigator.vibrate([300, 120, 300, 120, 450]);
+        else navigator.vibrate([200, 100, 200]);
+      }
+      if (!soundUnlocked || !audioCtx) return;
+      try {
+        const now = audioCtx.currentTime;
+        const freqs = stage === 2 ? [523.25, 659.25, 783.99, 1046.5] : [587.33, 880.0];
+        freqs.forEach((f, idx) => {
+          const osc  = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = "triangle";
+          osc.frequency.setValueAtTime(f, now + idx * 0.14);
+          gain.gain.setValueAtTime(0.18, now + idx * 0.14);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.25);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(now + idx * 0.14);
+          osc.stop(now + idx * 0.14 + 0.28);
+        });
+      } catch (_err) {}
+    }
+
+    function formatWait(sec) {
+      if (sec <= 30) return "< 1 Min.";
+      const mins = Math.ceil(sec / 60);
+      return `ca. ${mins} Min.`;
+    }
+
+    function formatClock(ts) {
+      const d = new Date(ts * 1000);
+      return d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) + " Uhr";
+    }
+
+    function renderTicket(t) {
+      document.getElementById("ticketHeaderNr").textContent = `Ticket #${String(t.ticketNumber).padStart(3, "0")}`;
+      document.getElementById("driverNickLbl").textContent = t.nickname;
+      document.getElementById("statusBadge").textContent   = t.status;
+      document.getElementById("trackLbl").textContent      = t.trackName;
+      document.getElementById("presetLbl").textContent     = t.experiencePreset;
+
+      const stage1El = document.getElementById("alertStage1");
+      const stage2El = document.getElementById("alertStage2");
+      stage1El.classList.add("hidden");
+      stage2El.classList.add("hidden");
+
+      const statusView = document.getElementById("queueStatusView");
+      const resultView = document.getElementById("resultView");
+      const closedView = document.getElementById("closedTicketView");
+      const pausedBox  = document.getElementById("pausedNoticeBox");
+
+      if (t.status === "COMPLETED") {
+        localStorage.removeItem(TOKEN_STORAGE_KEY);
+        statusView.classList.add("hidden");
+        closedView.classList.add("hidden");
+        pausedBox.classList.add("hidden");
+        document.getElementById("notifyUnlockCard").classList.add("hidden");
+        resultView.classList.remove("hidden");
+
+        document.getElementById("resLapTime").textContent = t.bestLapMs ? t.bestLapFormatted : "SESSION OK";
+        document.getElementById("resDailyRank").textContent = t.dailyRank ? `#${t.dailyRank} / ${t.dailyTotal}` : "--";
+        document.getElementById("resAllTimeRank").textContent = t.allTimeRank ? `#${t.allTimeRank} / ${t.allTimeTotal}` : "--";
+
+        const cardUrl = `/api/ticket/${encodeURIComponent(TICKET_TOKEN)}/share-card.png`;
+        document.getElementById("shareCardPreview").src = cardUrl + "?t=" + Date.now();
+        document.getElementById("downloadCardLink").href = cardUrl + "?download=1";
+        return;
+      }
+
+      if (t.status === "CANCELLED" || t.status === "NOSHOW") {
+        localStorage.removeItem(TOKEN_STORAGE_KEY);
+        statusView.classList.add("hidden");
+        resultView.classList.add("hidden");
+        document.getElementById("notifyUnlockCard").classList.add("hidden");
+        closedView.classList.remove("hidden");
+        document.getElementById("closedTicketTitle").textContent = t.status === "CANCELLED" ? "Ticket storniert" : "Slot verpasst (No-Show)";
+        document.getElementById("closedTicketMsg").textContent = t.status === "CANCELLED"
+          ? "Dein Platz in der Warteschlange wurde freigegeben."
+          : "Dein Aufruf ist leider verfallen. Du kannst dich jederzeit neu einreihen.";
+        return;
+      }
+
+      // Active / Waiting / Called
+      statusView.classList.remove("hidden");
+      resultView.classList.add("hidden");
+      closedView.classList.add("hidden");
+
+      if (t.isPaused) {
+        pausedBox.classList.remove("hidden");
+        document.getElementById("pausedReasonTxt").textContent = `Aktueller Modus: ${t.operatingMode}.`;
+      } else {
+        pausedBox.classList.add("hidden");
+      }
+
+      if (t.status === "ACTIVE") {
+        document.getElementById("posValueLbl").textContent  = "FAHRT";
+        document.getElementById("waitValueLbl").textContent = "JETZT";
+        document.getElementById("etaClockLbl").textContent  = "Im Cockpit";
+        document.getElementById("selfServiceBox").classList.add("hidden");
+      } else {
+        document.getElementById("posValueLbl").textContent  = t.queuePosition ? `#${t.queuePosition}` : "--";
+        document.getElementById("waitValueLbl").textContent = t.isPaused ? "Pausiert" : formatWait(t.estimatedWaitSec);
+        document.getElementById("etaClockLbl").textContent  = t.isPaused ? "--" : formatClock(t.estimatedStartTs);
+        document.getElementById("selfServiceBox").classList.remove("hidden");
+      }
+
+      if (t.alertStage === 2) {
+        stage2El.classList.remove("hidden");
+      } else if (t.alertStage === 1) {
+        document.getElementById("prepPosVal").textContent = t.queuePosition;
+        stage1El.classList.remove("hidden");
+      }
+
+      if (t.alertStage > lastAlertStage) {
+        playChimeAndVibrate(t.alertStage);
+      }
+      lastAlertStage = t.alertStage;
+
+      const snoozeBtn = document.getElementById("snoozeBtn");
+      snoozeBtn.textContent = `Nach hinten (+${t.snoozePositions})`;
+      snoozeBtn.disabled = (t.snoozesRemaining <= 0 || t.status !== "WAITING");
+      document.getElementById("snoozeHint").textContent =
+        `Noch ${t.snoozesRemaining}x nach hinten verschieben möglich.`;
+    }
+
+    async function fetchTicketNow() {
+      try {
+        const res = await fetch(`/api/ticket/${encodeURIComponent(TICKET_TOKEN)}`);
+        if (res.ok) {
+          const data = await res.json();
+          renderTicket(data);
+        }
+      } catch (_err) {}
+    }
+
+    function connectTicketWs() {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const ws = new WebSocket(`${proto}://${location.host}/ws/live?role=ticket&token=${encodeURIComponent(TICKET_TOKEN)}`);
+      const pill = document.getElementById("wsLivePill");
+
+      ws.onopen = () => {
+        pill.textContent = "LIVE";
+        pill.className = "badge badge-ok";
+      };
+      ws.onmessage = (evt) => {
+        const msg = JSON.parse(evt.data);
+        if (msg.type === "ticket") renderTicket(msg.data);
+      };
+      ws.onclose = () => {
+        pill.textContent = "VERBINDE...";
+        pill.className = "badge badge-warn";
+        setTimeout(connectTicketWs, 2500);
+      };
+    }
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        fetchTicketNow();
+      }
+    });
+
+    document.getElementById("enableSoundBtn").addEventListener("click", unlockAlerts);
+
+    document.getElementById("snoozeBtn").addEventListener("click", async () => {
+      const res = await fetch(`/api/ticket/${encodeURIComponent(TICKET_TOKEN)}/snooze`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) alert(data.detail || "Verschieben fehlgeschlagen.");
+      else renderTicket(data);
+    });
+
+    document.getElementById("cancelBtn").addEventListener("click", async () => {
+      if (!confirm("Möchtest du deinen Platz in der Warteschlange wirklich stornieren?")) return;
+      const res = await fetch(`/api/ticket/${encodeURIComponent(TICKET_TOKEN)}/cancel`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) alert(data.detail || "Storno fehlgeschlagen.");
+      else renderTicket(data);
+    });
+
+    document.getElementById("shareNativeBtn").addEventListener("click", async () => {
+      const url = `/api/ticket/${encodeURIComponent(TICKET_TOKEN)}/share-card.png`;
+      try {
+        const resp = await fetch(url);
+        const blob = await resp.blob();
+        const file = new File([blob], "hexadrive_result.png", { type: "image/png" });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            title: "Mein HEXADRIVE 6DoF Simulator Ergebnis",
+            text: "Schau dir meine Rundenzeit am 6DoF Fahrsimulator der HTBLuVA Salzburg an!",
+            files: [file],
+          });
+          return;
+        }
+      } catch (_err) {}
+      window.open(url + "?download=1", "_blank");
+    });
+
+    fetchTicketNow();
+    connectTicketWs();
+  </script>
+</body>
+</html>

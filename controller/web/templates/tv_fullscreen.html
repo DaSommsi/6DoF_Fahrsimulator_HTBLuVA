@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ systemName }} · Stand-TV</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar" style="padding: 12px 24px;">
+    <div class="brand">
+      <span class="brand-mark" style="font-size: 18px; padding: 7px 14px;">{{ systemName }}</span>
+      <span class="brand-sub" style="font-size: 14px;">{{ systemSubtitle }} · {{ orgName }}</span>
+    </div>
+    <div style="display: flex; align-items: center; gap: 10px;">
+      <span id="tvTrackBadge" class="badge badge-accent" style="font-size: 14px;">--</span>
+      <span id="tvModeBadge" class="badge" style="font-size: 14px;">MESSE</span>
+      <span id="tvHwBadge" class="badge" style="font-size: 14px;">HARDWARE: --</span>
+    </div>
+  </header>
+
+  <main class="container" style="max-width: 1440px; padding: 20px 24px;">
+    <!-- E-Stop Banner -->
+    <div id="tvEStopBanner" class="alert-box alert-err hidden" style="font-size: 18px; font-weight: 700; text-align: center;">
+      NOT-AUS AKTIV · Plattform gestoppt · Bitte kurz warten
+    </div>
+
+    <div class="grid-asym" style="gap: 20px;">
+      <!-- Left: Current Driver + Called + Queue -->
+      <div>
+        <section class="card" style="border-color: var(--accent-primary); border-width: 2px;">
+          <div class="card-title" style="font-size: 15px;">
+            <span>Aktuell im Cockpit</span>
+            <span id="tvTimerBadge" class="badge badge-accent mono" style="font-size: 16px;">--:--</span>
+          </div>
+          <div id="tvActiveDriverBox" style="padding: 8px 0;">
+            <div style="font-size: 28px; font-weight: 800; color: var(--text-muted);">Cockpit aktuell frei</div>
+          </div>
+        </section>
+
+        <section id="tvCalledCard" class="card hidden" style="border-color: var(--status-ok); border-width: 2px; background: var(--status-ok-bg);">
+          <div class="card-title" style="color: #14532d; border-color: var(--status-ok-border);">
+            Jetzt aufgerufen — Bitte zum Simulator kommen!
+          </div>
+          <div id="tvCalledList" style="display: flex; flex-wrap: wrap; gap: 12px;"></div>
+        </section>
+
+        <section class="card">
+          <div class="card-title" style="font-size: 15px;">
+            <span>Nächste Fahrer in der Warteschlange</span>
+            <span id="tvQueueCountBadge" class="badge mono">0 wartend</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table" style="font-size: 16px;">
+              <thead>
+                <tr>
+                  <th>Pos</th>
+                  <th>Ticket</th>
+                  <th>Fahrer</th>
+                  <th>Preset</th>
+                  <th style="text-align: right;">Wartezeit</th>
+                </tr>
+              </thead>
+              <tbody id="tvQueueBody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <!-- Right: QR Check-in + Top 10 Leaderboard -->
+      <div>
+        <section class="card" style="display: flex; align-items: center; gap: 18px; border-color: var(--text-primary); border-width: 2px;">
+          <img
+            id="tvQrImg"
+            src="/api/qr.png"
+            alt="QR Code Check-in"
+            style="width: 170px; height: 170px; border: 1px solid var(--border-color); border-radius: var(--radius); background: #fff; flex-shrink: 0;"
+          />
+          <div>
+            <div style="font-size: 20px; font-weight: 800; margin-bottom: 6px;">JETZT EINREIHEN &amp; FAHREN!</div>
+            <p style="margin: 0 0 8px 0; color: var(--text-secondary); font-size: 14px;">
+              QR-Code mit dem Smartphone scannen, Sicherheitscheck bestätigen und Wartezeit live am Handy verfolgen.
+            </p>
+            <div id="tvCheckinWaitBadge" class="badge badge-accent" style="font-size: 14px;">Wartezeit neu: --</div>
+            <div id="tvPublicUrlText" class="mono" style="font-size: 12px; color: var(--text-muted); margin-top: 8px; word-break: break-all;"></div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-title" style="font-size: 15px;">
+            <span>Top 10 Bestzeiten (<span id="tvBoardScope">Heute</span>)</span>
+            <span id="tvBoardTrack" class="badge mono">--</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table" style="font-size: 15px;">
+              <thead>
+                <tr>
+                  <th>Platz</th>
+                  <th>Fahrer</th>
+                  <th>Preset</th>
+                  <th style="text-align: right;">Rundenzeit</th>
+                </tr>
+              </thead>
+              <tbody id="tvLeaderboardBody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    let latestState = null;
+    let lastQrBaseUrl = "";
+
+    function escapeHtml(text) {
+      return String(text || "").replace(/[&<>"']/g, (c) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[c]));
+    }
+
+    function formatMinSec(sec) {
+      const s = Math.max(0, Math.floor(sec));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+    }
+
+    function formatWaitText(sec) {
+      if (!sec || sec <= 30) return "< 1 Min.";
+      return `ca. ${Math.ceil(sec / 60)} Min.`;
+    }
+
+    function renderTvState(state) {
+      latestState = state;
+      const s = state.settings;
+      const hw = state.hardware || {};
+
+      document.getElementById("tvTrackBadge").textContent = s.activeTrack;
+      document.getElementById("tvBoardTrack").textContent = s.activeTrack;
+      document.getElementById("tvBoardScope").textContent = s.leaderboardScope === "alltime" ? "All-Time" : "Heute";
+      document.getElementById("tvModeBadge").textContent  = `MODUS: ${s.operatingMode}`;
+      document.getElementById("tvQueueCountBadge").textContent = `${state.queueCount} wartend`;
+      document.getElementById("tvCheckinWaitBadge").textContent = `Wartezeit neu: ${formatWaitText(state.nextCheckinWaitSec)}`;
+      document.getElementById("tvPublicUrlText").textContent = `${s.publicBaseUrl}/checkin`;
+
+      if (lastQrBaseUrl !== s.publicBaseUrl) {
+        lastQrBaseUrl = s.publicBaseUrl;
+        document.getElementById("tvQrImg").src = `/api/qr.png?t=${Date.now()}`;
+      }
+
+      const hwBadge = document.getElementById("tvHwBadge");
+      const eStopBanner = document.getElementById("tvEStopBanner");
+      if (hw.eStopActive) {
+        hwBadge.textContent = "NOT-AUS AKTIV";
+        hwBadge.className = "badge badge-err";
+        eStopBanner.classList.remove("hidden");
+      } else {
+        eStopBanner.classList.add("hidden");
+        hwBadge.textContent = hw.connected ? `ESP32: ${hw.stateName}` : "SIMULATION / OFFLINE";
+        hwBadge.className = hw.connected ? "badge badge-ok" : "badge";
+      }
+
+      const activeBox = document.getElementById("tvActiveDriverBox");
+      if (state.activeDriver) {
+        const d = state.activeDriver;
+        activeBox.innerHTML = `
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+            <div>
+              <span class="badge badge-accent mono">#${String(d.ticketNumber).padStart(3, "0")}</span>
+              <span style="font-size: 32px; font-weight: 800; margin-left: 8px;">${escapeHtml(d.nickname)}</span>
+            </div>
+            <span class="badge">${escapeHtml(d.experiencePreset)}</span>
+          </div>`;
+        document.getElementById("tvTimerBadge").textContent = `Rest: ${formatMinSec(d.remainingSec || 0)}`;
+      } else {
+        activeBox.innerHTML = `<div style="font-size: 26px; font-weight: 700; color: var(--text-muted);">Bereit für nächsten Fahrer</div>`;
+        document.getElementById("tvTimerBadge").textContent = "FREI";
+      }
+
+      const calledCard = document.getElementById("tvCalledCard");
+      const calledList = document.getElementById("tvCalledList");
+      if (state.calledDrivers && state.calledDrivers.length > 0) {
+        calledCard.classList.remove("hidden");
+        calledList.innerHTML = state.calledDrivers.map((c) => `
+          <div class="badge badge-ok" style="font-size: 20px; padding: 10px 16px;">
+            #${String(c.ticketNumber).padStart(3, "0")} · ${escapeHtml(c.nickname)}
+          </div>`).join("");
+      } else {
+        calledCard.classList.add("hidden");
+      }
+
+      const qBody = document.getElementById("tvQueueBody");
+      const rows  = (state.waitingQueue || []).slice(0, 8);
+      if (rows.length === 0) {
+        qBody.innerHTML = `<tr><td colspan="5" style="text-align:center; color:var(--text-muted); padding:20px;">Aktuell keine Wartenden — direkt QR-Code scannen!</td></tr>`;
+      } else {
+        qBody.innerHTML = rows.map((w) => `
+          <tr>
+            <td class="mono" style="font-weight:700;">#${w.queuePosition}</td>
+            <td class="mono">#${String(w.ticketNumber).padStart(3, "0")}</td>
+            <td style="font-weight:700;">${escapeHtml(w.nickname)} ${w.isVip ? '<span class="badge badge-vip">VIP</span>' : ''}</td>
+            <td>${escapeHtml(w.experiencePreset)}</td>
+            <td class="mono" style="text-align:right; font-weight:700;">${s.operatingMode !== "MESSE" ? "Pausiert" : formatWaitText(w.estimatedWaitSec)}</td>
+          </tr>`).join("");
+      }
+
+      const lbBody = document.getElementById("tvLeaderboardBody");
+      const board  = state.leaderboard || [];
+      if (board.length === 0) {
+        lbBody.innerHTML = `<tr><td colspan="4" style="text-align:center; color:var(--text-muted); padding:20px;">Noch keine gezeiteten Runden auf dieser Strecke.</td></tr>`;
+      } else {
+        lbBody.innerHTML = board.map((b) => `
+          <tr>
+            <td class="mono" style="font-weight:700;">${b.rank}.</td>
+            <td style="font-weight:700;">${escapeHtml(b.nickname)}</td>
+            <td>${escapeHtml(b.experiencePreset)}</td>
+            <td class="mono" style="text-align:right; font-weight:700; color:var(--accent-primary);">${escapeHtml(b.lapTimeFormatted)}</td>
+          </tr>`).join("");
+      }
+    }
+
+    function connectTvWs() {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const ws = new WebSocket(`${proto}://${location.host}/ws/live?role=public`);
+      ws.onmessage = (evt) => {
+        const msg = JSON.parse(evt.data);
+        if (msg.type === "state") renderTvState(msg.data);
+      };
+      ws.onclose = () => setTimeout(connectTvWs, 2500);
+    }
+
+    fetch("/api/state").then((r) => r.json()).then(renderTvState).catch(() => {});
+    connectTvWs();
+    setInterval(() => {
+      if (latestState && latestState.activeDriver && latestState.activeDriver.remainingSec > 0) {
+        latestState.activeDriver.remainingSec -= 1;
+        document.getElementById("tvTimerBadge").textContent = `Rest: ${formatMinSec(latestState.activeDriver.remainingSec)}`;
+      }
+    }, 1000);
+  </script>
+</body>
+</html>

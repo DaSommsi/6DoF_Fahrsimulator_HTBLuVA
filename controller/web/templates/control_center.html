@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ systemName }} · Control Center</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">{{ systemName }}</span>
+      <span class="brand-sub">{{ systemSubtitle }} · Control Center</span>
+    </div>
+
+    <nav class="nav-tabs">
+      <button class="nav-tab active" data-tab="tabPublicTv">1. Stand-TV &amp; Leaderboard</button>
+      <button class="nav-tab" data-tab="tabAdmin">2. Admin-Leitstand</button>
+      <button class="nav-tab" data-tab="tabSettings">3. Settings, Strecken &amp; DSGVO</button>
+      <a href="/tv" target="_blank" class="nav-tab">Vollbild-TV (2. Monitor) ↗</a>
+    </nav>
+
+    <div style="display: flex; align-items: center; gap: 8px;">
+      <span id="ccModeBadge" class="badge">MESSE</span>
+      <span id="ccHwBadge" class="badge">ESP32: --</span>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- TAB 1: STAND-TV & PUBLIC LEADERBOARD -->
+    <section id="tabPublicTv" class="tab-panel">
+      <div class="grid-asym">
+        <div>
+          <div class="card" style="border-color: var(--accent-primary);">
+            <div class="card-title">
+              <span>Aktueller Fahrer im Cockpit</span>
+              <span id="pubTimerBadge" class="badge badge-accent mono">--:--</span>
+            </div>
+            <div id="pubActiveBox"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">
+              <span>Warteschlange</span>
+              <span id="pubQueueBadge" class="badge mono">0 wartend</span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Pos</th>
+                    <th>Ticket</th>
+                    <th>Nickname</th>
+                    <th>Status</th>
+                    <th>Preset</th>
+                    <th style="text-align: right;">Wartezeit</th>
+                  </tr>
+                </thead>
+                <tbody id="pubQueueBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div class="card" style="display: flex; gap: 14px; align-items: center;">
+            <img id="pubQrImg" src="/api/qr.png" alt="QR" style="width: 132px; height: 132px; border: 1px solid var(--border-color); border-radius: var(--radius); background: #fff;" />
+            <div>
+              <div style="font-weight: 800; font-size: 16px;">QR Self-Check-in</div>
+              <div class="form-hint" id="pubCheckinUrl" style="word-break: break-all;"></div>
+              <div class="badge badge-accent" id="pubNewWaitBadge" style="margin-top: 8px;">Neue Wartezeit: --</div>
+              <div style="margin-top: 8px;">
+                <a href="/checkin" target="_blank" class="btn btn-outline btn-sm">Check-in Seite testen ↗</a>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">
+              <span>Bestenliste (<span id="pubScopeLbl">Heute</span>)</span>
+              <span id="pubTrackLbl" class="badge mono">--</span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Platz</th>
+                    <th>Fahrer</th>
+                    <th>Preset</th>
+                    <th style="text-align: right;">Bestzeit</th>
+                  </tr>
+                </thead>
+                <tbody id="pubLeaderboardBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ADMIN LOGIN GATE -->
+    <div id="adminLoginCard" class="card hidden" style="max-width: 440px; margin: 40px auto;">
+      <div class="card-title">Admin-Authentifizierung erforderlich</div>
+      <p class="form-hint" style="margin-top: 0;">
+        Bitte gib den Admin-PIN ein (Standard: <span class="mono">2026</span>). Schutz vor Brute-Force-Angriffen ist aktiv (Sperre nach 5 Fehlversuchen).
+      </p>
+      <div id="loginErrBox" class="alert-box alert-err hidden"></div>
+      <form id="adminLoginForm">
+        <div class="form-group">
+          <label class="form-label" for="pinInput">Admin-PIN</label>
+          <input id="pinInput" class="input mono" type="password" required placeholder="PIN eingeben..." />
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">Leitstand entsperren</button>
+      </form>
+    </div>
+
+    <!-- TAB 2: ADMIN-LEITSTAND -->
+    <section id="tabAdmin" class="tab-panel hidden">
+      <div id="adminAuthRequiredNotice" class="hidden"></div>
+      <div id="adminWorkspace" class="hidden">
+        <div class="grid-2">
+          <!-- Session & Hardware Flow -->
+          <div class="card">
+            <div class="card-title">
+              <span>1-Klick Session-Ablauf</span>
+              <button id="adminLogoutBtn" class="btn btn-outline btn-sm">Abmelden</button>
+            </div>
+            <div class="grid-2" style="gap: 8px; margin-bottom: 10px;">
+              <button class="btn btn-warn btn-block" onclick="adminPost('/api/admin/queue/call-next')">
+                Nächsten aufrufen (CALLED)
+              </button>
+              <button class="btn btn-ok btn-block" onclick="adminPost('/api/admin/queue/start-next')">
+                Fahrt starten (+ Preset laden)
+              </button>
+            </div>
+
+            <div class="card" style="background: var(--bg-muted); margin-bottom: 10px; padding: 12px;">
+              <div style="font-weight: 700; font-size: 13px; margin-bottom: 6px;">Aktive Fahrt beenden &amp; Bestzeit speichern:</div>
+              <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                <input id="completeLapInput" class="input mono" style="flex: 1; min-width: 140px;" placeholder="Bestzeit z.B. 1:18.452" />
+                <button type="button" class="btn btn-outline" onclick="fillDemoLapTime()">Demo-Zeit</button>
+                <button type="button" class="btn btn-primary" onclick="completeCurrentSession()">Beenden &amp; Speichern</button>
+              </div>
+              <div class="form-hint">Löst je nach Einstellung automatisch den sanften ESP32-Einstiegs-Stopp (CSTOPX) aus.</div>
+            </div>
+
+            <div style="display: flex; gap: 8px;">
+              <button class="btn btn-ok btn-sm" onclick="adminPost('/api/admin/hardware/start')">ESP32: START (Nullen)</button>
+              <button class="btn btn-err btn-sm" onclick="adminPost('/api/admin/hardware/stop')">ESP32: STOP (Einstieg)</button>
+            </div>
+          </div>
+
+          <!-- VIP Insert & Quick Manual Entry -->
+          <div class="card">
+            <div class="card-title">VIP- / Fast-Lane Einschub (Platz #1)</div>
+            <form id="vipForm">
+              <div class="grid-2" style="gap: 8px;">
+                <div class="form-group">
+                  <label class="form-label">Name / VIP-Gast *</label>
+                  <input id="vipNick" class="input" required minlength="2" maxlength="20" placeholder="z.B. Direktor / Ehrengast" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Experience Preset</label>
+                  <select id="vipPreset" class="select">
+                    {% for p in experiencePresets %}
+                    <option value="{{ p }}">{{ p }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+              </div>
+              <div class="grid-2" style="gap: 8px;">
+                <div class="form-group">
+                  <label class="form-label">Telefon (optional)</label>
+                  <input id="vipPhone" class="input" placeholder="+43..." />
+                </div>
+                <div class="form-group">
+                  <label class="form-label">E-Mail (optional)</label>
+                  <input id="vipEmail" class="input" placeholder="mail@..." />
+                </div>
+              </div>
+              <button type="submit" class="btn btn-warn btn-block">Sofort auf Platz #1 einschieben</button>
+            </form>
+          </div>
+        </div>
+
+        <!-- Admin Full Queue Table (with PII contact tools & move controls) -->
+        <div class="card">
+          <div class="card-title">Warteschlangen-Verwaltung (inkl. Kontakt &amp; Priorität)</div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Pos</th>
+                  <th>Ticket</th>
+                  <th>Nickname</th>
+                  <th>Status</th>
+                  <th>Preset</th>
+                  <th>Kontakt (Nur Admin)</th>
+                  <th>Wartezeit</th>
+                  <th>Aktionen</th>
+                </tr>
+              </thead>
+              <tbody id="adminQueueBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Recent Finished / Result Cards -->
+        <div class="card">
+          <div class="card-title">Letzte Fahrten &amp; Ergebnis-Karten</div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Ticket</th>
+                  <th>Nickname</th>
+                  <th>Strecke</th>
+                  <th>Status</th>
+                  <th>Bestzeit</th>
+                  <th>Ergebnis-Link</th>
+                </tr>
+              </thead>
+              <tbody id="adminHistoryBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: SETTINGS, STRECKEN & DSGVO -->
+    <section id="tabSettings" class="tab-panel hidden">
+      <div id="settingsWorkspace" class="hidden">
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-title">Betriebsmodus, Check-in &amp; Strecke</div>
+
+            <div class="form-group">
+              <label class="form-label">Betriebsmodus</label>
+              <select id="setMode" class="select">
+                <option value="MESSE">MESSE (Regulärer Check-in &amp; Queue aktiv)</option>
+                <option value="FREE_PLAY">FREE_PLAY (Freies Fahren / Demo, Check-in geschlossen)</option>
+                <option value="WARTUNG">WARTUNG (Wartung &amp; Kalibrierung, Check-in geschlossen)</option>
+              </select>
+            </div>
+
+            <div class="grid-2" style="gap: 8px;">
+              <div class="form-group">
+                <label class="form-label">Aktive Strecke (für Rankings)</label>
+                <select id="setTrack" class="select"></select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Eigene Strecke hinzufügen</label>
+                <div style="display: flex; gap: 6px;">
+                  <input id="customTrackInput" class="input" placeholder="z.B. Nürburgring GP" />
+                  <button type="button" class="btn btn-outline" onclick="addCustomTrack()">+</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="grid-2" style="gap: 8px;">
+              <div class="form-group">
+                <label class="form-label">Ranking-Anzeige am Stand-TV</label>
+                <select id="setBoardScope" class="select">
+                  <option value="today">Nur heutiger Messetag</option>
+                  <option value="alltime">Gesamtes Event (All-Time pro Strecke)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Rundenlimit (Vorbereitung Modul 3)</label>
+                <input id="setTargetLaps" class="input mono" type="number" min="1" max="50" />
+              </div>
+            </div>
+
+            <label class="checkbox-row">
+              <input id="setCheckinEnabled" type="checkbox" />
+              <span>Self-Check-in für Besucher geöffnet</span>
+            </label>
+            <label class="checkbox-row">
+              <input id="setIpLimitEnabled" type="checkbox" />
+              <span>IP-Spamschutz aktiv (max. 1 aktives Ticket pro Gerät; im gemeinsamen Schul-WLAN ggf. deaktivieren)</span>
+            </label>
+            <label class="checkbox-row">
+              <input id="setAutoEspStop" type="checkbox" />
+              <span>Bei „Fahrt beenden“ ESP32 automatisch in Einstiegsposition (CSTOPX) fahren</span>
+            </label>
+          </div>
+
+          <div class="card">
+            <div class="card-title">Zeiten, Limits &amp; Ngrok / Public Base URL</div>
+
+            <div class="grid-2" style="gap: 8px;">
+              <div class="form-group">
+                <label class="form-label">Slot-Dauer (Sekunden)</label>
+                <input id="setSlotSec" class="input mono" type="number" min="30" max="1800" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Wechselzeit (Sekunden)</label>
+                <input id="setChangeSec" class="input mono" type="number" min="0" max="600" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Aufruf-Schwelle (Position)</label>
+                <input id="setCallThresh" class="input mono" type="number" min="1" max="10" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Max. Warteschlangen-Größe</label>
+                <input id="setMaxQueue" class="input mono" type="number" min="1" max="200" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Snooze-Plätze (+X zurück)</label>
+                <input id="setSnoozePos" class="input mono" type="number" min="1" max="20" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Max. Snoozes pro Ticket</label>
+                <input id="setMaxSnooze" class="input mono" type="number" min="0" max="10" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Mindestgröße (cm)</label>
+                <input id="setMinHeight" class="input mono" type="number" min="100" max="200" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Maximalgewicht (kg)</label>
+                <input id="setMaxWeight" class="input mono" type="number" min="50" max="200" />
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Public Base URL (für dynamischen QR-Code)</label>
+              <div style="display: flex; gap: 6px;">
+                <input id="setPublicUrl" class="input mono" placeholder="https://xxxx.ngrok-free.app" />
+                <button type="button" class="btn btn-outline" onclick="detectNgrok()">Ngrok erkennen</button>
+              </div>
+              <div class="form-hint">Starte im Terminal <span class="mono">ngrok http 8000</span> und klicke auf „Ngrok erkennen“.</div>
+            </div>
+
+            <button type="button" class="btn btn-primary btn-block" onclick="saveSettings()">
+              Alle Einstellungen speichern &amp; anwenden
+            </button>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <!-- PIN Security -->
+          <div class="card">
+            <div class="card-title">Admin-PIN ändern</div>
+            <form id="pinChangeForm" style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <input id="oldPinInp" class="input mono" style="flex:1;" type="password" required placeholder="Aktueller PIN" />
+              <input id="newPinInp" class="input mono" style="flex:1;" type="password" required minlength="4" placeholder="Neuer PIN (min. 4 Zeichen)" />
+              <button type="submit" class="btn btn-outline">PIN aktualisieren</button>
+            </form>
+          </div>
+
+          <!-- GDPR & Data Export -->
+          <div class="card">
+            <div class="card-title">DSGVO-Cleanup, Tages-Reset &amp; Export</div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <a href="/api/admin/export.csv" target="_blank" class="btn btn-outline">CSV-Export herunterladen</a>
+              <button type="button" class="btn btn-warn" onclick="anonymizeGdpr()">Kontaktdaten anonymisieren (DSGVO)</button>
+              <button type="button" class="btn btn-err" onclick="resetDailyQueue()">Tages-Warteschlange zurücksetzen</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const AUTO_ADMIN_TOKEN = "{{ autoAdminToken }}";
+    const ADMIN_TOKEN_KEY  = "hexadrive_admin_token";
+    if (AUTO_ADMIN_TOKEN) {
+      sessionStorage.setItem(ADMIN_TOKEN_KEY, AUTO_ADMIN_TOKEN);
+    }
+
+    let activeTabId = "tabPublicTv";
+    let currentAdminState = null;
+    let currentPublicState = null;
+    let lastQrUrl = "";
+
+    function getAdminToken() {
+      return sessionStorage.getItem(ADMIN_TOKEN_KEY) || "";
+    }
+
+    function escapeHtml(text) {
+      return String(text || "").replace(/[&<>"']/g, (c) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[c]));
+    }
+
+    function formatMinSec(sec) {
+      const s = Math.max(0, Math.floor(sec));
+      return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+    }
+
+    function formatWaitText(sec) {
+      if (!sec || sec <= 30) return "< 1 Min.";
+      return `ca. ${Math.ceil(sec / 60)} Min.`;
+    }
+
+    // Tab Navigation
+    document.querySelectorAll(".nav-tab[data-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeTabId = btn.dataset.tab;
+        document.querySelectorAll(".nav-tab[data-tab]").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
+        document.getElementById(activeTabId).classList.remove("hidden");
+        refreshAuthGateVisibility();
+      });
+    });
+
+    function refreshAuthGateVisibility() {
+      const isProtectedTab = (activeTabId === "tabAdmin" || activeTabId === "tabSettings");
+      const hasToken       = Boolean(getAdminToken());
+      const loginCard      = document.getElementById("adminLoginCard");
+
+      if (isProtectedTab && !hasToken) {
+        loginCard.classList.remove("hidden");
+        document.getElementById("adminWorkspace").classList.add("hidden");
+        document.getElementById("settingsWorkspace").classList.add("hidden");
+      } else {
+        loginCard.classList.add("hidden");
+        document.getElementById("adminWorkspace").classList.remove("hidden");
+        document.getElementById("settingsWorkspace").classList.remove("hidden");
+        if (isProtectedTab && !currentAdminState) {
+          fetchAdminState();
+        }
+      }
+    }
+
+    async function adminFetch(url, options = {}) {
+      const tok = getAdminToken();
+      const headers = Object.assign({}, options.headers || {}, tok ? { Authorization: `Bearer ${tok}` } : {});
+      const res = await fetch(url, Object.assign({}, options, { headers }));
+      if (res.status === 401) {
+        sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+        refreshAuthGateVisibility();
+      }
+      return res;
+    }
+
+    async function adminPost(url, bodyObj = null) {
+      const opts = { method: "POST" };
+      if (bodyObj !== null) {
+        opts.headers = { "Content-Type": "application/json" };
+        opts.body = JSON.stringify(bodyObj);
+      }
+      const res = await adminFetch(url, opts);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) alert(data.detail || "Aktion fehlgeschlagen.");
+      else fetchAdminState();
+      return data;
+    }
+
+    async function fetchAdminState() {
+      const res = await adminFetch("/api/admin/state");
+      if (res.ok) {
+        const data = await res.json();
+        renderAdminState(data);
+      }
+    }
+
+    function renderPublicTab(state) {
+      currentPublicState = state;
+      const s  = state.settings;
+      const hw = state.hardware || {};
+
+      document.getElementById("ccModeBadge").textContent = `MODUS: ${s.operatingMode}`;
+      const hwBadge = document.getElementById("ccHwBadge");
+      if (hw.eStopActive) {
+        hwBadge.textContent = "ESP32: NOT-AUS!";
+        hwBadge.className   = "badge badge-err";
+      } else {
+        hwBadge.textContent = hw.connected ? `ESP32: ${hw.stateName}` : "ESP32: OFFLINE";
+        hwBadge.className   = hw.connected ? "badge badge-ok" : "badge";
+      }
+
+      document.getElementById("pubQueueBadge").textContent = `${state.queueCount} wartend`;
+      document.getElementById("pubTrackLbl").textContent   = s.activeTrack;
+      document.getElementById("pubScopeLbl").textContent   = s.leaderboardScope === "alltime" ? "All-Time" : "Heute";
+      document.getElementById("pubCheckinUrl").textContent = `${s.publicBaseUrl}/checkin`;
+      document.getElementById("pubNewWaitBadge").textContent = `Neue Wartezeit: ${formatWaitText(state.nextCheckinWaitSec)}`;
+
+      if (lastQrUrl !== s.publicBaseUrl) {
+        lastQrUrl = s.publicBaseUrl;
+        document.getElementById("pubQrImg").src = `/api/qr.png?t=${Date.now()}`;
+      }
+
+      const activeBox = document.getElementById("pubActiveBox");
+      if (state.activeDriver) {
+        const d = state.activeDriver;
+        activeBox.innerHTML = `<div style="font-size: 20px; font-weight: 800;">#${String(d.ticketNumber).padStart(3, "0")} · ${escapeHtml(d.nickname)} <span class="badge">${escapeHtml(d.experiencePreset)}</span></div>`;
+        document.getElementById("pubTimerBadge").textContent = `Rest: ${formatMinSec(d.remainingSec || 0)}`;
+      } else {
+        activeBox.innerHTML = `<div style="color: var(--text-muted);">Derzeit kein aktiver Fahrer im Cockpit.</div>`;
+        document.getElementById("pubTimerBadge").textContent = "FREI";
+      }
+
+      const combined = [
+        ...(state.calledDrivers || []),
+        ...(state.waitingQueue || []),
+      ];
+      const qBody = document.getElementById("pubQueueBody");
+      if (combined.length === 0) {
+        qBody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--text-muted);">Keine wartenden Gäste.</td></tr>`;
+      } else {
+        qBody.innerHTML = combined.map((w) => `
+          <tr>
+            <td class="mono" style="font-weight:700;">#${w.queuePosition}</td>
+            <td class="mono">#${String(w.ticketNumber).padStart(3, "0")}</td>
+            <td style="font-weight:700;">${escapeHtml(w.nickname)} ${w.isVip ? '<span class="badge badge-vip">VIP</span>' : ''}</td>
+            <td><span class="badge ${w.status === 'CALLED' ? 'badge-ok' : ''}">${w.status}</span></td>
+            <td>${escapeHtml(w.experiencePreset)}</td>
+            <td class="mono" style="text-align:right;">${w.status === 'CALLED' ? 'JETZT' : formatWaitText(w.estimatedWaitSec)}</td>
+          </tr>`).join("");
+      }
+
+      const lbBody = document.getElementById("pubLeaderboardBody");
+      const board  = state.leaderboard || [];
+      if (board.length === 0) {
+        lbBody.innerHTML = `<tr><td colspan="4" style="text-align:center; color:var(--text-muted);">Noch keine Zeiten eingetragen.</td></tr>`;
+      } else {
+        lbBody.innerHTML = board.map((b) => `
+          <tr>
+            <td class="mono" style="font-weight:700;">${b.rank}.</td>
+            <td style="font-weight:700;">${escapeHtml(b.nickname)}</td>
+            <td>${escapeHtml(b.experiencePreset)}</td>
+            <td class="mono" style="text-align:right; font-weight:700;">${escapeHtml(b.lapTimeFormatted)}</td>
+          </tr>`).join("");
+      }
+    }
+
+    function renderAdminState(state) {
+      currentAdminState = state;
+      renderPublicTab(state);
+
+      const aq   = state.adminQueue || {};
+      const list = [
+        ...(aq.activeDriver ? [aq.activeDriver] : []),
+        ...(aq.calledDrivers || []),
+        ...(aq.waitingQueue || []),
+      ];
+
+      const tbody = document.getElementById("adminQueueBody");
+      if (list.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; color:var(--text-muted);">Warteschlange leer.</td></tr>`;
+      } else {
+        tbody.innerHTML = list.map((item) => {
+          const phoneDigits = String(item.phone || "").replace(/[^0-9+]/g, "");
+          const contactHtml = [
+            item.phone ? `<span class="mono">${escapeHtml(item.phone)}</span> <a class="btn btn-outline btn-sm" href="https://wa.me/${phoneDigits.replace('+', '')}" target="_blank">WA</a>` : "",
+            item.email ? `<div class="form-hint">${escapeHtml(item.email)}</div>` : "",
+          ].join(" ") || `<span style="color:var(--text-muted);">—</span>`;
+
+          let actionsHtml = "";
+          if (item.status === "ACTIVE") {
+            actionsHtml = `<button class="btn btn-primary btn-sm" onclick="completeCurrentSession()">Beenden</button>`;
+          } else {
+            actionsHtml = `
+              <button class="btn btn-warn btn-sm" onclick="adminPost('/api/admin/queue/${item.id}/call')">Ruf</button>
+              <button class="btn btn-ok btn-sm" onclick="adminPost('/api/admin/queue/${item.id}/start')">Start</button>
+              ${item.status === "WAITING" ? `
+                <button class="btn btn-outline btn-sm" onclick="adminPost('/api/admin/queue/${item.id}/move', {direction:'up'})">▲</button>
+                <button class="btn btn-outline btn-sm" onclick="adminPost('/api/admin/queue/${item.id}/move', {direction:'down'})">▼</button>
+                <button class="btn btn-outline btn-sm" onclick="adminPost('/api/admin/queue/${item.id}/move', {direction:'end'})">Ende</button>
+              ` : ""}
+              <button class="btn btn-err btn-sm" onclick="adminPost('/api/admin/queue/${item.id}/noshow')">No-Show</button>`;
+          }
+
+          return `
+            <tr>
+              <td class="mono" style="font-weight:700;">${item.queuePosition ? '#' + item.queuePosition : 'AKTIV'}</td>
+              <td class="mono">#${String(item.ticketNumber).padStart(3, "0")}</td>
+              <td style="font-weight:700;">${escapeHtml(item.nickname)} ${item.isVip ? '<span class="badge badge-vip">VIP</span>' : ''}</td>
+              <td><span class="badge ${item.status === 'ACTIVE' ? 'badge-accent' : (item.status === 'CALLED' ? 'badge-ok' : '')}">${item.status}</span></td>
+              <td>${escapeHtml(item.experiencePreset)}</td>
+              <td>${contactHtml}</td>
+              <td class="mono">${item.status === 'WAITING' ? formatWaitText(item.estimatedWaitSec) : '--'}</td>
+              <td style="white-space:nowrap;">${actionsHtml}</td>
+            </tr>`;
+        }).join("");
+      }
+
+      const histBody = document.getElementById("adminHistoryBody");
+      const hist     = aq.recentHistory || [];
+      histBody.innerHTML = hist.length === 0
+        ? `<tr><td colspan="6" style="text-align:center; color:var(--text-muted);">Noch keine abgeschlossenen Fahrten.</td></tr>`
+        : hist.map((h) => `
+          <tr>
+            <td class="mono">#${String(h.ticketNumber).padStart(3, "0")}</td>
+            <td style="font-weight:700;">${escapeHtml(h.nickname)}</td>
+            <td>${escapeHtml(h.trackName)}</td>
+            <td><span class="badge">${h.status}</span></td>
+            <td class="mono" style="font-weight:700;">${escapeHtml(h.bestLapFormatted)}</td>
+            <td><a href="/ticket/${encodeURIComponent(h.token)}" target="_blank" class="btn btn-outline btn-sm">Karte / Status ↗</a></td>
+          </tr>`).join("");
+
+      populateSettingsForm(state.settings);
+    }
+
+    function populateSettingsForm(s) {
+      if (document.activeElement && document.activeElement.closest("#tabSettings")) return;
+      document.getElementById("setMode").value           = s.operatingMode;
+      document.getElementById("setBoardScope").value     = s.leaderboardScope || "today";
+      document.getElementById("setTargetLaps").value     = s.targetLaps || 3;
+      document.getElementById("setCheckinEnabled").checked = Boolean(s.checkinEnabled);
+      document.getElementById("setIpLimitEnabled").checked = Boolean(s.ipRateLimitEnabled);
+      document.getElementById("setAutoEspStop").checked    = Boolean(s.autoEspStopOnComplete);
+      document.getElementById("setSlotSec").value        = s.slotDurationSec;
+      document.getElementById("setChangeSec").value      = s.changeoverSec;
+      document.getElementById("setCallThresh").value     = s.callThreshold;
+      document.getElementById("setMaxQueue").value       = s.maxQueueSize;
+      document.getElementById("setSnoozePos").value      = s.snoozePositions;
+      document.getElementById("setMaxSnooze").value      = s.maxSnoozeCount;
+      document.getElementById("setMinHeight").value      = s.minHeightCm;
+      document.getElementById("setMaxWeight").value      = s.maxWeightKg;
+      document.getElementById("setPublicUrl").value      = s.publicBaseUrl;
+
+      const trackSelect = document.getElementById("setTrack");
+      const tracks      = s.availableTracks || [];
+      trackSelect.innerHTML = tracks.map((t) => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join("");
+      trackSelect.value = s.activeTrack;
+    }
+
+    function fillDemoLapTime() {
+      const sec = 16 + Math.floor(Math.random() * 8);
+      const ms  = Math.floor(Math.random() * 999);
+      document.getElementById("completeLapInput").value = `1:${String(sec).padStart(2, "0")}.${String(ms).padStart(3, "0")}`;
+    }
+
+    async function completeCurrentSession() {
+      const lapVal = document.getElementById("completeLapInput").value.trim();
+      await adminPost("/api/admin/queue/complete", { bestLapStr: lapVal || null });
+      document.getElementById("completeLapInput").value = "";
+    }
+
+    async function saveSettings(overrideTrack = null) {
+      const body = {
+        operatingMode: document.getElementById("setMode").value,
+        leaderboardScope: document.getElementById("setBoardScope").value,
+        targetLaps: Number(document.getElementById("setTargetLaps").value),
+        activeTrack: overrideTrack || document.getElementById("setTrack").value,
+        checkinEnabled: document.getElementById("setCheckinEnabled").checked,
+        ipRateLimitEnabled: document.getElementById("setIpLimitEnabled").checked,
+        autoEspStopOnComplete: document.getElementById("setAutoEspStop").checked,
+        slotDurationSec: Number(document.getElementById("setSlotSec").value),
+        changeoverSec: Number(document.getElementById("setChangeSec").value),
+        callThreshold: Number(document.getElementById("setCallThresh").value),
+        maxQueueSize: Number(document.getElementById("setMaxQueue").value),
+        snoozePositions: Number(document.getElementById("setSnoozePos").value),
+        maxSnoozeCount: Number(document.getElementById("setMaxSnooze").value),
+        minHeightCm: Number(document.getElementById("setMinHeight").value),
+        maxWeightKg: Number(document.getElementById("setMaxWeight").value),
+        publicBaseUrl: document.getElementById("setPublicUrl").value.trim(),
+      };
+      const res = await adminFetch("/api/admin/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        alert(d.detail || "Speichern fehlgeschlagen.");
+      } else {
+        fetchAdminState();
+      }
+    }
+
+    async function addCustomTrack() {
+      const val = document.getElementById("customTrackInput").value.trim();
+      if (!val) return;
+      await saveSettings(val);
+      document.getElementById("customTrackInput").value = "";
+    }
+
+    async function detectNgrok() {
+      const res  = await adminFetch("/api/admin/ngrok/detect", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) alert(data.detail || "Ngrok-Erkennung fehlgeschlagen.");
+      else {
+        document.getElementById("setPublicUrl").value = data.detectedUrl;
+        fetchAdminState();
+      }
+    }
+
+    async function anonymizeGdpr() {
+      if (!confirm("Sollen alle freiwilligen E-Mail-Adressen und Telefonnummern unwiderruflich anonymisiert werden? Nicknames & Rundenzeiten bleiben erhalten.")) return;
+      const d = await adminPost("/api/admin/gdpr/anonymize");
+      alert(`DSGVO-Cleanup abgeschlossen (${d.anonymizedRows || 0} Einträge bereinigt).`);
+    }
+
+    async function resetDailyQueue() {
+      if (!confirm("Alle offenen Tickets für den nächsten Messetag zurücksetzen? (Bestzeiten bleiben gespeichert)")) return;
+      await adminPost("/api/admin/queue/reset-day");
+    }
+
+    document.getElementById("adminLoginForm").addEventListener("submit", async (evt) => {
+      evt.preventDefault();
+      const errBox = document.getElementById("loginErrBox");
+      errBox.classList.add("hidden");
+      const res = await fetch("/api/admin/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin: document.getElementById("pinInput").value }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        errBox.textContent = data.detail || "Anmeldung fehlgeschlagen.";
+        errBox.classList.remove("hidden");
+        return;
+      }
+      sessionStorage.setItem(ADMIN_TOKEN_KEY, data.token);
+      document.getElementById("pinInput").value = "";
+      refreshAuthGateVisibility();
+      connectControlCenterWs();
+    });
+
+    document.getElementById("adminLogoutBtn").addEventListener("click", async () => {
+      await fetch("/api/admin/logout", { method: "POST" });
+      sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+      currentAdminState = null;
+      refreshAuthGateVisibility();
+    });
+
+    document.getElementById("vipForm").addEventListener("submit", async (evt) => {
+      evt.preventDefault();
+      await adminPost("/api/admin/queue/vip", {
+        nickname: document.getElementById("vipNick").value.trim(),
+        experiencePreset: document.getElementById("vipPreset").value,
+        phone: document.getElementById("vipPhone").value.trim(),
+        email: document.getElementById("vipEmail").value.trim(),
+      });
+      document.getElementById("vipNick").value  = "";
+      document.getElementById("vipPhone").value = "";
+      document.getElementById("vipEmail").value = "";
+    });
+
+    document.getElementById("pinChangeForm").addEventListener("submit", async (evt) => {
+      evt.preventDefault();
+      const res = await adminFetch("/api/admin/pin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          currentPin: document.getElementById("oldPinInp").value,
+          newPin: document.getElementById("newPinInp").value,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) alert(data.detail || "PIN-Änderung fehlgeschlagen.");
+      else {
+        alert("Admin-PIN erfolgreich geändert.");
+        document.getElementById("oldPinInp").value = "";
+        document.getElementById("newPinInp").value = "";
+      }
+    });
+
+    let activeWs = null;
+    function connectControlCenterWs() {
+      if (activeWs) {
+        try { activeWs.close(); } catch (_e) {}
+      }
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const tok   = getAdminToken();
+      const query = tok ? `role=admin&admin_token=${encodeURIComponent(tok)}` : "role=public";
+      activeWs = new WebSocket(`${proto}://${location.host}/ws/live?${query}`);
+      activeWs.onmessage = (evt) => {
+        const msg = JSON.parse(evt.data);
+        if (msg.type === "admin_state") renderAdminState(msg.data);
+        else if (msg.type === "state") renderPublicTab(msg.data);
+      };
+      activeWs.onclose = () => setTimeout(connectControlCenterWs, 3000);
+    }
+
+    refreshAuthGateVisibility();
+    fetch("/api/state").then((r) => r.json()).then(renderPublicTab).catch(() => {});
+    if (getAdminToken()) fetchAdminState();
+    connectControlCenterWs();
+  </script>
+</body>
+</html>
