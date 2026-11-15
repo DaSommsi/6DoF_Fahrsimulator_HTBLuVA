@@ -14,8 +14,6 @@ GAME_MACRO_PROFILES = {
         "defaultUdpPort": 4123,
         "pauseKey": "ESC",
         "timeTrialRestartSequence": [
-            {"key": "ENTER", "delaySec": 0.25},
-            {"key": "DOWN",  "delaySec": 0.12},
             {"key": "ENTER", "delaySec": 0.20},
         ],
         "raceRestartSequence": [
@@ -81,6 +79,23 @@ class TelemetrySnapshot:
     buttonBitmask: int     = 0
     sessionTimeSec: float  = 0.0
     lastUpdateTs: float    = 0.0
+    speedKmh: int          = 0
+    gear: int              = 0
+    throttle: float        = 0.0
+    brake: float           = 0.0
+    engineRpm: int         = 0
+    revLightsPercent: int  = 0
+    revLightsBitmask: int  = 0
+    drsActive: bool        = False
+    drsAllowed: bool       = False
+    ersPercent: int        = 92
+    sector1Ms: int         = 0
+    sector2Ms: int         = 0
+    sector3Ms: int         = 0
+    bestSector1Ms: int     = 0
+    bestSector2Ms: int     = 0
+    bestSector3Ms: int     = 0
+    deltaToBestMs: int     = 0
 
 
 class IGameTelemetrySource(ABC):

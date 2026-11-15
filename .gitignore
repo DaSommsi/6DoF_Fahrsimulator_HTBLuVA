@@ -8,3 +8,5 @@ __pycache__/
 *.pyc
 ToDo_NewFeatures
 data/
+image.png
+images/

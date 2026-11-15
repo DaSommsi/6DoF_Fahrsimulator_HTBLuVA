@@ -69,6 +69,10 @@ class F1TelemetryModule(IGameTelemetrySource):
     LAP_CAR_SIZE_24 = 57
     LAP_CAR_SIZE_23 = 50
 
+    CAR_TELEMETRY_SIZE       = 60
+    CAR_TELEMETRY_PREFIX_FMT = "<HfffBbHBBH"
+    CAR_STATUS_SIZE          = 55
+
     def __init__(
         self,
         kinematics: StewartKinematics,
@@ -118,6 +122,24 @@ class F1TelemetryModule(IGameTelemetrySource):
         self._trackName: str          = ""
         self._buttonBitmask: int      = 0
         self._sessionTimeSec: float   = 0.0
+
+        self._speedKmh: int          = 0
+        self._gear: int              = 0
+        self._throttle: float        = 0.0
+        self._brake: float           = 0.0
+        self._engineRpm: int         = 0
+        self._revLightsPercent: int  = 0
+        self._revLightsBitmask: int  = 0
+        self._drsActive: bool        = False
+        self._drsAllowed: bool       = False
+        self._ersPercent: int        = 92
+        self._sector1Ms: int         = 0
+        self._sector2Ms: int         = 0
+        self._sector3Ms: int         = 0
+        self._bestSector1Ms: int     = 0
+        self._bestSector2Ms: int     = 0
+        self._bestSector3Ms: int     = 0
+        self._deltaToBestMs: int     = 0
 
         self._packetCountWindow: int   = 0
         self._rateWindowStartTs: float = time.time()
@@ -184,6 +206,23 @@ class F1TelemetryModule(IGameTelemetrySource):
                 buttonBitmask=self._buttonBitmask,
                 sessionTimeSec=self._sessionTimeSec,
                 lastUpdateTs=self.lastPacketTs,
+                speedKmh=self._speedKmh,
+                gear=self._gear,
+                throttle=self._throttle,
+                brake=self._brake,
+                engineRpm=self._engineRpm,
+                revLightsPercent=self._revLightsPercent,
+                revLightsBitmask=self._revLightsBitmask,
+                drsActive=self._drsActive,
+                drsAllowed=self._drsAllowed,
+                ersPercent=self._ersPercent,
+                sector1Ms=self._sector1Ms,
+                sector2Ms=self._sector2Ms,
+                sector3Ms=self._sector3Ms,
+                bestSector1Ms=self._bestSector1Ms,
+                bestSector2Ms=self._bestSector2Ms,
+                bestSector3Ms=self._bestSector3Ms,
+                deltaToBestMs=self._deltaToBestMs,
             )
 
     def resetSessionCounters(self) -> None:
@@ -195,6 +234,13 @@ class F1TelemetryModule(IGameTelemetrySource):
             self._bestSessionLapMs  = 0
             self._currentLapInvalid = False
             self._resultStatus      = 0
+            self._sector1Ms         = 0
+            self._sector2Ms         = 0
+            self._sector3Ms         = 0
+            self._bestSector1Ms     = 0
+            self._bestSector2Ms     = 0
+            self._bestSector3Ms     = 0
+            self._deltaToBestMs     = 0
 
     def startBackground(self, udpPort: Optional[int] = None) -> bool:
         """Starts the F1 UDP listener in a non-blocking background thread for the GUI."""
@@ -250,6 +296,10 @@ class F1TelemetryModule(IGameTelemetrySource):
             self._parseLapDataPacket(packetData, playerCarIndex, packetFormat)
         elif packetId == 3:
             self._parseEventPacket(packetData)
+        elif packetId == 6:
+            self._parseCarTelemetryPacket(packetData, playerCarIndex)
+        elif packetId == 7:
+            self._parseCarStatusPacket(packetData, playerCarIndex)
 
     def _runLoop(self, cliPrint: bool = False) -> None:
         """Internal UDP socket receive loop shared by CLI and GUI background modes."""
@@ -338,6 +388,9 @@ class F1TelemetryModule(IGameTelemetrySource):
             return
 
         lastLapMs, currentLapMs = struct.unpack_from("<II", packetData, carOffset)
+        s1MsPart, s1Min, s2MsPart, s2Min = struct.unpack_from("<HBHB", packetData, carOffset + 8)
+        s1Ms = int(s1Min) * 60000 + int(s1MsPart)
+        s2Ms = int(s2Min) * 60000 + int(s2MsPart)
 
         if isF123:
             lapNum, pitStatus = struct.unpack_from("<BB", packetData, carOffset + 31)
@@ -349,6 +402,11 @@ class F1TelemetryModule(IGameTelemetrySource):
             driverStatus, resultStatus = struct.unpack_from("<BB", packetData, carOffset + 44)
 
         with self._snapshotLock:
+            prevLapNum = self._currentLapNum
+            prevBestLap = self._bestSessionLapMs
+            prevS1 = self._sector1Ms
+            prevS2 = self._sector2Ms
+
             self._lastLapTimeMs     = int(lastLapMs)
             self._currentLapTimeMs  = int(currentLapMs)
             self._currentLapNum     = int(lapNum)
@@ -357,8 +415,71 @@ class F1TelemetryModule(IGameTelemetrySource):
             self._driverStatus      = int(driverStatus)
             self._resultStatus      = int(resultStatus)
 
+            if int(lapNum) > prevLapNum and prevLapNum > 0:
+                if prevS1 > 0 and prevS2 > 0 and int(lastLapMs) > (prevS1 + prevS2):
+                    s3Ms = int(lastLapMs) - prevS1 - prevS2
+                    self._sector3Ms = s3Ms
+                    if not lapInvalid and (self._bestSector3Ms == 0 or s3Ms < self._bestSector3Ms):
+                        self._bestSector3Ms = s3Ms
+                if prevBestLap > 0 and int(lastLapMs) > 0:
+                    self._deltaToBestMs = max(-9999, min(9999, int(lastLapMs) - prevBestLap))
+                if s1Ms == 0:
+                    self._sector1Ms = 0
+                if s2Ms == 0:
+                    self._sector2Ms = 0
+
+            if s1Ms > 0:
+                self._sector1Ms = s1Ms
+                self._sector3Ms = 0
+                if self._bestSector1Ms > 0:
+                    self._deltaToBestMs = max(-9999, min(9999, s1Ms - self._bestSector1Ms))
+                if not lapInvalid and (self._bestSector1Ms == 0 or s1Ms < self._bestSector1Ms):
+                    self._bestSector1Ms = s1Ms
+
+            if s2Ms > 0:
+                self._sector2Ms = s2Ms
+                if self._bestSector1Ms > 0 and self._bestSector2Ms > 0 and self._sector1Ms > 0:
+                    self._deltaToBestMs = max(
+                        -9999,
+                        min(9999, (self._sector1Ms + s2Ms) - (self._bestSector1Ms + self._bestSector2Ms)),
+                    )
+                if not lapInvalid and (self._bestSector2Ms == 0 or s2Ms < self._bestSector2Ms):
+                    self._bestSector2Ms = s2Ms
+
             if lastLapMs > 0 and (self._bestSessionLapMs == 0 or lastLapMs < self._bestSessionLapMs):
                 self._bestSessionLapMs = int(lastLapMs)
+
+    def _parseCarTelemetryPacket(self, packetData: bytes, playerCarIndex: int) -> None:
+        """Extracts speed, pedals, gear, RPM LEDs, and active DRS from Packet 6."""
+        carOffset = self.HEADER_SIZE + (playerCarIndex * self.CAR_TELEMETRY_SIZE)
+        if len(packetData) < carOffset + 22:
+            return
+
+        speed, throttle, _steer, brake, _clutch, gear, rpm, drs, revPct, revMask = struct.unpack_from(
+            self.CAR_TELEMETRY_PREFIX_FMT, packetData, carOffset
+        )
+        with self._snapshotLock:
+            self._speedKmh         = int(speed)
+            self._throttle         = max(0.0, min(1.0, float(throttle)))
+            self._brake            = max(0.0, min(1.0, float(brake)))
+            self._gear             = int(gear)
+            self._engineRpm        = int(rpm)
+            self._drsActive        = bool(drs)
+            self._revLightsPercent = max(0, min(100, int(revPct)))
+            self._revLightsBitmask = int(revMask)
+
+    def _parseCarStatusPacket(self, packetData: bytes, playerCarIndex: int) -> None:
+        """Extracts DRS availability and ERS store energy percentage from Packet 7."""
+        carOffset = self.HEADER_SIZE + (playerCarIndex * self.CAR_STATUS_SIZE)
+        if len(packetData) < carOffset + 41:
+            return
+
+        drsAllowed = bool(struct.unpack_from("<B", packetData, carOffset + 22)[0])
+        ersEnergyJ = float(struct.unpack_from("<f", packetData, carOffset + 37)[0])
+        ersPct     = max(0, min(100, int(round((ersEnergyJ / 4_000_000.0) * 100.0))))
+        with self._snapshotLock:
+            self._drsAllowed = drsAllowed
+            self._ersPercent = ersPct
 
     def _parseEventPacket(self, packetData: bytes) -> None:
         """Extracts the button bitmask from F1 Event packets ('BUTN')."""

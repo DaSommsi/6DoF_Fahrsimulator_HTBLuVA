@@ -6,6 +6,22 @@ alongside the FastAPI/WebSocket backend and allows opening the decoupled 4-Tab 6
 """
 
 import argparse
+import ctypes
+
+
+def enablePerMonitorDpiAwareness() -> None:
+    """Enables Windows Per-Monitor DPI Awareness v2 so fullscreen overlays match physical pixels."""
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
+
+enablePerMonitorDpiAwareness()
+
 import uvicorn
 from controller.config import DEFAULT_CONFIG_PATH
 from controller.games.f1_mock_sender import F1MockUdpSender

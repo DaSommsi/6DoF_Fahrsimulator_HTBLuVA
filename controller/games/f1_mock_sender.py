@@ -68,6 +68,8 @@ def buildF1LapDataPacket(
     resultStatus: int = 2,
     driverStatus: int = 1,
     pitStatus: int = 0,
+    sector1Ms: int = 0,
+    sector2Ms: int = 0,
     sessionTime: float = 0.0,
     playerCarIndex: int = 0,
     packetFormat: int = 2024,
@@ -83,6 +85,12 @@ def buildF1LapDataPacket(
     )
     carOffset = F1TelemetryModule.HEADER_SIZE + (playerCarIndex * carSize)
     struct.pack_into("<II", buf, carOffset, int(lastLapTimeMs), int(currentLapTimeMs))
+
+    s1Min = int(sector1Ms) // 60000
+    s1MsPart = int(sector1Ms) % 60000
+    s2Min = int(sector2Ms) // 60000
+    s2MsPart = int(sector2Ms) % 60000
+    struct.pack_into("<HBHB", buf, carOffset + 8, s1MsPart, s1Min, s2MsPart, s2Min)
 
     if packetFormat == 2023:
         struct.pack_into("<BB", buf, carOffset + 31, int(currentLapNum), int(pitStatus))
@@ -107,6 +115,47 @@ def buildF1ButtonEventPacket(buttonBitmask: int, sessionTime: float = 0.0) -> by
     )
     buf[F1TelemetryModule.HEADER_SIZE : F1TelemetryModule.HEADER_SIZE + 4] = b"BUTN"
     struct.pack_into("<I", buf, F1TelemetryModule.HEADER_SIZE + 4, int(buttonBitmask))
+    return bytes(buf)
+
+
+def buildF1CarTelemetryPacket(
+    speedKmh: int = 240,
+    throttle: float = 0.85,
+    brake: float = 0.0,
+    gear: int = 6,
+    engineRpm: int = 11200,
+    drs: int = 0,
+    revLightsPercent: int = 75,
+    revLightsBitmask: int = 0x03FF,
+    sessionTime: float = 0.0,
+    playerCarIndex: int = 0,
+    packetFormat: int = 2024,
+) -> bytes:
+    """Encodes a valid F1 23/24 CarTelemetry packet (packetId = 6) for cockpit HUD indicators."""
+    carSize = F1TelemetryModule.CAR_TELEMETRY_SIZE
+    buf = bytearray(F1TelemetryModule.HEADER_SIZE + 22 * carSize + 3)
+    struct.pack_into(
+        F1TelemetryModule.HEADER_FORMAT,
+        buf,
+        0,
+        packetFormat, 24, 1, 0, 1, 6, 999999, sessionTime, 1, 1, playerCarIndex, 255,
+    )
+    carOffset = F1TelemetryModule.HEADER_SIZE + (playerCarIndex * carSize)
+    struct.pack_into(
+        F1TelemetryModule.CAR_TELEMETRY_PREFIX_FMT,
+        buf,
+        carOffset,
+        int(speedKmh),
+        float(throttle),
+        0.0,
+        float(brake),
+        0,
+        int(gear),
+        int(engineRpm),
+        int(drs),
+        int(revLightsPercent),
+        int(revLightsBitmask),
+    )
     return bytes(buf)
 
 
@@ -206,11 +255,28 @@ class F1MockUdpSender:
                     gLong = 0.0
                     gLat  = 0.0
                     gVert = 0.0
+                    speedKmh = 0
+                    throttle = 0.0
+                    brake    = 0.0
+                    gear     = 0
+                    revPct   = 0
+                    drsActive = 0
                 else:
                     gLong    = 1.45 * math.sin(simTime * 1.4) - 0.55 * math.cos(simTime * 2.8)
                     gLat     = 1.75 * math.sin(simTime * 0.9)
                     gVert    = 0.25 * math.sin(simTime * 7.5)
                     yawAccum = (yawAccum + 0.025 * math.sin(simTime * 0.9)) % (2.0 * math.pi)
+                    speedPhase = 0.5 + 0.5 * math.sin(simTime * 1.1)
+                    speedKmh   = int(105 + 210 * speedPhase)
+                    throttle   = max(0.0, min(1.0, (gLong + 0.4) / 1.8))
+                    brake      = max(0.0, min(1.0, (-gLong - 0.15) / 1.4)) if throttle < 0.2 else 0.0
+                    gear       = max(2, min(8, 2 + int(speedPhase * 6.4)))
+                    revPct     = int(35 + 65 * ((speedPhase * 6.4) % 1.0))
+                    drsActive  = 1 if speedKmh > 270 else 0
+
+                lapFrac = lapElapsed / self._lapDurationSec
+                s1Ms    = 22410 if lapFrac >= 0.33 else 0
+                s2Ms    = 26180 if lapFrac >= 0.66 else 0
 
                 motionPkt = buildF1MotionPacket(
                     gLat=gLat,
@@ -232,6 +298,18 @@ class F1MockUdpSender:
                     currentLapTimeMs=int(lapElapsed * 1000),
                     currentLapInvalid=self.forceInvalid,
                     resultStatus=7 if self.forceDnf else 2,
+                    sector1Ms=s1Ms,
+                    sector2Ms=s2Ms,
+                    sessionTime=simTime,
+                )
+                telemPkt = buildF1CarTelemetryPacket(
+                    speedKmh=speedKmh,
+                    throttle=throttle,
+                    brake=brake,
+                    gear=gear,
+                    engineRpm=8000 + int(revPct * 48),
+                    drs=drsActive,
+                    revLightsPercent=revPct,
                     sessionTime=simTime,
                 )
 
@@ -239,6 +317,7 @@ class F1MockUdpSender:
                 sock.sendto(motionPkt, dest)
                 sock.sendto(sessionPkt, dest)
                 sock.sendto(lapPkt, dest)
+                sock.sendto(telemPkt, dest)
                 time.sleep(1.0 / 60.0)
         finally:
             sock.close()

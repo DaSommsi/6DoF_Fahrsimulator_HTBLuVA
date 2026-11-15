@@ -165,19 +165,11 @@ class GameMacroExecutor:
         mode: str = "TIME_TRIAL",
         getTelemetryFn: Optional[Callable[[], TelemetrySnapshot]] = None,
     ) -> List[str]:
-        """Executes the game-specific pause menu navigation macro to restart the session."""
+        """Executes the pause menu restart key sequence (F1 24 is already paused on Restart)."""
         profile = GAME_MACRO_PROFILES.get(gameName, GAME_MACRO_PROFILES["F1 24"])
         seqKey  = "timeTrialRestartSequence" if mode == "TIME_TRIAL" else "raceRestartSequence"
         steps   = profile.get(seqKey, [])
         ranKeys: List[str] = []
-
-        if getTelemetryFn is not None:
-            snap = getTelemetryFn()
-            if snap.isConnected and not snap.gamePaused:
-                self.triggerAutoPause(getTelemetryFn=None, maxRetries=1)
-                ranKeys.append("ESC")
-                if not self.dryRun:
-                    time.sleep(0.25)
 
         self.executedMacros.append(f"RESTART:{gameName}:{mode}")
         for step in steps:
