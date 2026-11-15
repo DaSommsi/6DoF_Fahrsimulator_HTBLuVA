@@ -275,23 +275,23 @@ class HexaDriveWebServer:
             ctx["autoAdminToken"] = admin_token if (
                 admin_token == self._localToken or self.db.isAdminTokenValid(admin_token)
             ) else ""
-            return self._templates.TemplateResponse("control_center.html", ctx)
+            return self._templates.TemplateResponse(request, "control_center.html", ctx)
 
         @app.get("/tv", response_class=HTMLResponse)
         async def viewTvFullscreen(request: Request):
-            return self._templates.TemplateResponse("tv_fullscreen.html", baseContext(request))
+            return self._templates.TemplateResponse(request, "tv_fullscreen.html", baseContext(request))
 
         @app.get("/checkin", response_class=HTMLResponse)
         async def viewCheckin(request: Request):
             ctx = baseContext(request)
             ctx["settings"] = self.db.getAllSettings()
-            return self._templates.TemplateResponse("checkin.html", ctx)
+            return self._templates.TemplateResponse(request, "checkin.html", ctx)
 
         @app.get("/ticket/{token}", response_class=HTMLResponse)
         async def viewTicketTicker(request: Request, token: str):
             ctx = baseContext(request)
             ctx["token"] = token
-            return self._templates.TemplateResponse("ticket.html", ctx)
+            return self._templates.TemplateResponse(request, "ticket.html", ctx)
 
         # ---------------------------------------------------------------------
         # PUBLIC VISITOR & LIVE-TICKER APIS
