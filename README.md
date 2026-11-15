@@ -21,9 +21,10 @@ Das Projekt verbindet Echtzeit-Telemetrie aus *F1 24* (inkl. inverser Stewart-Ki
 |                        ESP32 + MCP23S17 SPI                                 |
 |                 (6 Endschalter + GPIO-21 Hardware Not-Aus)                  |
 |                                                                             |
-|  Desktop Control Center: controller/gui/app_window.py                       |
-|  Always-on-Top F1 HUD  : controller/gui/ingame_overlay.py                   |
-|  Web Backend & WS Hub  : controller/web/server.py (FastAPI + SQLite WAL)    |
+|  Control Hub (Launcher)  : controller/gui/control_hub.py                      |
+|  6DoF Motion Studio      : controller/gui/app_window.py (4-Tab Fenster)       |
+|  Always-on-Top F1 HUD    : controller/gui/ingame_overlay.py                   |
+|  Web Backend & WS Hub    : controller/web/server.py (FastAPI + SQLite WAL)    |
 +-------------------------------┬─────────────────────────────────────────────+
                                 │ HTTP / WebSockets (Port 8000 / Ngrok)
           ┌─────────────────────┼─────────────────────┐
@@ -32,10 +33,11 @@ Das Projekt verbindet Echtzeit-Telemetrie aus *F1 24* (inkl. inverser Stewart-Ki
        /tv (F11)          / (Control Center)   /checkin -> /ticket/<token>
 ```
 
-* **High-Level-Controller (Python):** `main_controller.py` startet standardmäßig die 4-Tab Desktop-GUI (`SimulatorControlCenterApp`) inklusive des integrierten FastAPI/WebSocket-Servers (`HexaDriveWebServer`) auf Port `8000`.
+* **HEXADRIVE Control Hub (Launcher):** `main_controller.py` startet standardmäßig den kompakten **Control Hub** (`HexaDriveControlHubApp`) mit Schnellleiste (ESP32 START/STOP, F1 24 UDP), 5 Live-Kacheln (inkl. Ngrok-Auto-Detect & QR-Vorschau) und dem integrierten FastAPI/WebSocket-Server (`HexaDriveWebServer`) auf Port `8000`.
+* **6DoF Motion & Tuning Studio (`controller/gui/app_window.py`):** Öffnet das klassische 4-Tab-SimTools-Fenster bei Bedarf als eigenes Fenster über Kachel 1, sauber getrennt von der Messe-Warteschlange.
 * **ESP32-Firmware (`src/`):** Deterministische Schrittmotor-Impulsgenerierung über MCP23S17 SPI-Port-Expander, 6 induktive Homing-Sensoren und höchstpriorer Interrupt-Not-Aus (`GPIO 21`).
 * **HEXADRIVE Modul 1 (Messe & Warteschlange):**
-  * **Mobiler QR-Check-in (`/checkin`):** Nickname (2–20 Zeichen, Wortfilter), freiwillige Kontaktangaben (nur Admin sichtbar), wählbares Bewegungs-Preset (`Sanft / Besucher`, `Standard`, `Intensiv / Racer`, `Testing`) sowie 4 verpflichtende Sicherheits- und DSGVO-Einwilligungen.
+  * **Vereinfachter QR-Check-in (`/checkin`):** Sofortfokus auf Name/Nickname (2–20 Zeichen, Wortfilter), einklappbare optionale Kontaktfelder (nur Admin sichtbar), ohne Profilauswahl beim Check-in sowie **eine einzige Pflicht-Checkbox** mit klickbaren Rechtstexten (In-Page-Modal + `/legal/dsgvo`, `/legal/haftung`, `/legal/teilnahme`; ab `100 cm`, kleiner/jünger mit Erziehungsberechtigten möglich).
   * **Smartphone Live-Ticker (`/ticket/<token>`):** Echtzeit-Position & Wartezeit per WebSocket, explizite Audio-/Vibrations-Freigabe, zweistufiger Aufruf-Alarm, Self-Service *Snooze (+3)* / *Storno* und automatische **9:16 Share-Card (PNG)** nach Fahrtende.
   * **Stand-TV Vollbild (`/tv`):** Optimiert für den 2. Monitor am Messestand mit aktivem Fahrer-Timer, nächstem Aufruf, Tages-/All-Time-Strecken-Leaderboard und offline generiertem QR-Code (inkl. Ngrok-Auto-Erkennung).
   * **In-Game Mini-Overlay:** Rahmenloses Always-on-Top-HUD direkt über *F1 24* mit 1-Klick-Steuerung (`Aufrufen`, `Start`, `Ende`).
@@ -45,13 +47,13 @@ Das Projekt verbindet Echtzeit-Telemetrie aus *F1 24* (inkl. inverser Stewart-Ki
 ## Schnellstart
 
 ```bash
-# Standardstart: Desktop Control Center (4 Tabs) + Web-Server (Port 8000) + Overlay-Steuerung
+# Standardstart: HEXADRIVE Control Hub (Launcher) + Web-Server (Port 8000)
 python main_controller.py
 
 # Nur Web-Backend & Stand-TV Server (Headless, z. B. für reinen Browserbetrieb)
 python main_controller.py --mode web-only --web-port 8000
 
-# Desktop-GUI ohne Web-Server
+# Control Hub ohne Web-Server
 python main_controller.py --no-web
 ```
 
@@ -63,7 +65,7 @@ Standard-Admin-PIN im Auslieferungszustand: **`2026`** (PBKDF2-HMAC-SHA256-Hash 
 
 ```plaintext
 .
-├── main_controller.py             # Zentraler Einstiegspunkt (GUI + Web-Server / CLI)
+├── main_controller.py             # Zentraler Einstiegspunkt (Control Hub + Web-Server / CLI)
 ├── simulator_config.json          # Persistente Hardware-, Tuning- und Preset-Profile
 ├── src/                           # ESP32 Firmware (PlatformIO / C++)
 ├── controller/
@@ -72,15 +74,17 @@ Standard-Admin-PIN im Auslieferungszustand: **`2026`** (PBKDF2-HMAC-SHA256-Hash 
 │   ├── profile_manager.py         # Preset- und Konfigurationsverwaltung
 │   ├── games/f1_telemetry.py      # F1 24 UDP Telemetrie-Empfänger
 │   ├── gui/
-│   │   ├── app_window.py          # 4-Tab Desktop Control Center
+│   │   ├── control_hub.py         # HEXADRIVE Control Hub (5-Kachel-Launcher + Live-QR)
+│   │   ├── app_window.py          # Entkoppeltes 4-Tab 6DoF Motion & Tuning Studio
 │   │   └── ingame_overlay.py      # Always-on-Top F1 24 Mini-Overlay HUD
 │   └── web/
 │       ├── server.py              # FastAPI App, REST-APIs & Hardware-Hooks
 │       ├── database.py            # SQLite WAL DB, Warteschlangen- & Auth-Logik
+│       ├── legal_texts.py         # Ausformulierte Rechtstexte (DSGVO, Haftung, Teilnahme)
 │       ├── ws_hub.py              # WebSocket Broadcast Hub
 │       ├── qr_generator.py        # Offline QR-Code Generator + Ngrok 4040 Detector
 │       ├── share_card.py          # Pillow 1080x1920 9:16 Ergebnis-Share-Card
-│       ├── templates/             # HTML-Ansichten (checkin, ticket, tv_fullscreen, control_center)
+│       ├── templates/             # HTML-Ansichten (checkin, ticket, tv_fullscreen, control_center, legal)
 │       └── static/                # CSS-Tokens & Styling (styles.css)
 └── docs/                          # Vollständige deutsche Projektdokumentation
 ```

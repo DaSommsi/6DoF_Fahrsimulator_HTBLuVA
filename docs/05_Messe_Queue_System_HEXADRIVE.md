@@ -12,7 +12,9 @@ Alle Browser-Ansichten werden zentral vom integrierten FastAPI/WebSocket-Server 
 | :--- | :--- | :--- |
 | `/` | Simulator-PC / Admin-Tablet | **Unified Web Control Center** mit Top-Navigation für *Stand-TV & Leaderboard*, *Admin-Leitstand* und *Settings, Strecken & DSGVO* |
 | `/tv` | 2. Monitor (Stand-TV im F11-Vollbild) | Ablenkungsfreies **Stand-TV Board**: Aktiver Fahrer + Countdown, nächster Aufruf, Warteliste, Tages-/All-Time-Leaderboard & großer QR-Code |
-| `/checkin` | Besucher-Smartphone (per QR-Scan) | **Mobile-First Self-Check-in**: Nickname, freiwillige Kontaktfelder, Experience-Preset-Wahl, 4 Pflicht-Einwilligungen & automatisches Ticket-Resume (`localStorage`) |
+| `/checkin` | Besucher-Smartphone (per QR-Scan) | **Vereinfachter Mobile-Check-in**: Nickname-Fokus oben, einklappbare optionale Kontaktfelder, eine einzige Pflicht-Checkbox mit In-Page-Rechtstext-Modals & Ticket-Resume (`localStorage`) |
+| `/legal/dsgvo`, `/legal/haftung`, `/legal/teilnahme` | Besucher-Smartphone | Vollständige ausformulierte Rechtstext-Seiten für die HTBLuVA Salzburg (Datenschutz, Haftungsausschluss, Teilnahmebedingungen ab `100 cm`, kleiner/jünger mit Erziehungsberechtigten) |
+| `/api/legal` | Alle Clients | Strukturierte JSON-Rechtstexte passend zu den aktiven Settings |
 | `/ticket/<token>` | Besucher-Smartphone | **WebSocket Live-Ticker**: Echtzeit-Position & Wartezeit, 2-Stufen-Aufrufalarm, Audio-/Vibrations-Button, Snooze (`+3`), Storno & **9:16 Share-Card PNG** |
 | `/api/qr.png` | Stand-TV / Poster | Dynamisch offline über `reportlab` + `Pillow` erzeugter QR-Code auf `<publicBaseUrl>/checkin` |
 | `/api/ticket/<token>/share-card.png` | Smartphone nach Fahrtende | Generierte `1080×1920` (9:16) Instagram-Story / WhatsApp Ergebnis-Karte |
@@ -25,7 +27,7 @@ Alle Browser-Ansichten werden zentral vom integrierten FastAPI/WebSocket-Server 
 Das gesamte System wird weiterhin über einen einzigen Befehl gestartet:
 
 ```bash
-# 1. Standardstart: 4-Tab Desktop Control Center + Web-Server (Port 8000)
+# 1. Standardstart: HEXADRIVE Control Hub (Launcher) + Web-Server (Port 8000)
 python main_controller.py
 
 # 2. Alternativer Web-Port oder COM-Port Override
@@ -34,29 +36,28 @@ python main_controller.py --web-port 8080 --port COM6
 # 3. Headless Web-Only-Modus (ohne Desktop-Tkinter-GUI, z. B. für reinen Tablet-/Browserbetrieb)
 python main_controller.py --mode web-only --web-port 8000
 
-# 4. Desktop-GUI ohne Web-Server (Offline-Werkstattbetrieb)
+# 4. Control Hub ohne Web-Server (Offline-Werkstattbetrieb)
 python main_controller.py --no-web
 ```
 
 ---
 
-## 3. Dual-Monitor Messe-Workflow & In-Game Mini-Overlay
+## 3. HEXADRIVE Control Hub, Dual-Monitor-Workflow & In-Game Mini-Overlay
 
-Das System ist speziell auf den Ein-PC-Messebetrieb ausgelegt:
+`python main_controller.py` öffnet den kompakten **HEXADRIVE Control Hub** (`controller/gui/control_hub.py`) mit oberer Hardware-Schnellleiste (COM-Port, ESP32 START/STOP, E-Stop-Badge, F1 24 UDP Start/Stop) und **5 Live-Kacheln**:
 
-1. **Monitor 1 (Simulator-Cockpit / *F1 24*):**
-   * *F1 24* läuft im Vollbild oder rahmenlosen Fenstermodus.
-   * Im Tab **1. Dashboard & Spiel-Start** der Desktop-GUI befindet sich der Bereich **HEXADRIVE Messe-Warteschlange, Stand-TV & In-Game Overlay**:
-     * **Web Control Center öffnen (Admin):** Öffnet `/` direkt vor-authentifiziert (über lokales Einmal-Token `admin_token`), sodass am lokalen Simulator-PC kein PIN-Login nötig ist.
-     * **Stand-TV (2. Monitor) öffnen:** Öffnet `/tv` im Browser — dieses Fenster wird auf Monitor 2 geschoben und mit `F11` auf Vollbild geschaltet.
-     * **In-Game Mini-Overlay Ein/Aus:** Zeigt ein kompaktes, rahmenloses, verschiebbares **Always-on-Top HUD** (`controller/gui/ingame_overlay.py`, `356×176 px`) oben rechts über *F1 24* an.
+1. **Kachel 1 – 6DoF Motion & Tuning Studio:** Zeigt Live-Preset, F1-UDP-Paketrate sowie 6DoF-Pose und öffnet per Klick unser entkoppeltes 4-Tab-SimTools-Fenster (`controller/gui/app_window.py`) als eigenes Fenster. Schließen dieses Fensters stoppt weder Control Hub noch Telemetrie oder Web-Server.
+2. **Kachel 2 – Messe-Leitstand & Queue-Manager:** Zeigt den aktiven Fahrer + Restzeit, wartende/aufgerufene Besucher, 1-Klick-Schnelltasten (`Aufrufen`, `Start`, `Ende`) und öffnet das vor-authentifizierte Browser-Admin-Dashboard (`/`).
+3. **Kachel 3 – Stand-TV Display (2. Monitor):** Zeigt Betriebsmodus, Check-in-Status sowie Tagesbestzeit und öffnet `/tv` für Monitor 2 (`F11` Vollbild) bzw. kopiert die TV-URL.
+4. **Kachel 4 – F1 In-Game Mini-Overlay:** Aktiviert/deaktiviert das kompakte, rahmenlose **Always-on-Top HUD** (`controller/gui/ingame_overlay.py`, `356×176 px`) oben rechts über *F1 24*.
+5. **Kachel 5 – System-, Ngrok-Tunnel-Status & Live QR-Check-in:** Zeigt lokale/öffentliche URLs, eine **1-Klick „Ngrok automatisch erkennen (Port 4040)“**-Schaltfläche, URL-Copy/Test-Buttons und eine automatische **`136×136` Live-QR-Vorschau**.
 
-2. **Bedienung direkt über das In-Game Mini-Overlay:**
-   * Anzeige von aktivem Fahrer (`#S-xxx Nickname [Preset]`), Restzeit-Countdown (`MM:SS`), nächstem wartendem Fahrer, Warteschlangenlänge und ESP32-Status (`RUNNING`, `DRY-RUN`, `NOT-AUS!`).
-   * **1-Klick-Buttons:**
-     * `Aufrufen`: Ruft den nächsten wartenden Besucher aus der Queue (`WAITING -> CALLED`); Smartphone-Ticker springt sofort auf den grünen Aufruf-Bildschirm.
-     * `Start`: Startet die Fahrt (`-> ACTIVE`), übernimmt das gewünschte **Experience Preset** (`Sanft / Besucher`, `Standard`, `Intensiv / Racer`, `Testing`) automatisch in `ProfileManager` + Desktop-GUI und startet den Countdown.
-     * `Ende`: Schließt die aktive Session ab (`-> COMPLETED`) und löst (wenn in den Settings aktiviert) automatisch den sanften ESP32-Soft-Stop (`sendRemoteStop()`) aus.
+### Bedienung direkt über das In-Game Mini-Overlay:
+* Anzeige von aktivem Fahrer (`#S-xxx Nickname [Preset]`), Restzeit-Countdown (`MM:SS`), nächstem wartendem Fahrer, Warteschlangenlänge und ESP32-Status (`RUNNING`, `DRY-RUN`, `NOT-AUS!`).
+* **1-Klick-Buttons:**
+  * `Aufrufen`: Ruft den nächsten wartenden Besucher aus der Queue (`WAITING -> CALLED`); Smartphone-Ticker springt sofort auf den grünen Aufruf-Bildschirm.
+  * `Start`: Startet die Fahrt (`-> ACTIVE`), übernimmt das gespeicherte **Experience Preset** (`ProfileManager.selectPreset(...)`) und startet den Countdown.
+  * `Ende`: Schließt die aktive Session ab (`-> COMPLETED`) und löst (wenn in den Settings aktiviert) automatisch den sanften ESP32-Soft-Stop (`sendRemoteStop()`) aus.
 
 ---
 

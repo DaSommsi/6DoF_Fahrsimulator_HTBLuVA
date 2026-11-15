@@ -29,18 +29,18 @@ ngrok http --url=flatfoot-riptide-margarine.ngrok-free.dev 8080
 ```
 *(Alternativ ohne feste Domain `ngrok http 8080` – dann ändert sich die URL bei jedem Start.)*
 
-### Schritt 3: HEXADRIVE starten (Terminal 2)
+### Schritt 3: HEXADRIVE Control Hub starten (Terminal 2)
 Starte das System passend zum Ngrok-Port (`8080`, oder `8000` ohne Angabe):
 ```powershell
 python main_controller.py --web-port 8080
 ```
-Es öffnet sich automatisch das **HEXADRIVE 6DoF Control Center** (4 Tabs) und der Web-Server läuft im Hintergrund.
+Es öffnet sich der zentrale **HEXADRIVE Control Hub** mit 5 Live-Kacheln und dem Hintergrund-Webserver.
 
 ### Schritt 4: Stand-TV & Ngrok-QR aktivieren
-1. In der Desktop-App im Tab **1. Dashboard & Spiel-Start** auf **„Web Control Center öffnen (Admin)“** klicken (öffnet sich lokal bereits angemeldet).
-2. Oben rechts auf **„3. Settings, Strecken & DSGVO“** wechseln und auf **„Ngrok automatisch erkennen (Port 4040)“** klicken → Speichern.
-   * Ab sofort zeigt der QR-Code automatisch auf `https://<DEINE-NGROK-URL>/checkin`.
-3. Zurück in die Desktop-App auf **„Stand-TV (2. Monitor) öffnen“** klicken, das Browser-Fenster auf den **2. Monitor** ziehen und mit **`F11`** auf Vollbild schalten.
+1. Im **HEXADRIVE Control Hub** rechts unten in **Kachel 5 (System-, Ngrok-Tunnel-Status & Live QR-Check-in)** direkt auf **„Ngrok automatisch erkennen (Port 4040)“** klicken.
+   * Die URL `https://<DEINE-NGROK-URL>/checkin` wird sofort übernommen und der **Live-QR-Code** direkt in Kachel 5 sowie am Stand-TV aktualisiert.
+2. In **Kachel 3** auf **„Stand-TV Vollbild öffnen (/tv)“** klicken, das Browser-Fenster auf den **2. Monitor** ziehen und mit **`F11`** auf Vollbild schalten.
+3. Optional in **Kachel 1** auf **„6DoF Motion & Tuning öffnen“** klicken, falls Achsen-Intensitäten oder ESP32-Geschwindigkeiten angepasst werden sollen.
 
 ---
 
@@ -72,8 +72,8 @@ Wenn du **nicht direkt am Simulator-PC sitzt**, erreichst du den Admin-Leitstand
 
 ### Option A: Direkt am Simulator-PC (mit In-Game Mini-Overlay)
 1. *F1 24* starten (im Spiel unter Telemetrie-Einstellungen: **UDP = Ein**, **Port = 4123**, **Format = 2023/2024**).
-2. In der Desktop-GUI: **ESP32 verbinden** → **START (Nullen -> Normal -> Aktiv)** → **F1 24 TELEMETRIE STARTEN**.
-3. Auf **„In-Game Mini-Overlay Ein/Aus“** klicken: Ein kleines, verschiebbares Fenster bleibt immer im Vordergrund über *F1 24*.
+2. In der oberen Schnellleiste des **HEXADRIVE Control Hubs**: **COM verbinden** → **ESP32 START** → **F1 24 TELEMETRIE STARTEN**.
+3. In **Kachel 4** auf **„In-Game Mini-Overlay Ein/Aus“** klicken: Ein kleines, verschiebbares Fenster bleibt immer im Vordergrund über *F1 24*.
 4. Ablauf je Fahrer:
    * **Aufrufen:** Nächster Besucher bekommt grünen Vollbild-Alarm am Handy.
    * **Start:** Besucher steigt ein → **Start** klicken (Preset *Sanft / Standard / Intensiv* wird automatisch geladen & Timer startet).
