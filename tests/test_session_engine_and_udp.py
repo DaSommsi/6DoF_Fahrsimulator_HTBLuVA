@@ -557,3 +557,75 @@ def test_autoStartFirstQueueDriverAndSingleEscPause(tmp_path):
         assert macroNonDry.executedMacros.count("KEY:ESC") == 1
     finally:
         db.close()
+
+
+def test_overlayRendersAllPhasesAndHudPods(tmp_path):
+    """Renders Welcome, Briefing, 5-zone Racing HUD, Session End, and E-Stop screens cleanly."""
+    from controller.gui.ingame_overlay import CHROMA_RGB, OverlayArtworkRenderer, rgbaToChromaRgb
+
+    publicState = {
+        "hardware": {"connected": True, "stateId": 5, "stateName": "RUNNING", "motionGainPct": 100},
+        "leaderboard": [{"lapTimeFormatted": "1:12.405"}],
+    }
+    phaseSnaps = [
+        {"phase": "WELCOME_PREP", "driver": {"nickname": "Max M."}, "selectedPreset": "Standard"},
+        {"phase": "WELCOME_PREP", "driver": {"nickname": "Max M."}, "selectedPreset": "Ferner Modus"},
+        {"phase": "HOMING_WAIT", "driver": {"nickname": "Max M."}, "selectedPreset": "Standard", "briefingRemainingSec": 6, "briefingTotalSec": 8},
+        {
+            "phase": "RACING",
+            "driver": {"nickname": "Max M."},
+            "selectedPreset": "Intensiv / Racer",
+            "completedFlyingLaps": 1,
+            "targetLaps": 3,
+            "bestValidLapFormatted": "1:13.910",
+            "raceRemainingSec": 135,
+            "telemetry": {
+                "currentLapFormatted": "1:14.832",
+                "deltaToBestMs": -248,
+                "packetRateHz": 60,
+                "sector1Ms": 0,
+                "sector2Ms": 21405,
+                "bestSector2Ms": 25000,
+                "sector3Ms": 31832,
+                "bestSector3Ms": 31832,
+                "drsActive": True,
+                "gLat": -1.2,
+                "gLong": 1.4,
+                "revLightsPercent": 82,
+                "gear": 6,
+                "speedKmh": 264,
+                "throttle": 0.85,
+                "brake": 0.0,
+                "ersPercent": 92,
+            },
+        },
+        {
+            "phase": "SESSION_END",
+            "driver": None,
+            "selectedPreset": "Standard",
+            "endScreenRemainingSec": 15,
+            "autoCycleEnabled": True,
+            "lastSummary": {
+                "nickname": "Max M.",
+                "dailyRank": 3,
+                "dailyTotal": 42,
+                "bestLapFormatted": "1:13.910",
+                "preset": "Standard",
+            },
+        },
+        {"phase": "EMERGENCY_STOP", "emergencyReason": "Hardware Not-Aus betätigt"},
+    ]
+
+    for basePath in (None, str(tmp_path / "missing_base.png")):
+        renderer = OverlayArtworkRenderer(baseImagePath=basePath)
+        for snap in phaseSnaps:
+            frame = renderer.renderFullScreenFrame(1280, 720, publicState, snap)
+            assert frame.size == (1280, 720)
+            assert frame.mode == "RGBA"
+
+        pods = renderer.renderHudPods(1280, 720, publicState, phaseSnaps[3])
+        assert len(pods) == 5
+        for _px, _py, podImg in pods:
+            chromaImg = rgbaToChromaRgb(podImg)
+            assert chromaImg.mode == "RGB"
+            assert chromaImg.getpixel((0, 0)) == CHROMA_RGB
