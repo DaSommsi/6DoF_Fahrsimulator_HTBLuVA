@@ -91,3 +91,51 @@ Wenn du **nicht direkt am Simulator-PC sitzt**, erreichst du den Admin-Leitstand
 3. Auf **„DSGVO: Kontakte anonymisieren“** klicken, um Telefonnummern und E-Mail-Adressen abgeschlossener Fahrten unwiderruflich zu löschen.
 4. Mit **„Tages-Reset (Queue leeren)“** die Warteschlange für den nächsten Messetag zurücksetzen.
 5. In der Desktop-GUI **STOP / EINSTIEG (Unten)** drücken, damit die Plattform sicher in die Parkposition fährt, und danach die App schließen.
+
+---
+
+## 6. Vollautomatische Session-Engine, „Ferner Modus“ & Home-/Live-Test Checkliste
+
+### A. Vollautomatischer Messe-Zyklus (End-to-End)
+1. **Nächsten Fahrer laden:** Im Admin-Leitstand (oder In-Game-Overlay) auf **„Nächsten ins Cockpit laden (Overlay + Homing)“** klicken.
+   - Das transparente Cockpit-Overlay erscheint über dem pausierten *F1 24* (inkl. **großem rotem Pfeil nach rechts** als Sicherheits-Hinweis auf den rechtsseitigen physischen Not-Aus-Taster).
+   - Gleichzeitig sendet HEXADRIVE bereits `CSTARTX` an den ESP32, damit die Plattform während des Briefings hochfährt und nullt.
+2. **Profilwahl durch den Fahrer (MOZA Lenkrad oder Tastatur):**
+   - **Links / Rechts (`A`/`D`, Pfeiltasten `◀`/`▶`, MOZA Schaltwippen / D-Pad):** Wechsel zwischen *Sanft / Besucher*, *Standard*, *Intensiv / Racer* und *Ferner Modus*. Jede Eingabe setzt den **15-Sekunden-Countdown** zurück.
+   - **Bestätigen (`Enter` / `Leertaste` / Lenkrad-Buttons / Klick):** Fixiert das Preset, setzt den ESP32-Speed sowie das MOZA-FFB-Profil und wartet auf `ESP32 RUNNING (State 5)` (im Trockenlauf ohne ESP32 sofort bereit).
+   - Ohne Eingabe startet nach 15 s automatisch das **Standard**-Profil.
+3. **Automatischer F1-Neustart & Telemetrie-Überwachung:**
+   - Die Engine navigiert das *F1 24* Pause-Menü per Scan-Code-Makro zu *„Session neu starten“* und schaltet 6DoF-Motion aktiv.
+   - **Out-Lap-Filter (`countOutLap = False`):** Die erste angebrochene Ausfahrtsrunde zählt noch nicht auf das Rundenlimit.
+   - **Off-Track-Erkennung:** Ungültige Runden zählen für Runden-/Zeitlimit, gelangen jedoch standardmäßig nicht ins Leaderboard (umschaltbar unter *Settings → Ungültige Runden werten*).
+   - **Unfall / DNF (`resultStatus` 4, 5, 7):** Sofortiger Soft-Park, Auto-Pause (`ESC`) und Anzeige der End-Karte; einfacher Dreher lässt weiterfahren.
+4. **Session-Ende, Abbruch vs. Not-Stopp:**
+   - Bei Rundenlimit oder Ablauf der Slot-Zeit (inkl. `20 s` Nachlaufzeit für eine laufende fliegende Runde) pausiert die Engine *F1 24*, stellt die Plattform neutral (`CSTOPX`), speichert die beste gültige Runde und zeigt 10 s lang die Ergebnis-Karte (Rang & QR/Ticket).
+   - **„Session abbrechen“:** Geordneter Soft-Stopp ohne Leaderboard-Eintrag.
+   - **„NOT-STOPP“ (Button oder physischer Taster):** Sofortiger Bewegungsabbruch + Game-Pause + Alarm-Banner auf allen Displays bis zur ausdrücklichen Quittierung.
+
+### B. „Ferner Modus“ & Live Motion-Schieberegler am Tablet
+* **Ferner Modus:** Voreingestelltes Hochleistungs-Profil mit `masterIntensity = 1.75`, schnellerer ESP32-Ansteuerung (`runningIntervalUs = 2200`) und `100 %` Wheelbase-FFB.
+* Im Tab **2. Admin-Leitstand** stehen 4 Echtzeit-Schieberegler (*Master-Gain*, *Glättung Alpha*, *Achsen-Skalierung*, *ESP32 Schritt-Intervall µs*) bereit:
+  - Änderungen gelten **standardmäßig nur temporär für den aktuellen Fahrer** (der nächste Gast startet wieder mit dem sauberen Preset).
+  - Über **„Als Preset-Standard speichern“** werden die aktuellen Slider-Werte dauerhaft in `simulator_config.json` gesichert.
+* Walk-In-Gäste können im Formular über **„Regulär ans Ende einreihen“** (ohne VIP-Platz #1) normal hinten angestellt werden; mit **„Ans Ende“** in der Tabelle wird ein wartender Gast ans Tabellenende geschoben.
+
+### C. Home-Test Suite (Testen zu Hause ohne Rig & ohne F1 24)
+1. Control Hub starten (`python main_controller.py`).
+2. In **Kachel 1** auf **„3D Plattform-Visualisierung öffnen“** klicken (alternativ in MATLAB [`matlab/hexadrive_3d_visualizer.m`](../matlab/hexadrive_3d_visualizer.m) starten, lauscht automatisch auf UDP-Mirror-Port **`4124`**).
+3. In **Kachel 4** (oder im Admin-Leitstand) **„Home-Test: Mock F1-24 Rennen Ein/Aus“** aktivieren.
+4. Der eingebaute `F1MockUdpSender` sendet ein realistisches 60 Hz *F1 24*-Rennen auf `127.0.0.1:4123`; die 3D-Stewart-Plattform bewegt alle 6 Aktuatoren, Hörner und G-Kräfte in Echtzeit mit.
+
+### D. Schritt-für-Schritt Checkliste: F1 24 Live-Test am Laptop
+1. **F1 24 Grafik:** Unter *Video-Modus* **„Fenster ohne Rahmen“ (Borderless Windowed)** einstellen, damit das Always-on-Top Cockpit-Overlay sauber über dem Spiel schwebt.
+2. **F1 24 Telemetrie-Einstellungen:**
+   - **UDP-Telemetrie:** `Ein`
+   - **UDP-Broadcast-Modus:** `Aus`
+   - **UDP-IP-Adresse:** `127.0.0.1`
+   - **UDP-Port:** **`4123`**
+   - **UDP-Senderate:** `60 Hz`
+   - **UDP-Format:** `2024` (auch `2023` kompatibel)
+3. **Spielmodus wählen:** *F1 World → Time Trial (Zeitfahren)* auf einer beliebigen Strecke (z. B. Red Bull Ring) starten; Fahrzeug auf der Strecke pausieren (`ESC`) oder fahren lassen.
+4. **Makro-Trockentest:** Im Admin-Leitstand auf **„F1-Reset-Makro testen“** klicken und prüfen, ob *F1 24* im Pause-Menü sauber *„Session neu starten“* anwählt (Wartezeiten ggf. in `controller/input_macros.py` feinjustieren).
+5. **Vollautomatischen Zyklus prüfen:** Test-Ticket einchecken → **„Nächsten ins Cockpit laden“** → Preset am MOZA-Lenkrad oder mit `Pfeil rechts` + `Enter` bestätigen → **3D-Visualisierung** beobachten: Out-Lap (Runde 1) wird übersprungen, Runde 2 zählt als gezeitete Runde 1/3, und nach dem Rundenlimit fährt alles sauber in Pause + Parkposition.

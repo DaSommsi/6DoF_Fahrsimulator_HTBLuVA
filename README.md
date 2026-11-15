@@ -71,14 +71,20 @@ Standard-Admin-PIN im Auslieferungszustand: **`2026`** (PBKDF2-HMAC-SHA256-Hash 
 ├── controller/
 │   ├── kinematics.py              # 6DoF Stewart-Plattform Inverskinematik & Motion-Cueing
 │   ├── serial_client.py           # UART-Kommunikation & ESP32 Status-Parser
-│   ├── profile_manager.py         # Preset- und Konfigurationsverwaltung
-│   ├── games/f1_telemetry.py      # F1 24 UDP Telemetrie-Empfänger
+│   ├── profile_manager.py         # Preset- und Konfigurationsverwaltung (inkl. „Ferner Modus“)
+│   ├── session_engine.py          # Vollautomatische Messe-State-Machine (Welcome/Homing/Race/End)
+│   ├── input_macros.py            # Windows DirectInput/MOZA-Reader & Scan-Code F1-Makros
+│   ├── wheelbase.py               # Modularer Wheelbase-FFB-Adapter (MOZA Racing Hook)
+│   ├── games/
+│   │   ├── f1_telemetry.py        # F1 23/24 Multi-Packet UDP Engine (Port 4123 + Mirror 4124)
+│   │   └── f1_mock_sender.py      # Eingebauter 60 Hz Mock F1-24 UDP-Generator (Home-Test)
 │   ├── gui/
 │   │   ├── control_hub.py         # HEXADRIVE Control Hub (5-Kachel-Launcher + Live-QR)
 │   │   ├── app_window.py          # Entkoppeltes 4-Tab 6DoF Motion & Tuning Studio
-│   │   └── ingame_overlay.py      # Always-on-Top F1 24 Mini-Overlay HUD
+│   │   ├── platform_3d_view.py    # Live 3D Stewart-Plattform Visualisierung (Home-Test)
+│   │   └── ingame_overlay.py      # Always-on-Top Motorsport Sim-Experience Overlay
 │   └── web/
-│       ├── server.py              # FastAPI App, REST-APIs & Hardware-Hooks
+│       ├── server.py              # FastAPI App, REST-APIs & Session-Engine-Hooks
 │       ├── database.py            # SQLite WAL DB, Warteschlangen- & Auth-Logik
 │       ├── legal_texts.py         # Ausformulierte Rechtstexte (DSGVO, Haftung, Teilnahme)
 │       ├── ws_hub.py              # WebSocket Broadcast Hub
@@ -86,6 +92,8 @@ Standard-Admin-PIN im Auslieferungszustand: **`2026`** (PBKDF2-HMAC-SHA256-Hash 
 │       ├── share_card.py          # Pillow 1080x1920 9:16 Ergebnis-Share-Card
 │       ├── templates/             # HTML-Ansichten (checkin, ticket, tv_fullscreen, control_center, legal)
 │       └── static/                # CSS-Tokens & Styling (styles.css)
+├── matlab/
+│   └── hexadrive_3d_visualizer.m  # MATLAB 3D Live-Plattform Visualisierung (UDP Mirror Port 4124)
 └── docs/                          # Vollständige deutsche Projektdokumentation
 ```
 
@@ -117,3 +125,14 @@ python -m pip install pytest
 # Vollständige Test-Suite ausführen
 python -m pytest tests/ -v
 ```
+
+---
+
+## Home-Test Suite & F1 24 Laptop Live-Test (Port 4123)
+
+1. **Ohne Hardware / ohne F1 24 testen (Home-Test Suite):**
+   - `python main_controller.py` starten → in Kachel 1 **„3D Plattform-Visualisierung öffnen“** und in Kachel 4 **„Home-Test: Mock F1-24 Rennen Ein/Aus“** aktivieren.
+   - Alternativ in MATLAB das Skript [`matlab/hexadrive_3d_visualizer.m`](matlab/hexadrive_3d_visualizer.m) ausführen (empfängt Echtzeit-Pose & Servo-Winkel auf UDP Mirror-Port **`4124`**).
+2. **Echter F1 24 Laptop-Test:**
+   - In *F1 24* unter *Einstellungen → Telemetrie-Einstellungen*: **UDP-Telemetrie = Ein**, **IP = `127.0.0.1`**, **Port = `4123`**, **Senderate = `60 Hz`**, **Format = `2024`** (oder `2023`), Anzeigemodus auf **Fenster ohne Rahmen (Borderless Windowed)** stellen.
+   - Detaillierte Schritt-für-Schritt-Checkliste inklusive MOZA Schaltwippen-Mapping & „Ferner Modus“ siehe [`docs/06_Messe_Setup_und_Bedienungsanleitung.md`](docs/06_Messe_Setup_und_Bedienungsanleitung.md).
