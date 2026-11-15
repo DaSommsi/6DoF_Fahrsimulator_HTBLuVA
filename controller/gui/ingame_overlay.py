@@ -1386,13 +1386,100 @@ class OverlayArtworkRenderer:
     # =========================================================================
 
     def _getHudTemplate(self, key: Tuple[Any, ...], pw: int, ph: int, builderFn: Any) -> Image.Image:
-        """Caches static HUD pod plates (glass containers, dividers, static labels) across frames."""
+        """Caches static HUD pod plates (charcoal containers, dividers, static labels) across frames."""
         if key in self._hudTemplateCache:
             return self._hudTemplateCache[key].copy()
         plate = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
         plate = builderFn(plate)
         self._cacheSet(self._hudTemplateCache, key, plate, maxEntries=16)
         return plate.copy()
+
+    @staticmethod
+    def _drawRoundedUnionPanel(
+        plate: Image.Image,
+        rects: List[Tuple[float, float, float, float]],
+        radius: int,
+        fillRgba: Tuple[int, int, int, int],
+        outlineRgba: Tuple[int, int, int, int],
+        strokeWidth: int = 2,
+    ) -> None:
+        """Renders a smooth rounded composite panel (e.g., L / inverted-L) with a uniform outer border."""
+        scaleUp = 2
+        w, h = plate.size
+        sw, sh = w * scaleUp, h * scaleUp
+        b = max(1, int(round(strokeWidth * scaleUp)))
+        rOut = max(4, int(round(radius * scaleUp)))
+        rIn = max(2, rOut - b)
+
+        outerMask = Image.new("L", (sw, sh), 0)
+        innerMask = Image.new("L", (sw, sh), 0)
+        od = ImageDraw.Draw(outerMask)
+        idraw = ImageDraw.Draw(innerMask)
+
+        for x1, y1, x2, y2 in rects:
+            ox1, oy1, ox2, oy2 = x1 * scaleUp, y1 * scaleUp, x2 * scaleUp, y2 * scaleUp
+            od.rounded_rectangle([ox1, oy1, ox2, oy2], radius=rOut, fill=255)
+            idraw.rounded_rectangle([ox1 + b, oy1 + b, ox2 - b, oy2 - b], radius=rIn, fill=255)
+
+        outerMask = outerMask.resize((w, h), Image.Resampling.BILINEAR)
+        innerMask = innerMask.resize((w, h), Image.Resampling.BILINEAR)
+
+        # Build crisp stroke band by pasting outline into outerMask minus interior, then interior fill.
+        borderLayer = Image.new("RGBA", (w, h), outlineRgba)
+        interiorLayer = Image.new("RGBA", (w, h), fillRgba)
+        plate.paste(borderLayer, (0, 0), outerMask)
+        plate.paste(interiorLayer, (0, 0), innerMask)
+
+    @staticmethod
+    def _solvePerspectiveCoeffs(
+        dstQuad: List[Tuple[float, float]], srcQuad: List[Tuple[float, float]]
+    ) -> Tuple[float, ...]:
+        """Computes the 8 Pillow PERSPECTIVE coefficients mapping dst pixels back to src pixels."""
+        matrix: List[List[float]] = []
+        rhs: List[float] = []
+        for (xd, yd), (xs, ys) in zip(dstQuad, srcQuad):
+            matrix.append([xd, yd, 1.0, 0.0, 0.0, 0.0, -xs * xd, -xs * yd])
+            rhs.append(xs)
+            matrix.append([0.0, 0.0, 0.0, xd, yd, 1.0, -ys * xd, -ys * yd])
+            rhs.append(ys)
+
+        # Compact 8x8 Gaussian elimination with partial pivoting (pure Python, cached once).
+        n = 8
+        for col in range(n):
+            piv = max(range(col, n), key=lambda r: abs(matrix[r][col]))
+            matrix[col], matrix[piv] = matrix[piv], matrix[col]
+            rhs[col], rhs[piv] = rhs[piv], rhs[col]
+            diag = matrix[col][col]
+            if abs(diag) < 1e-12:
+                continue
+            for r in range(col + 1, n):
+                factor = matrix[r][col] / diag
+                if factor == 0.0:
+                    continue
+                for c in range(col, n):
+                    matrix[r][c] -= factor * matrix[col][c]
+                rhs[r] -= factor * rhs[col]
+
+        coeffs = [0.0] * n
+        for r in range(n - 1, -1, -1):
+            total = rhs[r] - sum(matrix[r][c] * coeffs[c] for c in range(r + 1, n))
+            coeffs[r] = total / matrix[r][r] if abs(matrix[r][r]) > 1e-12 else 0.0
+        return tuple(coeffs)
+
+    def _applyInwardCockpitTilt(self, img: Image.Image, side: str) -> Image.Image:
+        """Applies subtle 3D cockpit visor perspective tilting side HUD pods inward toward center."""
+        w, h = img.size
+        srcQuad = [(0.0, 0.0), (float(w), 0.0), (float(w), float(h)), (0.0, float(h))]
+        dy = h * 0.044
+        if side == "left":
+            # Left pod: outer left edge stays tall; inner right edge converges smoothly toward horizon.
+            dstQuad = [(0.0, 0.0), (float(w), dy), (float(w), float(h) - dy), (0.0, float(h))]
+        else:
+            # Right pod: inner left edge converges smoothly toward horizon; outer right edge stays tall.
+            dstQuad = [(0.0, dy), (float(w), 0.0), (float(w), float(h)), (0.0, float(h) - dy)]
+
+        coeffs = self._solvePerspectiveCoeffs(dstQuad, srcQuad)
+        return img.transform((w, h), Image.Transform.PERSPECTIVE, coeffs, resample=Image.Resampling.BILINEAR)
 
     def renderHudPods(
         self, w: int, h: int, publicState: Dict[str, Any], engineSnap: Dict[str, Any]
@@ -1408,15 +1495,15 @@ class OverlayArtworkRenderer:
 
         pods: List[Tuple[int, int, Image.Image]] = []
         if bool(settings.get("hudShowBestRecord", True)):
-            pods.append((int(ox + 72 * s), int(oy + 72 * s), self._renderPodTopLeftBest(s, engineSnap, board)))
+            pods.append((int(ox + 72 * s), int(oy + 76 * s), self._renderPodTopLeftBest(s, engineSnap, board)))
         if bool(settings.get("hudShowCenterTiming", True)):
-            pods.append((int(ox + 402 * s), int(oy + 84 * s), self._renderPodTopCenterTiming(s, engineSnap, tel, driver, phase, settings)))
+            pods.append((int(ox + 458 * s), int(oy + 72 * s), self._renderPodTopCenterTiming(s, engineSnap, tel, driver, phase, settings)))
         if bool(settings.get("hudShowHexaStatus", True)):
-            pods.append((int(ox + 1602 * s), int(oy + 72 * s), self._renderPodTopRightHexa(s, engineSnap, tel, hw)))
+            pods.append((int(ox + 1624 * s), int(oy + 76 * s), self._renderPodTopRightHexa(s, engineSnap, tel, hw)))
         if bool(settings.get("hudShowLeftSectorsG", True)):
-            pods.append((int(ox + 72 * s), int(oy + 236 * s), self._renderPodLeftSectorsAndG(s, tel)))
+            pods.append((int(ox + 72 * s), int(oy + 224 * s), self._renderPodLeftSectorsAndG(s, tel)))
         if bool(settings.get("hudShowRightTelemetry", True)):
-            pods.append((int(ox + 1510 * s), int(oy + 226 * s), self._renderPodRightTelemetryCluster(s, tel)))
+            pods.append((int(ox + 1560 * s), int(oy + 218 * s), self._renderPodRightTelemetryCluster(s, tel)))
         return pods
 
     def renderFullScreenFrame(
@@ -1442,29 +1529,30 @@ class OverlayArtworkRenderer:
     def _renderPodTopLeftBest(
         self, s: float, engineSnap: Dict[str, Any], board: List[Dict[str, Any]]
     ) -> Image.Image:
-        pw, ph = max(80, int(224 * s)), max(36, int(88 * s))
-        lblFont = loadOverlayFont(18 * s, "Regular")
-        valFont = loadOverlayFont(22 * s, "Bold")
+        pw, ph = max(84, int(218 * s)), max(38, int(76 * s))
+        rad = max(8, int((ph - 10) * 0.5))
+        lblFont = loadOverlayFont(16 * s, "Regular")
+        valFont = loadOverlayFont(20 * s, "Bold")
 
         def _buildPlate(plate: Image.Image) -> Image.Image:
             pd = ImageDraw.Draw(plate)
             pd.rounded_rectangle(
                 [4, 4, pw - 5, ph - 5],
-                radius=max(6, int(18 * s)),
-                fill=(12, 17, 26, 188),
-                outline=(92, 106, 128, 195),
+                radius=rad,
+                fill=(34, 39, 48, 236),
+                outline=(104, 114, 130, 210),
                 width=max(1, int(2 * s)),
             )
-            pd.text((20 * s, ph * 0.34), "BEST", font=lblFont, fill=(176, 188, 206, 235), anchor="lm")
-            pd.text((20 * s, ph * 0.69), "RECORD", font=lblFont, fill=(176, 188, 206, 235), anchor="lm")
+            pd.text((24 * s, ph * 0.35), "BEST", font=lblFont, fill=(182, 192, 208, 240), anchor="lm")
+            pd.text((24 * s, ph * 0.68), "RECORD", font=lblFont, fill=(182, 192, 208, 240), anchor="lm")
             return plate
 
-        img = self._getHudTemplate(("top_left", pw, ph), pw, ph, _buildPlate)
+        img = self._getHudTemplate(("top_left_v2", pw, ph), pw, ph, _buildPlate)
         bestStr = str(engineSnap.get("bestValidLapFormatted") or "--:--.---")
         recStr  = str(board[0].get("lapTimeFormatted") or "--:--.---") if board else "--:--.---"
         d = ImageDraw.Draw(img)
-        d.text((pw - 20 * s, ph * 0.34), bestStr, font=valFont, fill=(255, 255, 255, 255), anchor="rm")
-        d.text((pw - 20 * s, ph * 0.69), recStr, font=valFont, fill=(255, 255, 255, 255), anchor="rm")
+        d.text((pw - 24 * s, ph * 0.35), bestStr, font=valFont, fill=(255, 255, 255, 255), anchor="rm")
+        d.text((pw - 24 * s, ph * 0.68), recStr, font=valFont, fill=(255, 255, 255, 255), anchor="rm")
         return img
 
     def _renderPodTopCenterTiming(
@@ -1476,62 +1564,69 @@ class OverlayArtworkRenderer:
         phase: str,
         settings: Optional[Dict[str, Any]] = None,
     ) -> Image.Image:
-        pw, ph = max(320, int(1116 * s)), max(48, int(124 * s))
-        pad = int(10 * s)
-        box = (pad, pad, pw - pad, ph - pad)
+        pw, ph = max(320, int(1004 * s)), max(56, int(126 * s))
+        # Leave generous transparent margin around box so the top neon rim glow never clips at y=0.
+        padX = int(16 * s)
+        padY = int(20 * s)
+        box = (padX, padY, pw - padX, ph - padY)
         rad = max(8, int(18 * s))
-        div1X = box[0] + 332 * s
-        div2X = box[0] + 942 * s
+        div1X = box[0] + 286 * s
+        div2X = box[0] + 820 * s
+
+        def _strokeTopRim(drawObj: ImageDraw.ImageDraw, col: Tuple[int, int, int, int], widthPx: int) -> None:
+            leftArc  = [box[0], box[1], box[0] + 2 * rad, box[1] + 2 * rad]
+            rightArc = [box[2] - 2 * rad, box[1], box[2], box[1] + 2 * rad]
+            drawObj.arc(leftArc, start=180, end=270, fill=col, width=widthPx)
+            drawObj.line([(box[0] + rad, box[1] + widthPx * 0.25), (box[2] - rad, box[1] + widthPx * 0.25)], fill=col, width=widthPx)
+            drawObj.arc(rightArc, start=270, end=360, fill=col, width=widthPx)
 
         def _buildPlate(plate: Image.Image) -> Image.Image:
-            glowBlur = max(2, int(7 * s))
-            glowH = min(ph, pad + glowBlur * 4 + 8)
-            glow = Image.new("RGBA", (pw, glowH), (0, 0, 0, 0))
-            ImageDraw.Draw(glow).line(
-                [(box[0] + rad, pad), (box[2] - rad, pad)], fill=(239, 68, 68, 235), width=max(4, int(10 * s))
+            pd = ImageDraw.Draw(plate)
+            pd.rounded_rectangle(
+                box, radius=rad, fill=(34, 39, 48, 236), outline=(104, 114, 130, 205), width=max(1, int(2 * s))
             )
+
+            # Soft outer + inner red glow wrapped around top-left and top-right rounded corners.
+            glowBlur = max(2, int(6 * s))
+            glowH = min(ph, padY + rad + glowBlur * 3 + 8)
+            glow = Image.new("RGBA", (pw, glowH), (0, 0, 0, 0))
+            _strokeTopRim(ImageDraw.Draw(glow), (242, 62, 62, 220), max(4, int(9 * s)))
             glow = glow.filter(ImageFilter.GaussianBlur(radius=glowBlur))
             plate.alpha_composite(glow, (0, 0))
 
             pd = ImageDraw.Draw(plate)
-            pd.rounded_rectangle(
-                box, radius=rad, fill=(12, 17, 26, 192), outline=(100, 114, 136, 190), width=max(1, int(2 * s))
-            )
-            pd.line([(box[0] + rad, box[1] + 1), (box[2] - rad, box[1] + 1)], fill=(248, 68, 68, 255), width=max(2, int(3 * s)))
-            pd.line([(div1X, box[1] + 14 * s), (div1X, box[3] - 14 * s)], fill=(92, 106, 128, 175), width=max(1, int(2 * s)))
-            pd.line([(div2X, box[1] + 14 * s), (div2X, box[3] - 14 * s)], fill=(92, 106, 128, 175), width=max(1, int(2 * s)))
-            pd.text((div1X + 46 * s, box[1] + 30 * s), "LAP", font=loadOverlayFont(22 * s, "Regular"), fill=(203, 213, 225, 235), anchor="mm")
+            _strokeTopRim(pd, (248, 68, 68, 255), max(2, int(3 * s)))
+            pd.line([(div1X, box[1] + 13 * s), (div1X, box[3] - 13 * s)], fill=(104, 114, 130, 185), width=max(1, int(2 * s)))
+            pd.line([(div2X, box[1] + 13 * s), (div2X, box[3] - 13 * s)], fill=(104, 114, 130, 185), width=max(1, int(2 * s)))
+            pd.text((div1X + 42 * s, box[1] + 26 * s), "LAP", font=loadOverlayFont(19 * s, "Regular"), fill=(203, 213, 225, 240), anchor="mm")
             return plate
 
-        img = self._getHudTemplate(("top_center", pw, ph), pw, ph, _buildPlate)
+        img = self._getHudTemplate(("top_center_v2", pw, ph), pw, ph, _buildPlate)
         d = ImageDraw.Draw(img)
 
-        # Clean driver name + mode tag without any country flag badge.
         nick = str(driver.get("nickname") or "STANDBY").upper()[:10] if driver else "STANDBY"
         presetKey = str(engineSnap.get("selectedPreset") or "Standard")
         hudTag    = _PRESET_LOOKUP.get(presetKey, {}).get("hudTag", "STD")
         d.text(
-            (box[0] + 28 * s, ph * 0.5),
+            (box[0] + 26 * s, ph * 0.5),
             f"{nick} | {hudTag}",
-            font=loadOverlayFont(31 * s, "Bold"),
+            font=loadOverlayFont(27 * s, "Bold"),
             fill=(255, 255, 255, 255),
             anchor="lm",
         )
 
-        # Lap column
         isOutLap   = bool(engineSnap.get("isOutLap", False))
         doneLaps   = int(engineSnap.get("completedFlyingLaps", 0))
         targetLaps = int(engineSnap.get("targetLaps", 3))
         lapValTxt  = "OUT" if (phase == "RACING" and isOutLap) else f"{min(targetLaps, doneLaps + 1)}/{targetLaps}"
         d.text(
-            (div1X + 46 * s, box[1] + 68 * s),
+            (div1X + 42 * s, box[1] + 60 * s),
             lapValTxt,
-            font=loadOverlayFont(34 * s, "Bold"),
+            font=loadOverlayFont(30 * s, "Bold"),
             fill=(251, 191, 36, 255) if lapValTxt == "OUT" else (255, 255, 255, 255),
             anchor="mm",
         )
 
-        # Live delta against selected reference (personal session best vs #1 daily record).
         deltaRef = str((settings or {}).get("hudDeltaReference") or tel.get("deltaReference") or "session_best")
         if deltaRef == "daily_record":
             rawDelta = tel.get("deltaToRecordMs")
@@ -1544,109 +1639,115 @@ class OverlayArtworkRenderer:
         deltaMs  = int(rawDelta or 0)
         deltaStr = f"{'+' if deltaMs > 0 else ('-' if deltaMs < 0 else '')}{abs(deltaMs) / 1000.0:.3f}"
         deltaCol = (52, 240, 96) if deltaMs < 0 else ((248, 82, 82) if deltaMs > 0 else (180, 192, 210))
-        deltaCx  = div1X + 242 * s
+        deltaCx  = div1X + 214 * s
         img = self._drawTextGlow(
             img,
-            (deltaCx, box[1] + 42 * s),
+            (deltaCx, box[1] + 36 * s),
             deltaStr,
-            loadOverlayFont(50 * s, "Bold"),
+            loadOverlayFont(44 * s, "Bold"),
             deltaCol + (255,),
             deltaCol,
             anchor="mm",
-            blurRadius=max(2, int(6 * s)),
-            glowAlpha=95,
+            blurRadius=max(2, int(5 * s)),
+            glowAlpha=90,
         )
         d = ImageDraw.Draw(img)
 
-        barW = 220 * s
+        barW = 196 * s
         bx1  = deltaCx - barW * 0.5
-        by1  = box[3] - 20 * s
-        d.rounded_rectangle([bx1, by1, bx1 + barW, by1 + 7 * s], radius=3, fill=(32, 42, 56, 230))
+        by1  = box[3] - 18 * s
+        d.rounded_rectangle([bx1, by1, bx1 + barW, by1 + 6 * s], radius=3, fill=(22, 27, 36, 235))
         frac = min(1.0, max(0.32, abs(deltaMs) / 700.0)) if deltaMs != 0 else 0.16
         fillEnd = deltaCx + (frac * barW * 0.48 * (-1 if deltaMs < 0 else 1))
-        d.rounded_rectangle([min(deltaCx, fillEnd), by1, max(deltaCx, fillEnd), by1 + 7 * s], radius=3, fill=deltaCol + (255,))
+        d.rounded_rectangle([min(deltaCx, fillEnd), by1, max(deltaCx, fillEnd), by1 + 6 * s], radius=3, fill=deltaCol + (255,))
 
-        # Live Lap Time
         invalid = bool(tel.get("currentLapInvalid", False))
         lapTxt  = str(tel.get("currentLapFormatted") or "0:00.000")
         lapCol  = (248, 82, 82, 255) if invalid else (255, 255, 255, 255)
-        d.text((div2X - 118 * s, ph * 0.5), lapTxt, font=loadOverlayFont(40 * s, "Bold"), fill=lapCol, anchor="mm")
+        d.text((div2X - 104 * s, ph * 0.5), lapTxt, font=loadOverlayFont(34 * s, "Bold"), fill=lapCol, anchor="mm")
         if invalid:
-            d.text((div2X - 118 * s, box[3] - 13 * s), "INVALID", font=loadOverlayFont(13 * s, "Bold"), fill=(248, 82, 82, 255), anchor="mm")
+            d.text((div2X - 104 * s, box[3] - 11 * s), "INVALID", font=loadOverlayFont(12 * s, "Bold"), fill=(248, 82, 82, 255), anchor="mm")
 
-        # Remaining session countdown
         remSec = max(0, int(engineSnap.get("raceRemainingSec", 0)))
         remStr = f"{remSec // 60:02d}:{remSec % 60:02d}"
         remCol = (251, 191, 36, 255) if remSec <= 20 else (255, 255, 255, 255)
-        d.text((div2X + 76 * s, ph * 0.5), remStr, font=loadOverlayFont(38 * s, "Bold"), fill=remCol, anchor="mm")
+        d.text((div2X + 68 * s, ph * 0.5), remStr, font=loadOverlayFont(33 * s, "Bold"), fill=remCol, anchor="mm")
         return img
 
     def _renderPodTopRightHexa(
         self, s: float, engineSnap: Dict[str, Any], tel: Dict[str, Any], hw: Dict[str, Any]
     ) -> Image.Image:
-        pw, ph = max(90, int(248 * s)), max(36, int(88 * s))
+        pw, ph = max(88, int(224 * s)), max(38, int(76 * s))
+        rad = max(8, int((ph - 10) * 0.5))
 
         def _buildPlate(plate: Image.Image) -> Image.Image:
             pd = ImageDraw.Draw(plate)
             pd.rounded_rectangle(
                 [4, 4, pw - 5, ph - 5],
-                radius=max(6, int(18 * s)),
-                fill=(12, 17, 26, 188),
-                outline=(92, 106, 128, 195),
+                radius=rad,
+                fill=(34, 39, 48, 236),
+                outline=(104, 114, 130, 210),
                 width=max(1, int(2 * s)),
             )
-            pd.text((22 * s, ph * 0.34), "HEXADRIVE", font=loadOverlayFont(20 * s, "SemiBold"), fill=(255, 255, 255, 255), anchor="lm")
+            pd.text((22 * s, ph * 0.35), "HEXADRIVE", font=loadOverlayFont(18 * s, "SemiBold"), fill=(255, 255, 255, 255), anchor="lm")
             return plate
 
-        img = self._getHudTemplate(("top_right", pw, ph), pw, ph, _buildPlate)
+        img = self._getHudTemplate(("top_right_v2", pw, ph), pw, ph, _buildPlate)
         presetName = str(engineSnap.get("selectedPreset") or "Standard")
         gainPct = int(hw.get("motionGainPct") or _PRESET_LOOKUP.get(presetName, {}).get("gainPct", 70))
 
         d = ImageDraw.Draw(img)
-        d.text((22 * s, ph * 0.69), f"6DoF | {gainPct}%", font=loadOverlayFont(21 * s, "SemiBold"), fill=(203, 213, 225, 240), anchor="lm")
+        d.text((22 * s, ph * 0.68), f"6DoF | {gainPct}%", font=loadOverlayFont(19 * s, "SemiBold"), fill=(203, 213, 225, 240), anchor="lm")
 
-        isLive = bool(hw.get("connected")) or int(tel.get("packetRateHz") or 0) > 0
-        ledCol = (46, 235, 92) if isLive else (245, 158, 11)
-        lcx, lcy, lr = pw - 34 * s, ph * 0.5, 10 * s
-        glowPad = max(8, int(lr * 3.0))
+        # Keep status LED bright green with subtle halo matching Racing_Screen.jpg.
+        ledCol = (46, 238, 86)
+        lcx, lcy, lr = pw - 32 * s, ph * 0.5, 9 * s
+        glowPad = max(8, int(lr * 2.8))
         glowPatch = Image.new("RGBA", (glowPad * 2, glowPad * 2), (0, 0, 0, 0))
         ImageDraw.Draw(glowPatch).ellipse(
             [glowPad - lr * 1.6, glowPad - lr * 1.6, glowPad + lr * 1.6, glowPad + lr * 1.6], fill=ledCol + (165,)
         )
-        glowPatch = glowPatch.filter(ImageFilter.GaussianBlur(radius=max(2, int(6 * s))))
+        glowPatch = glowPatch.filter(ImageFilter.GaussianBlur(radius=max(2, int(5 * s))))
         self._alphaCompositeClipped(img, glowPatch, int(round(lcx - glowPad)), int(round(lcy - glowPad)))
-        ImageDraw.Draw(img).ellipse([lcx - lr, lcy - lr, lcx + lr, lcy + lr], fill=ledCol + (255,), outline=(220, 255, 225, 210))
+        ImageDraw.Draw(img).ellipse([lcx - lr, lcy - lr, lcx + lr, lcy + lr], fill=ledCol + (255,), outline=(220, 255, 225, 215))
         return img
 
     def _renderPodLeftSectorsAndG(self, s: float, tel: Dict[str, Any]) -> Image.Image:
-        pw, ph = max(140, int(330 * s)), max(180, int(414 * s))
-        box = (4, 4, pw - 5, ph - 5)
-        rcx, rcy, rad = 110 * s, 324 * s, 72 * s
+        pw, ph = max(140, int(288 * s)), max(180, int(366 * s))
+        cutY = int(248 * s)
+        leftColX2 = int(192 * s)
+        rad = max(6, int(16 * s))
+        rcx, rcy, radarR = 98 * s, 286 * s, 58 * s
 
         def _buildPlate(plate: Image.Image) -> Image.Image:
-            pd = ImageDraw.Draw(plate)
-            pd.rounded_rectangle(
-                box,
-                radius=max(6, int(18 * s)),
-                fill=(12, 17, 26, 188),
-                outline=(108, 122, 146, 195),
-                width=max(1, int(2 * s)),
+            # Inverted-L contour: upper + DRS header wide; bottom-right corner below DRS removed.
+            self._drawRoundedUnionPanel(
+                plate,
+                rects=[
+                    (4, 4, pw - 5, cutY),
+                    (4, 4, leftColX2, ph - 5),
+                ],
+                radius=rad,
+                fillRgba=(34, 39, 48, 236),
+                outlineRgba=(108, 118, 134, 210),
+                strokeWidth=max(1, int(2 * s)),
             )
-            pd.text((26 * s, 30 * s), "SECTOR SPLITS", font=loadOverlayFont(23 * s, "Regular"), fill=(226, 232, 240, 245), anchor="lm")
-            pd.line([(20 * s, 204 * s), (pw - 20 * s, 204 * s)], fill=(92, 106, 128, 160), width=max(1, int(2 * s)))
-            pd.text((24 * s, 234 * s), "G-FORCE", font=loadOverlayFont(24 * s, "Regular"), fill=(226, 232, 240, 245), anchor="lm")
+            pd = ImageDraw.Draw(plate)
+            pd.text((22 * s, 26 * s), "SECTOR SPLITS", font=loadOverlayFont(20 * s, "Regular"), fill=(226, 232, 240, 248), anchor="lm")
+            pd.line([(18 * s, 174 * s), (pw - 18 * s, 174 * s)], fill=(104, 114, 130, 185), width=max(1, int(2 * s)))
+            pd.text((20 * s, 200 * s), "G-FORCE", font=loadOverlayFont(20 * s, "Regular"), fill=(226, 232, 240, 248), anchor="lm")
 
             for frac in (1.0, 0.67, 0.34):
-                rr = rad * frac
-                pd.ellipse([rcx - rr, rcy - rr, rcx + rr, rcy + rr], outline=(100, 114, 136, 185), width=max(1, int(1.5 * s)))
-            pd.line([(rcx - rad, rcy), (rcx + rad, rcy)], fill=(86, 100, 120, 165), width=1)
-            pd.line([(rcx, rcy - rad), (rcx, rcy + rad)], fill=(86, 100, 120, 165), width=1)
-            diag = rad * 0.707
-            pd.line([(rcx - diag, rcy - diag), (rcx + diag, rcy + diag)], fill=(86, 100, 120, 130), width=1)
-            pd.line([(rcx - diag, rcy + diag), (rcx + diag, rcy - diag)], fill=(86, 100, 120, 130), width=1)
+                rr = radarR * frac
+                pd.ellipse([rcx - rr, rcy - rr, rcx + rr, rcy + rr], outline=(112, 122, 138, 195), width=max(1, int(1.5 * s)))
+            pd.line([(rcx - radarR, rcy), (rcx + radarR, rcy)], fill=(96, 106, 122, 175), width=1)
+            pd.line([(rcx, rcy - radarR), (rcx, rcy + radarR)], fill=(96, 106, 122, 175), width=1)
+            diag = radarR * 0.707
+            pd.line([(rcx - diag, rcy - diag), (rcx + diag, rcy + diag)], fill=(96, 106, 122, 140), width=1)
+            pd.line([(rcx - diag, rcy + diag), (rcx + diag, rcy - diag)], fill=(96, 106, 122, 140), width=1)
             return plate
 
-        img = self._getHudTemplate(("left_sectors", pw, ph), pw, ph, _buildPlate)
+        img = self._getHudTemplate(("left_sectors_v2", pw, ph), pw, ph, _buildPlate)
         d = ImageDraw.Draw(img)
 
         sectors = [
@@ -1654,74 +1755,77 @@ class OverlayArtworkRenderer:
             ("S2:", int(tel.get("sector2Ms") or 0), int(tel.get("bestSector2Ms") or 0)),
             ("S3:", int(tel.get("sector3Ms") or 0), int(tel.get("bestSector3Ms") or 0)),
         ]
-        lblFont = loadOverlayFont(30 * s, "SemiBold")
-        valFont = loadOverlayFont(32 * s, "Bold")
+        lblFont = loadOverlayFont(25 * s, "SemiBold")
+        valFont = loadOverlayFont(27 * s, "Bold")
         for idx, (lbl, curMs, bestMs) in enumerate(sectors):
-            ry = (76 + idx * 44) * s
+            ry = (64 + idx * 38) * s
             if curMs <= 0:
                 valStr = "--.---"
                 col = (148, 163, 184)
             else:
                 valStr = f"{curMs / 1000.0:.3f}" if curMs < 60000 else formatMsToLapTime(curMs)
-                col = (232, 121, 249) if (bestMs > 0 and curMs <= bestMs) else (74, 238, 108)
-            d.text((28 * s, ry), lbl, font=lblFont, fill=(226, 232, 240, 245), anchor="lm")
-            d.text((92 * s, ry), valStr, font=valFont, fill=col + (255,), anchor="lm")
-            dcx, dr = pw - 34 * s, 8 * s
+                col = (218, 86, 248) if (bestMs > 0 and curMs <= bestMs) else (52, 238, 92)
+            d.text((22 * s, ry), lbl, font=lblFont, fill=(226, 232, 240, 248), anchor="lm")
+            d.text((78 * s, ry), valStr, font=valFont, fill=col + (255,), anchor="lm")
+            dcx, dr = pw - 28 * s, 7 * s
             d.ellipse([dcx - dr, ry - dr, dcx + dr, ry + dr], fill=col + (255,))
 
         drsActive  = bool(tel.get("drsActive", False))
         drsAllowed = bool(tel.get("drsAllowed", False))
-        drsCol = (190, 242, 48) if drsActive else ((250, 204, 21) if drsAllowed else (71, 85, 105))
+        drsCol = (190, 242, 48) if drsActive else ((250, 204, 21) if drsAllowed else (82, 92, 110))
         img = self._drawTextGlow(
-            img, (pw - 24 * s, 244 * s), "DRS", loadOverlayFont(42 * s, "Bold"), drsCol + (255,), drsCol, anchor="rm", blurRadius=max(2, int(6 * s)), glowAlpha=120 if drsActive else 25
+            img,
+            (pw - 22 * s, 210 * s),
+            "DRS",
+            loadOverlayFont(34 * s, "Bold"),
+            drsCol + (255,),
+            drsCol,
+            anchor="rm",
+            blurRadius=max(2, int(5 * s)),
+            glowAlpha=115 if drsActive else 25,
         )
         d = ImageDraw.Draw(img)
 
         gLat  = max(-3.0, min(3.0, float(tel.get("gLat") or 0.0)))
         gLong = max(-3.0, min(3.0, float(tel.get("gLong") or 0.0)))
-        gx = rcx + (gLat / 3.0) * (rad - 10 * s)
-        gy = rcy - (gLong / 3.0) * (rad - 10 * s)
-        gr = 9 * s
+        gx = rcx + (gLat / 3.0) * (radarR - 8 * s)
+        gy = rcy - (gLong / 3.0) * (radarR - 8 * s)
+        gr = 7.5 * s
         d.ellipse([gx - gr, gy - gr, gx + gr, gy + gr], fill=(248, 52, 52, 255), outline=(255, 220, 220, 220))
-        return img
+        return self._applyInwardCockpitTilt(img, "left")
 
     def _renderPodRightTelemetryCluster(self, s: float, tel: Dict[str, Any]) -> Image.Image:
-        """Draws the exact L-shaped shift-lights, gear/speed, THR/BRK, and ERS cluster."""
-        pw, ph = max(160, int(336 * s)), max(200, int(452 * s))
-        notchX = int(112 * s)
-        topH   = int(174 * s)
+        """Draws the compact rounded L-shaped telemetry cluster angled inward like a cockpit visor."""
+        pw, ph = max(160, int(290 * s)), max(200, int(390 * s))
+        notchX = int(96 * s)
+        topH   = int(148 * s)
         rad    = max(6, int(16 * s))
-        ledW, ledGap = 13 * s, 5.2 * s
-        lxStart = 28 * s
+        ledW, ledGap = 11.2 * s, 4.4 * s
+        lxStart = 24 * s
 
         def _buildPlate(plate: Image.Image) -> Image.Image:
+            # Smooth rounded L-shape union eliminating sharp polygonal corners.
+            self._drawRoundedUnionPanel(
+                plate,
+                rects=[
+                    (4, 4, pw - 5, topH),
+                    (notchX, topH - 22 * s, pw - 5, ph - 5),
+                ],
+                radius=rad,
+                fillRgba=(34, 39, 48, 236),
+                outlineRgba=(108, 118, 134, 210),
+                strokeWidth=max(1, int(2 * s)),
+            )
             pd = ImageDraw.Draw(plate)
-            pd.rounded_rectangle([4, 4, pw - 5, topH], radius=rad, fill=(12, 17, 26, 192))
-            pd.rounded_rectangle([notchX, topH - 22 * s, pw - 5, ph - 5], radius=rad, fill=(12, 17, 26, 192))
-            borderPts = [
-                (4 + rad, 4),
-                (pw - 5 - rad, 4),
-                (pw - 5, 4 + rad),
-                (pw - 5, ph - 5 - rad),
-                (pw - 5 - rad, ph - 5),
-                (notchX + rad, ph - 5),
-                (notchX, ph - 5 - rad),
-                (notchX, topH),
-                (4 + rad, topH),
-                (4, topH - rad),
-                (4, 4 + rad),
-                (4 + rad, 4),
-            ]
-            pd.line(borderPts, fill=(108, 122, 146, 200), width=max(1, int(2 * s)))
-            lblFont = loadOverlayFont(15 * s, "Regular")
+            lblFont = loadOverlayFont(13 * s, "Regular")
             for idxPos, numTxt in ((0, "0"), (4, "2"), (9, "4"), (14, "12")):
-                pd.text((lxStart + idxPos * (ledW + ledGap) + ledW * 0.5, 49 * s), numTxt, font=lblFont, fill=(176, 188, 206, 230), anchor="mm")
-            pd.text((224 * s, 142 * s), "KM/H", font=loadOverlayFont(24 * s, "Regular"), fill=(203, 213, 225, 235), anchor="mm")
-            pd.text((notchX + 26 * s + 29 * s, 194 * s), "THR", font=loadOverlayFont(19 * s, "Bold"), fill=(74, 222, 128, 255), anchor="mm")
-            pd.text((notchX + 114 * s + 29 * s, 194 * s), "BRK", font=loadOverlayFont(19 * s, "Bold"), fill=(248, 113, 113, 255), anchor="mm")
+                pd.text((lxStart + idxPos * (ledW + ledGap) + ledW * 0.5, 42 * s), numTxt, font=lblFont, fill=(182, 192, 208, 235), anchor="mm")
+            pd.text((194 * s, 120 * s), "KM/H", font=loadOverlayFont(20 * s, "Regular"), fill=(203, 213, 225, 240), anchor="mm")
+            pd.text((notchX + 22 * s + 25 * s, 166 * s), "THR", font=loadOverlayFont(16 * s, "Bold"), fill=(74, 222, 128, 255), anchor="mm")
+            pd.text((notchX + 98 * s + 25 * s, 166 * s), "BRK", font=loadOverlayFont(16 * s, "Bold"), fill=(248, 113, 113, 255), anchor="mm")
             return plate
 
-        img = self._getHudTemplate(("right_telemetry", pw, ph), pw, ph, _buildPlate)
+        img = self._getHudTemplate(("right_telemetry_v2", pw, ph), pw, ph, _buildPlate)
         d = ImageDraw.Draw(img)
 
         # 15-LED Shift Light Bar
@@ -1737,42 +1841,42 @@ class OverlayArtworkRenderer:
                 onCol = (250, 204, 21)
             else:
                 onCol = (239, 68, 68)
-            fill = onCol + (255,) if i < litLeds else (42, 52, 68, 220)
-            d.rounded_rectangle([lx, 18 * s, lx + ledW, 38 * s], radius=max(2, int(4 * s)), fill=fill)
+            fill = onCol + (255,) if i < litLeds else (48, 56, 68, 230)
+            d.rounded_rectangle([lx, 16 * s, lx + ledW, 33 * s], radius=max(2, int(4 * s)), fill=fill)
 
         # Gear + Speed
         gear    = int(tel.get("gear") or 0)
         gearTxt = "R" if gear < 0 else ("N" if gear == 0 else str(gear))
         speed   = int(tel.get("speedKmh") or 0)
-        d.text((68 * s, 114 * s), gearTxt, font=loadOverlayFont(92 * s, "Bold"), fill=(255, 255, 255, 255), anchor="mm")
-        d.text((224 * s, 96 * s), f"{speed}", font=loadOverlayFont(62 * s, "Bold"), fill=(255, 255, 255, 255), anchor="mm")
+        d.text((58 * s, 96 * s), gearTxt, font=loadOverlayFont(78 * s, "Bold"), fill=(255, 255, 255, 255), anchor="mm")
+        d.text((194 * s, 82 * s), f"{speed}", font=loadOverlayFont(52 * s, "Bold"), fill=(255, 255, 255, 255), anchor="mm")
 
         # Vertical THR (green) + BRK (red) bars inside lower right wing
         thr = max(0.0, min(1.0, float(tel.get("throttle") or 0.0)))
         brk = max(0.0, min(1.0, float(tel.get("brake") or 0.0)))
-        barW, barTop, barBot = 58 * s, 212 * s, 354 * s
+        barW, barTop, barBot = 50 * s, 182 * s, 304 * s
         colsSpec = [
-            (thr, notchX + 26 * s, (34, 211, 78), (74, 222, 128), (16, 48, 28, 220)),
-            (brk, notchX + 114 * s, (239, 58, 58), (248, 113, 113), (58, 20, 24, 220)),
+            (thr, notchX + 22 * s, (34, 211, 78), (74, 222, 128), (20, 52, 32, 230)),
+            (brk, notchX + 98 * s, (239, 58, 58), (248, 113, 113), (62, 22, 26, 230)),
         ]
-        pctFont = loadOverlayFont(20 * s, "SemiBold")
+        pctFont = loadOverlayFont(17 * s, "SemiBold")
         for val, bx, fillRgb, txtRgb, trackBg in colsSpec:
-            d.rounded_rectangle([bx, barTop, bx + barW, barBot], radius=max(3, int(6 * s)), fill=trackBg, outline=(92, 106, 128, 175), width=max(1, int(2 * s)))
+            d.rounded_rectangle([bx, barTop, bx + barW, barBot], radius=max(4, int(7 * s)), fill=trackBg, outline=(96, 108, 128, 185), width=max(1, int(2 * s)))
             if val > 0.01:
                 ft = barBot - (barBot - barTop - 4) * val
                 d.rounded_rectangle([bx + 3, ft, bx + barW - 3, barBot - 2], radius=max(2, int(4 * s)), fill=fillRgb + (245,))
-            d.text((bx + barW * 0.5, 372 * s), f"{int(round(val * 100))}%", font=pctFont, fill=txtRgb + (255,), anchor="mm")
+            d.text((bx + barW * 0.5, 320 * s), f"{int(round(val * 100))}%", font=pctFont, fill=txtRgb + (255,), anchor="mm")
 
         # Bottom ERS Yellow/Lime Energy Bar
         ersPct = max(0, min(100, int(tel.get("ersPercent") or 92)))
-        ex1, ey1, ex2, ey2 = notchX + 20 * s, ph - 48 * s, pw - 22 * s, ph - 16 * s
-        d.rounded_rectangle([ex1, ey1, ex2, ey2], radius=max(3, int(6 * s)), fill=(32, 34, 18, 235), outline=(218, 195, 58, 235), width=max(1, int(2 * s)))
+        ex1, ey1, ex2, ey2 = notchX + 18 * s, ph - 44 * s, pw - 20 * s, ph - 16 * s
+        d.rounded_rectangle([ex1, ey1, ex2, ey2], radius=max(4, int(7 * s)), fill=(32, 34, 18, 240), outline=(218, 195, 58, 240), width=max(1, int(2 * s)))
         fillW = max(8 * s, (ex2 - ex1 - 8) * (ersPct / 100.0))
-        d.rounded_rectangle([ex1 + 4, ey1 + 4, ex1 + 4 + fillW, ey2 - 4], radius=max(2, int(4 * s)), fill=(224, 202, 48, 235))
-        ersFont = loadOverlayFont(15 * s, "Bold")
-        d.text((ex1 + 10 * s, (ey1 + ey2) * 0.5), "ERS", font=ersFont, fill=(20, 22, 14, 255) if ersPct >= 18 else (248, 250, 252, 255), anchor="lm")
-        d.text((ex2 - 10 * s, (ey1 + ey2) * 0.5), f"{ersPct}%", font=ersFont, fill=(248, 250, 252, 255) if ersPct < 92 else (20, 22, 14, 255), anchor="rm")
-        return img
+        d.rounded_rectangle([ex1 + 4, ey1 + 4, ex1 + 4 + fillW, ey2 - 4], radius=max(2, int(4 * s)), fill=(224, 202, 48, 240))
+        ersFont = loadOverlayFont(14 * s, "Bold")
+        d.text((ex1 + 9 * s, (ey1 + ey2) * 0.5), "ERS", font=ersFont, fill=(20, 22, 14, 255) if ersPct >= 18 else (248, 250, 252, 255), anchor="lm")
+        d.text((ex2 - 9 * s, (ey1 + ey2) * 0.5), f"{ersPct}%", font=ersFont, fill=(248, 250, 252, 255) if ersPct < 92 else (20, 22, 14, 255), anchor="rm")
+        return self._applyInwardCockpitTilt(img, "right")
 
     # =========================================================================
     # SHARED TYPOGRAPHY HELPERS
