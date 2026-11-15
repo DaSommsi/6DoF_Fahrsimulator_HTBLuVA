@@ -190,8 +190,10 @@ class AutomatedSessionEngine:
                 self.f1Module.setMotionStreaming(False)
 
             if self.serialClient is not None:
-                self.serialClient.applyHardwareConfig(self.profileMgr.hardware)
-                self.serialClient.sendRemoteStart()
+                if hasattr(self.serialClient, "applyHardwareConfig"):
+                    self.serialClient.applyHardwareConfig(self.profileMgr.hardware)
+                if hasattr(self.serialClient, "sendRemoteStart"):
+                    self.serialClient.sendRemoteStart()
 
         self._notifyChanged()
         return entry
@@ -247,7 +249,8 @@ class AutomatedSessionEngine:
             self.wheelbaseMgr.applyPreset(self.selectedPreset)
 
             if self.serialClient is not None:
-                self.serialClient.applyHardwareConfig(self.profileMgr.hardware)
+                if hasattr(self.serialClient, "applyHardwareConfig"):
+                    self.serialClient.applyHardwareConfig(self.profileMgr.hardware)
 
             self.driverEntry = self.db.updateEntryPreset(self.driverEntry["id"], self.selectedPreset)
             self._homingStartTs = nowTs if nowTs is not None else time.time()
@@ -268,8 +271,10 @@ class AutomatedSessionEngine:
                 self.mockSender.isPaused = True
 
             if self.serialClient is not None:
-                self.serialClient.sendNeutral()
-                self.serialClient.sendRemoteStop()
+                if hasattr(self.serialClient, "sendNeutral"):
+                    self.serialClient.sendNeutral()
+                if hasattr(self.serialClient, "sendRemoteStop"):
+                    self.serialClient.sendRemoteStop()
 
             entryPayload = None
             if self.driverEntry is not None:
@@ -303,8 +308,10 @@ class AutomatedSessionEngine:
                 self.mockSender.isPaused = True
 
             if self.serialClient is not None:
-                self.serialClient.sendNeutral()
-                self.serialClient.sendRemoteStop()
+                if hasattr(self.serialClient, "sendNeutral"):
+                    self.serialClient.sendNeutral()
+                if hasattr(self.serialClient, "sendRemoteStop"):
+                    self.serialClient.sendRemoteStop()
 
             if self.driverEntry is not None and self.driverEntry.get("status") == "ACTIVE":
                 self.db.completeDriverSession(
@@ -500,8 +507,9 @@ class AutomatedSessionEngine:
                 self.mockSender.isPaused = True
 
             if self.serialClient is not None:
-                self.serialClient.sendNeutral()
-                if settings.get("autoEspStopOnComplete", True):
+                if hasattr(self.serialClient, "sendNeutral"):
+                    self.serialClient.sendNeutral()
+                if settings.get("autoEspStopOnComplete", True) and hasattr(self.serialClient, "sendRemoteStop"):
                     self.serialClient.sendRemoteStop()
 
             if self.bestValidLapMs is not None:

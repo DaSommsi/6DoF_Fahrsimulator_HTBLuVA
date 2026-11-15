@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 import asyncio
 import os
 import secrets
+import tempfile
 import threading
 import time
 from typing import Any, Callable, Dict, Optional
@@ -17,8 +18,13 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 import uvicorn
 
+from controller.games.f1_mock_sender import F1MockUdpSender
+from controller.games.f1_telemetry import F1TelemetryModule
+from controller.input_macros import GameMacroExecutor
+from controller.kinematics import StewartKinematics
 from controller.profile_manager import ProfileManager
 from controller.serial_client import EspSerialClient
+from controller.session_engine import AutomatedSessionEngine, SessionPhase
 from controller.web.database import QueueDatabaseManager, QueueError
 from controller.web.legal_texts import getLegalDocuments
 from controller.web.models import (
@@ -28,8 +34,11 @@ from controller.web.models import (
     CompleteSessionRequest,
     DEFAULT_TRACKS,
     EXPERIENCE_PRESETS,
+    LiveMotionUpdateRequest,
     MoveEntryRequest,
     ORG_NAME,
+    OverlaySelectRequest,
+    RegularQueueInsertRequest,
     SYSTEM_NAME,
     SYSTEM_SUBTITLE,
     SettingsUpdateRequest,
@@ -38,6 +47,7 @@ from controller.web.models import (
 from controller.web.qr_generator import detectNgrokPublicUrl, generateQrPngBytes
 from controller.web.share_card import ShareCardGenerator
 from controller.web.ws_hub import WebSocketHub
+from controller.wheelbase import WheelbaseManager
 
 
 class HexaDriveWebServer:
@@ -53,6 +63,9 @@ class HexaDriveWebServer:
         serialClient: Optional[EspSerialClient] = None,
         host: str = "0.0.0.0",
         port: int = 8000,
+        sessionEngine: Optional[AutomatedSessionEngine] = None,
+        f1Module: Optional[F1TelemetryModule] = None,
+        mockSender: Optional[F1MockUdpSender] = None,
     ):
         self.db             = dbManager or QueueDatabaseManager()
         self.profileMgr     = profileManager
@@ -62,6 +75,12 @@ class HexaDriveWebServer:
         self.wsHub          = WebSocketHub()
         self._localToken    = secrets.token_urlsafe(24)
         self._lastHwKey: tuple = ()
+
+        self.sessionEngine: Optional[AutomatedSessionEngine] = sessionEngine
+        self.f1Module: Optional[F1TelemetryModule] = f1Module
+        self.mockSender: Optional[F1MockUdpSender] = mockSender
+        self._ownsAutomation: bool = False
+        self._liveAxisScale: float = 1.0
 
         self._server: Optional[uvicorn.Server] = None
         self._thread: Optional[threading.Thread] = None
@@ -78,6 +97,56 @@ class HexaDriveWebServer:
         self._templates = Jinja2Templates(directory=self._tplDir)
         self.app        = self._createFastApiApp()
 
+    def attachAutomation(
+        self,
+        sessionEngine: AutomatedSessionEngine,
+        f1Module: Optional[F1TelemetryModule] = None,
+        mockSender: Optional[F1MockUdpSender] = None,
+    ) -> None:
+        """Connects an active AutomatedSessionEngine and telemetry/mock modules to the web server."""
+        self.sessionEngine  = sessionEngine
+        if f1Module is not None:
+            self.f1Module = f1Module
+        if mockSender is not None:
+            self.mockSender = mockSender
+        self._ownsAutomation = False
+
+    def _ensureSessionEngine(self) -> AutomatedSessionEngine:
+        """Lazily initializes an isolated SessionEngine for standalone web-only or test runs."""
+        if self.sessionEngine is not None:
+            return self.sessionEngine
+
+        if self.profileMgr is None:
+            dbPathVal = getattr(self.db, "_dbPath", "")
+            if dbPathVal and dbPathVal != ":memory:":
+                cfgDir = os.path.dirname(os.path.abspath(dbPathVal))
+            else:
+                cfgDir = tempfile.gettempdir()
+            cfgPath = os.path.join(cfgDir, "simulator_config_runtime.json")
+            self.profileMgr = ProfileManager(configPath=cfgPath)
+
+        if self.f1Module is None:
+            self.f1Module = F1TelemetryModule(
+                kinematics=StewartKinematics(self.profileMgr.tuning),
+                serialClient=self.serialClient,
+            )
+
+        if self.mockSender is None:
+            self.mockSender = F1MockUdpSender()
+
+        self.sessionEngine = AutomatedSessionEngine(
+            dbManager=self.db,
+            profileManager=self.profileMgr,
+            serialClient=self.serialClient,
+            f1Module=self.f1Module,
+            wheelbaseMgr=WheelbaseManager(),
+            macroExecutor=GameMacroExecutor(dryRun=True),
+            mockSender=self.mockSender,
+            onStateChanged=self._broadcastFromSyncThread,
+        )
+        self._ownsAutomation = True
+        return self.sessionEngine
+
     @property
     def port(self) -> int:
         """Returns the configured HTTP/WebSocket listening port."""
@@ -93,24 +162,50 @@ class HexaDriveWebServer:
 
     def getHardwareSnapshot(self) -> Dict[str, Any]:
         """Reads live ESP32 connection and E-Stop state for UI & smartphone synchronization."""
+        engineEStop = bool(
+            self.sessionEngine is not None
+            and self.sessionEngine.phase == SessionPhase.EMERGENCY_STOP
+        )
         if self.serialClient is None:
             return {
                 "connected": False,
                 "port": "",
-                "stateId": 0,
-                "stateName": "KEIN CONTROLLER",
+                "stateId": 9 if engineEStop else 0,
+                "stateName": "NOT-STOPP" if engineEStop else "KEIN CONTROLLER",
                 "isHomed": False,
-                "eStopActive": False,
+                "eStopActive": engineEStop,
             }
 
         hw = self.serialClient.hardwareStatus
+        eStopActive = bool(hw.eStopActive or engineEStop)
         return {
             "connected": self.serialClient.isConnected,
             "port": self.serialClient.port,
             "stateId": hw.stateId,
-            "stateName": hw.stateName,
+            "stateName": "NOT-STOPP" if eStopActive and not hw.eStopActive else hw.stateName,
             "isHomed": hw.isHomed,
-            "eStopActive": hw.eStopActive,
+            "eStopActive": eStopActive,
+        }
+
+    def getMotionSnapshot(self) -> Dict[str, Any]:
+        """Returns current live 6DoF tuning intensities, ESP step speed, and FFB level."""
+        if self.profileMgr is None:
+            self._ensureSessionEngine()
+
+        tuning = self.profileMgr.tuning
+        hw     = self.profileMgr.hardware
+        ffbPct = (
+            int(self.sessionEngine.wheelbaseMgr.currentFfbPercent)
+            if self.sessionEngine is not None and self.sessionEngine.wheelbaseMgr is not None
+            else 70
+        )
+        return {
+            "activePreset": self.profileMgr.activePreset,
+            "masterIntensity": round(float(tuning.masterIntensity), 3),
+            "smoothingAlpha": round(float(tuning.smoothingAlpha), 3),
+            "axisScale": round(float(self._liveAxisScale), 3),
+            "runningIntervalUs": int(hw.runningIntervalUs),
+            "wheelbaseFfbPercent": ffbPct,
         }
 
     def notifyHardwareStateIfChanged(self) -> None:
@@ -138,7 +233,14 @@ class HexaDriveWebServer:
         self._thread.start()
 
     def stop(self) -> None:
-        """Signals Uvicorn background server to exit cleanly."""
+        """Signals Uvicorn background server and owned automation helpers to exit cleanly."""
+        if self._ownsAutomation:
+            if self.mockSender is not None:
+                self.mockSender.stop()
+            if self.f1Module is not None:
+                self.f1Module.stopBackground()
+            if self.sessionEngine is not None:
+                self.sessionEngine.stop()
         if self._server is not None:
             self._server.should_exit = True
         if self._thread is not None and self._thread.is_alive():
@@ -186,9 +288,16 @@ class HexaDriveWebServer:
         self._invokeLocalStateCallback()
 
     def _syncPresetWithHardware(self, presetName: str) -> None:
-        """Prepares Module 2 hook: applies the driver's chosen Experience Preset via ProfileManager."""
+        """Applies the driver's Experience Preset to ProfileManager and pushes ESP speed config."""
         if self.profileMgr is not None and presetName:
             self.profileMgr.selectPreset(presetName)
+            self._liveAxisScale = 1.0
+            if (
+                self.serialClient is not None
+                and self.serialClient.isConnected
+                and hasattr(self.serialClient, "applyHardwareConfig")
+            ):
+                self.serialClient.applyHardwareConfig(self.profileMgr.hardware)
 
     def _maybeAutoStopHardware(self) -> None:
         """Sends a soft stop command to ESP32 on session completion when auto-stop is enabled."""
@@ -410,7 +519,11 @@ class HexaDriveWebServer:
             hexadrive_admin: Optional[str] = Cookie(default=None),
         ):
             requireAdmin(authorization, admin_token, hexadrive_admin)
-            return self.db.getAdminState(hardwareStatus=self.getHardwareSnapshot())
+            engine = self._ensureSessionEngine()
+            state  = self.db.getAdminState(hardwareStatus=self.getHardwareSnapshot())
+            state["session"] = engine.getEngineSnapshot()
+            state["motion"]  = self.getMotionSnapshot()
+            return state
 
         @app.post("/api/admin/pin")
         async def apiAdminChangePin(
@@ -517,6 +630,7 @@ class HexaDriveWebServer:
                 bestLapStr=req.bestLapStr,
                 lapCount=req.lapCount,
                 validLaps=req.validLaps,
+                isValidLap=req.isValidLap,
             )
             self._maybeAutoStopHardware()
             await self._broadcastChange()
@@ -538,6 +652,7 @@ class HexaDriveWebServer:
                 bestLapStr=req.bestLapStr,
                 lapCount=req.lapCount,
                 validLaps=req.validLaps,
+                isValidLap=req.isValidLap,
             )
             self._maybeAutoStopHardware()
             await self._broadcastChange()
@@ -608,6 +723,227 @@ class HexaDriveWebServer:
                 self.serialClient.sendRemoteStop()
             await self._broadcastChange()
             return {"status": "sent"}
+
+        # ---------------------------------------------------------------------
+        # AUTOMATED SESSION ENGINE, OVERLAY, LIVE MOTION & WALK-IN APIS
+        # ---------------------------------------------------------------------
+
+        @app.get("/api/session/state")
+        async def apiSessionState():
+            engine = self._ensureSessionEngine()
+            return {
+                "session": engine.getEngineSnapshot(),
+                "motion": self.getMotionSnapshot(),
+                "hardware": self.getHardwareSnapshot(),
+            }
+
+        @app.post("/api/session/overlay/select")
+        async def apiOverlaySelect(body: OverlaySelectRequest):
+            engine = self._ensureSessionEngine()
+            if body.direction:
+                engine.navigateOverlayPreset(body.direction)
+            if body.presetName:
+                engine.selectOverlayPresetByName(body.presetName)
+            if body.confirm:
+                engine.confirmDriverReady(fromFallback=False)
+            await self._broadcastChange()
+            return engine.getEngineSnapshot()
+
+        @app.post("/api/admin/session/prepare-next")
+        async def apiPrepareNextSession(
+            entryId: Optional[int] = Query(default=None),
+            authorization: Optional[str] = Header(default=None),
+            admin_token: Optional[str] = Query(default=None),
+            hexadrive_admin: Optional[str] = Cookie(default=None),
+        ):
+            requireAdmin(authorization, admin_token, hexadrive_admin)
+            engine  = self._ensureSessionEngine()
+            payload = engine.prepareNextDriver(entryId)
+            await self._broadcastChange()
+            return {"entry": payload, "session": engine.getEngineSnapshot()}
+
+        @app.post("/api/admin/session/abort")
+        async def apiAbortSession(
+            authorization: Optional[str] = Header(default=None),
+            admin_token: Optional[str] = Query(default=None),
+            hexadrive_admin: Optional[str] = Cookie(default=None),
+        ):
+            requireAdmin(authorization, admin_token, hexadrive_admin)
+            engine  = self._ensureSessionEngine()
+            payload = engine.abortActiveSession()
+            await self._broadcastChange()
+            return {"status": "aborted", "entry": payload, "session": engine.getEngineSnapshot()}
+
+        @app.post("/api/admin/session/emergency-stop")
+        async def apiEmergencyStop(
+            clear: bool = Query(default=False),
+            authorization: Optional[str] = Header(default=None),
+            admin_token: Optional[str] = Query(default=None),
+            hexadrive_admin: Optional[str] = Cookie(default=None),
+        ):
+            requireAdmin(authorization, admin_token, hexadrive_admin)
+            engine = self._ensureSessionEngine()
+            if clear:
+                engine.clearEmergencyStop()
+            else:
+                engine.triggerEmergencyStop()
+            await self._broadcastChange()
+            return {
+                "status": "cleared" if clear else "emergency_stop",
+                "session": engine.getEngineSnapshot(),
+                "hardware": self.getHardwareSnapshot(),
+            }
+
+        @app.post("/api/admin/session/test-macro")
+        async def apiTestRestartMacro(
+            authorization: Optional[str] = Header(default=None),
+            admin_token: Optional[str] = Query(default=None),
+            hexadrive_admin: Optional[str] = Cookie(default=None),
+        ):
+            requireAdmin(authorization, admin_token, hexadrive_admin)
+            engine   = self._ensureSessionEngine()
+            settings = self.db.getAllSettings()
+            actions  = engine.macroExecutor.triggerSessionRestart(
+                gameName=settings.get("activeGame", "F1 24")
+            )
+            return {"status": "executed", "actions": actions}
+
+        @app.post("/api/admin/mock-f1/toggle")
+        async def apiToggleMockF1(
+            enabled: Optional[bool] = Query(default=None),
+            forceInvalid: Optional[bool] = Query(default=None),
+            forceDnf: Optional[bool] = Query(default=None),
+            authorization: Optional[str] = Header(default=None),
+            admin_token: Optional[str] = Query(default=None),
+            hexadrive_admin: Optional[str] = Cookie(default=None),
+        ):
+            requireAdmin(authorization, admin_token, hexadrive_admin)
+            engine = self._ensureSessionEngine()
+            sender = engine.mockSender or self.mockSender
+            if sender is None:
+                sender = F1MockUdpSender()
+                engine.mockSender = sender
+                self.mockSender   = sender
+
+            if enabled is True and not sender.isRunning:
+                sender.start()
+            elif enabled is False and sender.isRunning:
+                sender.stop()
+            elif enabled is None and forceInvalid is None and forceDnf is None:
+                sender.toggle()
+
+            if forceInvalid is not None:
+                sender.forceInvalid = bool(forceInvalid)
+            if forceDnf is not None:
+                sender.forceDnf = bool(forceDnf)
+
+            if sender.isRunning and self.f1Module is not None and not self.f1Module.isRunning:
+                try:
+                    self.f1Module.startBackground()
+                except OSError:
+                    pass
+
+            await self._broadcastChange()
+            return {
+                "running": bool(sender.isRunning),
+                "forceInvalid": bool(sender.forceInvalid),
+                "forceDnf": bool(sender.forceDnf),
+            }
+
+        @app.post("/api/admin/motion/live")
+        async def apiLiveMotionUpdate(
+            body: LiveMotionUpdateRequest,
+            authorization: Optional[str] = Header(default=None),
+            admin_token: Optional[str] = Query(default=None),
+            hexadrive_admin: Optional[str] = Cookie(default=None),
+        ):
+            requireAdmin(authorization, admin_token, hexadrive_admin)
+            engine = self._ensureSessionEngine()
+
+            if body.presetName:
+                if self.profileMgr is not None:
+                    self.profileMgr.selectPreset(body.presetName)
+                self._liveAxisScale = 1.0
+                if engine.wheelbaseMgr is not None:
+                    engine.wheelbaseMgr.applyPreset(body.presetName)
+                activeDriver = engine.driverEntry or self.db.getAdminState(
+                    hardwareStatus=self.getHardwareSnapshot()
+                ).get("activeDriver")
+                if activeDriver is not None:
+                    self.db.updateEntryPreset(activeDriver["id"], body.presetName)
+
+            if self.profileMgr is not None and any(
+                val is not None
+                for val in (
+                    body.masterIntensity,
+                    body.smoothingAlpha,
+                    body.axisScale,
+                    body.runningIntervalUs,
+                )
+            ):
+                self.profileMgr.applyLiveOverride(
+                    masterIntensity=body.masterIntensity,
+                    smoothingAlpha=body.smoothingAlpha,
+                    axisScale=body.axisScale,
+                    runningIntervalUs=body.runningIntervalUs,
+                )
+                if body.axisScale is not None:
+                    self._liveAxisScale = round(float(body.axisScale), 3)
+
+            if (
+                self.profileMgr is not None
+                and self.serialClient is not None
+                and self.serialClient.isConnected
+                and hasattr(self.serialClient, "applyHardwareConfig")
+            ):
+                self.serialClient.applyHardwareConfig(self.profileMgr.hardware)
+
+            await self._broadcastChange()
+            return self.getMotionSnapshot()
+
+        @app.post("/api/admin/motion/save-preset")
+        async def apiSaveMotionPreset(
+            authorization: Optional[str] = Header(default=None),
+            admin_token: Optional[str] = Query(default=None),
+            hexadrive_admin: Optional[str] = Cookie(default=None),
+        ):
+            requireAdmin(authorization, admin_token, hexadrive_admin)
+            self._ensureSessionEngine()
+            self.profileMgr.saveCurrentToActivePreset()
+            await self._broadcastChange()
+            return {
+                "savedPreset": self.profileMgr.activePreset,
+                "motion": self.getMotionSnapshot(),
+            }
+
+        @app.post("/api/admin/queue/regular")
+        async def apiInsertRegular(
+            body: RegularQueueInsertRequest,
+            authorization: Optional[str] = Header(default=None),
+            admin_token: Optional[str] = Query(default=None),
+            hexadrive_admin: Optional[str] = Cookie(default=None),
+        ):
+            requireAdmin(authorization, admin_token, hexadrive_admin)
+            payload = self.db.insertRegularEntry(
+                nickname=body.nickname,
+                experiencePreset=body.experiencePreset,
+                phone=body.phone,
+                email=body.email,
+            )
+            await self._broadcastChange()
+            return payload
+
+        @app.post("/api/admin/queue/{entryId}/requeue")
+        async def apiRequeueEntry(
+            entryId: int,
+            authorization: Optional[str] = Header(default=None),
+            admin_token: Optional[str] = Query(default=None),
+            hexadrive_admin: Optional[str] = Cookie(default=None),
+        ):
+            requireAdmin(authorization, admin_token, hexadrive_admin)
+            payload = self.db.requeueEntryToEnd(entryId)
+            await self._broadcastChange()
+            return payload
 
         @app.post("/api/admin/gdpr/anonymize")
         async def apiGdprAnonymize(

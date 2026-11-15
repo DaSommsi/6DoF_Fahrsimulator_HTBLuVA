@@ -8,12 +8,16 @@ alongside the FastAPI/WebSocket backend and allows opening the decoupled 4-Tab 6
 import argparse
 import uvicorn
 from controller.config import DEFAULT_CONFIG_PATH
+from controller.games.f1_mock_sender import F1MockUdpSender
 from controller.games.f1_telemetry import F1TelemetryModule
 from controller.gui.control_hub import HexaDriveControlHubApp
+from controller.input_macros import GameMacroExecutor, WindowsJoystickReader
 from controller.kinematics import StewartKinematics
 from controller.profile_manager import ProfileManager
 from controller.serial_client import EspSerialClient
+from controller.session_engine import AutomatedSessionEngine
 from controller.web.server import HexaDriveWebServer
+from controller.wheelbase import WheelbaseManager
 
 
 def parseArguments() -> argparse.Namespace:
@@ -80,15 +84,41 @@ def main() -> None:
         return
 
     if args.mode == "web-only":
+        kinematics   = StewartKinematics(profileMgr.tuning)
         serialClient = _createConnectedSerialClient(profileMgr)
+        f1Module     = F1TelemetryModule(
+            kinematics=kinematics,
+            serialClient=serialClient,
+            udpPort=profileMgr.hardware.f1UdpPort,
+        )
+        f1Module.startBackground()
+        mockSender   = F1MockUdpSender(targetPort=profileMgr.hardware.f1UdpPort)
         webServer    = HexaDriveWebServer(
             profileManager=profileMgr,
             serialClient=serialClient,
+            f1Module=f1Module,
+            mockSender=mockSender,
             port=args.web_port,
         )
+        sessionEngine = AutomatedSessionEngine(
+            dbManager=webServer.db,
+            profileManager=profileMgr,
+            serialClient=serialClient,
+            f1Module=f1Module,
+            wheelbaseMgr=WheelbaseManager(),
+            macroExecutor=GameMacroExecutor(dryRun=False),
+            joystickReader=WindowsJoystickReader(),
+            mockSender=mockSender,
+            onStateChanged=webServer._broadcastFromSyncThread,
+        )
+        webServer.attachAutomation(sessionEngine, f1Module=f1Module, mockSender=mockSender)
+        sessionEngine.start()
         try:
             uvicorn.run(webServer.app, host="0.0.0.0", port=args.web_port, log_level="info")
         finally:
+            sessionEngine.stop()
+            mockSender.stop()
+            f1Module.stopBackground()
             serialClient.close()
         return
 

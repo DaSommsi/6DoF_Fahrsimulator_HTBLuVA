@@ -8,16 +8,21 @@ import webbrowser
 
 from PIL import Image, ImageTk
 
+from controller.games.f1_mock_sender import F1MockUdpSender
 from controller.games.f1_telemetry import F1TelemetryModule
 from controller.gui.app_window import SimulatorControlCenterApp
 from controller.gui.ingame_overlay import InGameMiniOverlay
+from controller.gui.platform_3d_view import StewartPlatform3DWindow
 from controller.gui.tooltip import HoverToolTip
+from controller.input_macros import GameMacroExecutor, WindowsJoystickReader
 from controller.kinematics import StewartKinematics
 from controller.profile_manager import ProfileManager
 from controller.serial_client import EspSerialClient
+from controller.session_engine import AutomatedSessionEngine
 from controller.web.database import QueueError
 from controller.web.qr_generator import detectNgrokPublicUrl, generateQrImage
 from controller.web.server import HexaDriveWebServer
+from controller.wheelbase import WheelbaseManager
 
 
 class HexaDriveControlHubApp:
@@ -49,11 +54,36 @@ class HexaDriveControlHubApp:
             serialClient=self._serial,
             udpPort=self._profileMgr.hardware.f1UdpPort,
         )
+        self._wheelbaseMgr  = WheelbaseManager()
+        self._macroExec     = GameMacroExecutor(dryRun=False)
+        self._joystick      = WindowsJoystickReader()
+        self._mockSender    = F1MockUdpSender(targetPort=self._profileMgr.hardware.f1UdpPort)
+        self._platform3dWin = StewartPlatform3DWindow(
+            kinematics=self._kinematics,
+            onToggleMockRace=self._toggleMockRace,
+        )
 
         self._webServer = webServer
+        self._sessionEngine: Optional[AutomatedSessionEngine] = None
         if self._webServer is not None:
             self._webServer.serialClient = self._serial
             self._webServer.profileMgr   = self._profileMgr
+            self._sessionEngine = AutomatedSessionEngine(
+                dbManager=self._webServer.db,
+                profileManager=self._profileMgr,
+                serialClient=self._serial,
+                f1Module=self._f1Module,
+                wheelbaseMgr=self._wheelbaseMgr,
+                macroExecutor=self._macroExec,
+                joystickReader=self._joystick,
+                mockSender=self._mockSender,
+                onStateChanged=self._webServer._broadcastFromSyncThread,
+            )
+            self._webServer.attachAutomation(
+                self._sessionEngine,
+                f1Module=self._f1Module,
+                mockSender=self._mockSender,
+            )
 
         self._motionApp = SimulatorControlCenterApp(
             profileManager=self._profileMgr,
@@ -75,6 +105,8 @@ class HexaDriveControlHubApp:
         win = tk.Tk()
         self.buildUi(win)
         self._attemptInitialConnection()
+        if self._sessionEngine is not None:
+            self._sessionEngine.start()
         self._scheduleUiUpdate()
         win.mainloop()
 
@@ -316,6 +348,20 @@ class HexaDriveControlHubApp:
         btnFrame = tk.Frame(card, bg="#ffffff")
         btnFrame.pack(side="bottom", fill="x", pady=(10, 0))
 
+        self._open3dBtn = tk.Button(
+            btnFrame,
+            text="3D Plattform-Visualisierung öffnen",
+            bg="#334155",
+            fg="#ffffff",
+            activebackground="#1e293b",
+            activeforeground="#ffffff",
+            font=("Segoe UI", 9, "bold"),
+            pady=6,
+            bd=0,
+            command=self._open3dVisualizer,
+        )
+        self._open3dBtn.pack(fill="x", pady=(0, 6))
+
         self._openMotionBtn = tk.Button(
             btnFrame,
             text="6DoF Motion & Tuning öffnen",
@@ -457,6 +503,20 @@ class HexaDriveControlHubApp:
         bottom = tk.Frame(card, bg="#ffffff")
         bottom.pack(side="bottom", fill="x", pady=(10, 0))
         webState = "normal" if self._webServer is not None else "disabled"
+
+        self._mockRaceBtn = tk.Button(
+            bottom,
+            text="Home-Test: Mock F1-24 Rennen Ein/Aus",
+            bg="#475569",
+            fg="#ffffff",
+            activebackground="#334155",
+            activeforeground="#ffffff",
+            font=("Segoe UI", 9, "bold"),
+            pady=6,
+            bd=0,
+            command=self._toggleMockRace,
+        )
+        self._mockRaceBtn.pack(fill="x", pady=(0, 6))
 
         self._overlayToggleBtn = tk.Button(
             bottom,
@@ -672,9 +732,38 @@ class HexaDriveControlHubApp:
         if self._root is None or self._webServer is None:
             return
         if self._miniOverlay is None:
-            self._miniOverlay = InGameMiniOverlay(self._root, self._webServer)
+            self._miniOverlay = InGameMiniOverlay(
+                self._root,
+                self._webServer,
+                sessionEngine=self._sessionEngine,
+            )
         self._miniOverlay.toggle()
         self._syncOverlayControls()
+
+    def _getLive3dState(self):
+        """Returns live pose, angles, G-loads, and mock status for the 3D visualizer."""
+        return (
+            self._f1Module.lastPose,
+            self._f1Module.lastAnglesRad,
+            self._f1Module.lastGLong,
+            self._f1Module.lastGLat,
+            self._f1Module.lastGVert,
+            self._mockSender.isRunning,
+        )
+
+    def _open3dVisualizer(self) -> None:
+        """Opens the real-time 3D Stewart platform wireframe/joint visualizer."""
+        if self._root is None:
+            return
+        self._platform3dWin.openWindow(self._root, self._getLive3dState)
+
+    def _toggleMockRace(self) -> bool:
+        """Starts or stops the built-in F1 24 mock telemetry stream for home testing."""
+        running = self._mockSender.toggle(targetPort=self._f1Module.udpPort)
+        if running and not self._f1Module.isRunning:
+            self._f1Module.startBackground()
+        self._syncOverlayControls()
+        return running
 
     # =========================================================================
     # PERIODIC 20 HZ SYNC LOOP & SHUTDOWN
@@ -758,7 +847,13 @@ class HexaDriveControlHubApp:
         )
 
     def _syncOverlayControls(self) -> None:
-        """Updates Tile 4 status badge/button to match InGameMiniOverlay visibility."""
+        """Updates Tile 4 status badge/button to match InGameMiniOverlay and Mock-F1 visibility."""
+        mockRunning = self._mockSender.isRunning
+        self._mockRaceBtn.configure(
+            text="Home-Test: Mock F1-24 LÄUFT (Stoppen)" if mockRunning else "Home-Test: Mock F1-24 Rennen Ein/Aus",
+            bg="#d97706" if mockRunning else "#475569",
+            activebackground="#b45309" if mockRunning else "#334155",
+        )
         if self._webServer is None:
             return
         visible = self._miniOverlay is not None and self._miniOverlay.isVisible
@@ -849,9 +944,14 @@ class HexaDriveControlHubApp:
 
         if self._motionApp.isWindowOpen:
             self._motionApp._onCloseWindow()
+        if self._platform3dWin.isOpen:
+            self._platform3dWin.closeWindow()
         if self._miniOverlay is not None:
             self._miniOverlay.destroy()
             self._miniOverlay = None
+        self._mockSender.stop()
+        if self._sessionEngine is not None:
+            self._sessionEngine.stop()
         if self._f1Module.isRunning:
             self._f1Module.stopBackground()
         if self._webServer is not None:

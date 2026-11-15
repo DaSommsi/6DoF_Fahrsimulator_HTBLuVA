@@ -118,6 +118,117 @@
     <section id="tabAdmin" class="tab-panel hidden">
       <div id="adminAuthRequiredNotice" class="hidden"></div>
       <div id="adminWorkspace" class="hidden">
+        <!-- Session Automation Telemetry & Live 6DoF Tablet Tuning -->
+        <div class="grid-2">
+          <div class="card" style="border-color: var(--accent-primary); border-width: 1px;">
+            <div class="card-title">
+              <span>Automatisierte Session-Engine &amp; Live-Telemetrie</span>
+              <span id="engPhaseBadge" class="badge badge-accent mono">IDLE</span>
+            </div>
+            <div id="engSummaryLine" style="font-size: 13px; color: var(--text-secondary); margin-bottom: 10px;">
+              Kein Fahrer im Cockpit-Zyklus aktiv.
+            </div>
+            <div class="stat-grid" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px;">
+              <div style="background: var(--bg-muted); padding: 8px; border-radius: var(--radius);">
+                <div class="form-hint" style="margin:0;">Runden (Valid)</div>
+                <div id="engLapsVal" class="mono" style="font-weight:700; font-size:15px;">0 / --</div>
+              </div>
+              <div style="background: var(--bg-muted); padding: 8px; border-radius: var(--radius);">
+                <div class="form-hint" style="margin:0;">Bestzeit</div>
+                <div id="engBestLapVal" class="mono" style="font-weight:700; font-size:15px;">--:--.---</div>
+              </div>
+              <div style="background: var(--bg-muted); padding: 8px; border-radius: var(--radius);">
+                <div class="form-hint" style="margin:0;">Speed / Gang</div>
+                <div id="engSpeedVal" class="mono" style="font-weight:700; font-size:15px;">0 km/h · N</div>
+              </div>
+              <div style="background: var(--bg-muted); padding: 8px; border-radius: var(--radius);">
+                <div class="form-hint" style="margin:0;">G-Last (L / Q)</div>
+                <div id="engGLoadVal" class="mono" style="font-weight:700; font-size:15px;">0.00 / 0.00 G</div>
+              </div>
+            </div>
+
+            <div class="grid-2" style="gap: 8px; margin-bottom: 8px;">
+              <button type="button" class="btn btn-primary btn-block" onclick="adminPost('/api/admin/session/prepare-next')">
+                Nächsten ins Cockpit laden (Overlay + Homing)
+              </button>
+              <button type="button" class="btn btn-ok btn-block" onclick="confirmOverlaySession()">
+                Jetzt Starten (Preset bestätigen + F1 Reset)
+              </button>
+              <button type="button" class="btn btn-warn btn-block" onclick="adminPost('/api/admin/session/abort')">
+                Session abbrechen (Soft-Park)
+              </button>
+              <button type="button" class="btn btn-err btn-block" onclick="triggerEStop()">
+                NOT-STOPP
+              </button>
+            </div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+              <button id="engClearEStopBtn" type="button" class="btn btn-ok btn-sm hidden" onclick="adminPost('/api/admin/session/emergency-stop?clear=true')">
+                Not-Stopp quittieren &amp; freigeben
+              </button>
+              <button id="engMockToggleBtn" type="button" class="btn btn-outline btn-sm" onclick="toggleMockF1()">
+                Mock-F1 Start/Stop
+              </button>
+              <button type="button" class="btn btn-outline btn-sm" onclick="adminPost('/api/admin/session/test-macro')">
+                F1-Reset-Makro testen
+              </button>
+              <span id="engWheelBadge" class="badge" style="margin-left: auto;">Lenkrad: --</span>
+            </div>
+          </div>
+
+          <div id="motionTuningCard" class="card">
+            <div class="card-title">
+              <span>Live 6DoF Motion &amp; Preset-Feintuning (Tablet)</span>
+              <span id="motionPresetBadge" class="badge badge-accent">Standard</span>
+            </div>
+            <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px;">
+              {% for p in experiencePresets %}
+              <button type="button" class="btn btn-outline btn-sm" onclick="applyLiveMotion('{{ p }}')">{{ p }}</button>
+              {% endfor %}
+            </div>
+
+            <div class="grid-2" style="gap: 10px; margin-bottom: 10px;">
+              <div>
+                <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:600;">
+                  <span>Master-Gain</span>
+                  <span id="motionMasterVal" class="mono">1.00</span>
+                </div>
+                <input id="motionMasterSlider" type="range" min="0.10" max="2.00" step="0.05" value="1.00" style="width:100%;" oninput="updateSliderLabels()" />
+              </div>
+              <div>
+                <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:600;">
+                  <span>Glättung Alpha</span>
+                  <span id="motionAlphaVal" class="mono">0.25</span>
+                </div>
+                <input id="motionAlphaSlider" type="range" min="0.05" max="0.80" step="0.05" value="0.25" style="width:100%;" oninput="updateSliderLabels()" />
+              </div>
+              <div>
+                <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:600;">
+                  <span>Achsen-Skalierung</span>
+                  <span id="motionScaleVal" class="mono">1.00</span>
+                </div>
+                <input id="motionScaleSlider" type="range" min="0.20" max="1.50" step="0.05" value="1.00" style="width:100%;" oninput="updateSliderLabels()" />
+              </div>
+              <div>
+                <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:600;">
+                  <span>ESP32 Schritt-Intervall (kleiner = schneller)</span>
+                  <span id="motionIntervalVal" class="mono">2500 us</span>
+                </div>
+                <input id="motionIntervalSlider" type="range" min="1500" max="4500" step="50" value="2500" style="width:100%;" oninput="updateSliderLabels()" />
+              </div>
+            </div>
+
+            <div class="grid-2" style="gap: 8px;">
+              <button type="button" class="btn btn-primary btn-block" onclick="applyLiveMotion()">
+                Temporär für aktiven Fahrer anwenden
+              </button>
+              <button type="button" class="btn btn-outline btn-block" onclick="saveMotionAsPreset()">
+                Als Preset-Standard speichern
+              </button>
+            </div>
+            <div class="form-hint" id="motionFfbHint">Gilt live für den aktuellen Fahrer; nächster Fahrer erhält sauberen Preset-Standard.</div>
+          </div>
+        </div>
+
         <div class="grid-2">
           <!-- Session & Hardware Flow -->
           <div class="card">
@@ -150,13 +261,13 @@
             </div>
           </div>
 
-          <!-- VIP Insert & Quick Manual Entry -->
+          <!-- VIP Insert & Quick Manual Walk-In Entry -->
           <div class="card">
-            <div class="card-title">VIP- / Fast-Lane Einschub (Platz #1)</div>
+            <div class="card-title">VIP- / Walk-In Einschub</div>
             <form id="vipForm">
               <div class="grid-2" style="gap: 8px;">
                 <div class="form-group">
-                  <label class="form-label">Name / VIP-Gast *</label>
+                  <label class="form-label">Name / Gast *</label>
                   <input id="vipNick" class="input" required minlength="2" maxlength="20" placeholder="z.B. Direktor / Ehrengast" />
                 </div>
                 <div class="form-group">
@@ -178,7 +289,10 @@
                   <input id="vipEmail" class="input" placeholder="mail@..." />
                 </div>
               </div>
-              <button type="submit" class="btn btn-warn btn-block">Sofort auf Platz #1 einschieben</button>
+              <div class="grid-2" style="gap: 8px;">
+                <button type="submit" class="btn btn-warn btn-block">Sofort auf Platz #1 einschieben</button>
+                <button type="button" class="btn btn-primary btn-block" onclick="submitWalkInRegular()">Regulär ans Ende einreihen</button>
+              </div>
             </form>
           </div>
         </div>
@@ -283,6 +397,22 @@
               <input id="setAutoEspStop" type="checkbox" />
               <span>Bei „Fahrt beenden“ ESP32 automatisch in Einstiegsposition (CSTOPX) fahren</span>
             </label>
+            <label class="checkbox-row">
+              <input id="setAllowInvalid" type="checkbox" />
+              <span>Ungültige Runden (Track Limits) trotzdem im Leaderboard werten</span>
+            </label>
+            <label class="checkbox-row">
+              <input id="setCountOutLap" type="checkbox" />
+              <span>Out-Lap (erste Ausfahrt nach Reset) auf Rundenlimit anrechnen</span>
+            </label>
+            <label class="checkbox-row">
+              <input id="setAutoStartConfirm" type="checkbox" />
+              <span>F1 24 nach Profil-Bestätigung + Homing automatisch per Makro starten</span>
+            </label>
+            <label class="checkbox-row">
+              <input id="setAutoTrackSync" type="checkbox" />
+              <span>Aktive Strecke automatisch aus F1-24-Telemetrie übernehmen</span>
+            </label>
           </div>
 
           <div class="card">
@@ -320,6 +450,18 @@
               <div class="form-group">
                 <label class="form-label">Maximalgewicht (kg)</label>
                 <input id="setMaxWeight" class="input mono" type="number" min="50" max="200" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Overlay Countdown (Sekunden)</label>
+                <input id="setOverlaySec" class="input mono" type="number" min="5" max="60" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">End-Screen Dauer (Sekunden)</label>
+                <input id="setEndScreenSec" class="input mono" type="number" min="3" max="60" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Runden-Nachlaufzeit / Grace (s)</label>
+                <input id="setGraceSec" class="input mono" type="number" min="0" max="120" />
               </div>
             </div>
 
@@ -560,8 +702,8 @@
               ${item.status === "WAITING" ? `
                 <button class="btn btn-outline btn-sm" onclick="adminPost('/api/admin/queue/${item.id}/move', {direction:'up'})">▲</button>
                 <button class="btn btn-outline btn-sm" onclick="adminPost('/api/admin/queue/${item.id}/move', {direction:'down'})">▼</button>
-                <button class="btn btn-outline btn-sm" onclick="adminPost('/api/admin/queue/${item.id}/move', {direction:'end'})">Ende</button>
-              ` : ""}
+                <button class="btn btn-outline btn-sm" onclick="adminPost('/api/admin/queue/${item.id}/requeue')">Ans Ende</button>
+              ` : `<button class="btn btn-outline btn-sm" onclick="adminPost('/api/admin/queue/${item.id}/requeue')">Ans Ende</button>`}
               <button class="btn btn-err btn-sm" onclick="adminPost('/api/admin/queue/${item.id}/noshow')">No-Show</button>`;
           }
 
@@ -594,6 +736,70 @@
           </tr>`).join("");
 
       populateSettingsForm(state.settings);
+      renderSessionAndMotion(state.session, state.motion);
+    }
+
+    function updateSliderLabels() {
+      document.getElementById("motionMasterVal").textContent   = Number(document.getElementById("motionMasterSlider").value).toFixed(2);
+      document.getElementById("motionAlphaVal").textContent    = Number(document.getElementById("motionAlphaSlider").value).toFixed(2);
+      document.getElementById("motionScaleVal").textContent    = Number(document.getElementById("motionScaleSlider").value).toFixed(2);
+      document.getElementById("motionIntervalVal").textContent = `${document.getElementById("motionIntervalSlider").value} us`;
+    }
+
+    function renderSessionAndMotion(sess, motion) {
+      if (sess) {
+        const badge = document.getElementById("engPhaseBadge");
+        badge.textContent = sess.phase || "IDLE";
+        badge.className = "badge mono " + (
+          sess.phase === "EMERGENCY_STOP" ? "badge-err" :
+          sess.phase === "RACING" ? "badge-ok" :
+          sess.phase === "WELCOME_PREP" || sess.phase === "HOMING_WAIT" ? "badge-warn" : "badge-accent"
+        );
+
+        const clearBtn = document.getElementById("engClearEStopBtn");
+        if (sess.phase === "EMERGENCY_STOP") clearBtn.classList.remove("hidden");
+        else clearBtn.classList.add("hidden");
+
+        const drv = sess.driver;
+        const summaryEl = document.getElementById("engSummaryLine");
+        if (sess.phase === "EMERGENCY_STOP") {
+          summaryEl.innerHTML = `<strong style="color:var(--status-err);">NOT-STOPP:</strong> ${escapeHtml(sess.emergencyReason || "Plattform angehalten.")}`;
+        } else if (drv) {
+          const extra = sess.phase === "WELCOME_PREP"
+            ? `Countdown: ${Number(sess.countdownRemainingSec || 0).toFixed(0)}s`
+            : (sess.phase === "RACING" ? `Restzeit: ${formatMinSec(sess.raceRemainingSec || 0)}` : sess.phase);
+          summaryEl.innerHTML = `<strong>#${String(drv.ticketNumber).padStart(3, "0")} ${escapeHtml(drv.nickname)}</strong> · Preset: <strong>${escapeHtml(sess.selectedPreset)}</strong> (${sess.wheelbaseFfbPercent || 70}% FFB) · ${extra}`;
+        } else {
+          summaryEl.textContent = "Kein Fahrer im Cockpit-Zyklus aktiv.";
+        }
+
+        const t = sess.telemetry || {};
+        document.getElementById("engLapsVal").textContent    = `${sess.completedFlyingLaps || 0} / ${sess.targetLaps || "--"}${sess.isOutLap ? " (Out)" : ""}`;
+        document.getElementById("engBestLapVal").textContent = sess.bestValidLapFormatted || "--:--.---";
+        document.getElementById("engSpeedVal").textContent   = t.isConnected
+          ? `${t.currentLapFormatted || "--:--.---"} · ${Math.round(t.packetRateHz || 0)} Hz${t.currentLapInvalid ? " !" : ""}`
+          : "UDP wartet (4123)";
+        document.getElementById("engGLoadVal").textContent   = `${Number(t.gLong || 0).toFixed(2)} / ${Number(t.gLat || 0).toFixed(2)} G`;
+
+        const wheelBadge = document.getElementById("engWheelBadge");
+        wheelBadge.textContent = sess.mozaWheelConnected ? "MOZA Lenkrad: OK" : "Lenkrad: Standby";
+        wheelBadge.className   = sess.mozaWheelConnected ? "badge badge-ok" : "badge";
+
+        const mockBtn = document.getElementById("engMockToggleBtn");
+        mockBtn.textContent = sess.mockF1Running ? "Mock-F1 läuft (Stoppen)" : "Mock-F1 Start/Stop";
+        mockBtn.className   = sess.mockF1Running ? "btn btn-warn btn-sm" : "btn btn-outline btn-sm";
+      }
+
+      if (motion && !(document.activeElement && document.activeElement.closest("#motionTuningCard"))) {
+        document.getElementById("motionPresetBadge").textContent = motion.activePreset || "Standard";
+        if (motion.masterIntensity !== undefined) document.getElementById("motionMasterSlider").value   = motion.masterIntensity;
+        if (motion.smoothingAlpha !== undefined)  document.getElementById("motionAlphaSlider").value    = motion.smoothingAlpha;
+        if (motion.axisScale !== undefined)       document.getElementById("motionScaleSlider").value    = motion.axisScale;
+        if (motion.runningIntervalUs !== undefined) document.getElementById("motionIntervalSlider").value = motion.runningIntervalUs;
+        updateSliderLabels();
+        document.getElementById("motionFfbHint").textContent =
+          `Aktives Preset: ${motion.activePreset} (${motion.wheelbaseFfbPercent || 70}% Wheelbase FFB) · Gilt temporär bis zum nächsten Fahrer.`;
+      }
     }
 
     function populateSettingsForm(s) {
@@ -604,6 +810,10 @@
       document.getElementById("setCheckinEnabled").checked = Boolean(s.checkinEnabled);
       document.getElementById("setIpLimitEnabled").checked = Boolean(s.ipRateLimitEnabled);
       document.getElementById("setAutoEspStop").checked    = Boolean(s.autoEspStopOnComplete);
+      document.getElementById("setAllowInvalid").checked   = Boolean(s.allowInvalidLapsInLeaderboard);
+      document.getElementById("setCountOutLap").checked    = Boolean(s.countOutLap);
+      document.getElementById("setAutoStartConfirm").checked = Boolean(s.autoStartAfterConfirm !== false);
+      document.getElementById("setAutoTrackSync").checked  = Boolean(s.autoTrackSync !== false);
       document.getElementById("setSlotSec").value        = s.slotDurationSec;
       document.getElementById("setChangeSec").value      = s.changeoverSec;
       document.getElementById("setCallThresh").value     = s.callThreshold;
@@ -612,12 +822,75 @@
       document.getElementById("setMaxSnooze").value      = s.maxSnoozeCount;
       document.getElementById("setMinHeight").value      = s.minHeightCm;
       document.getElementById("setMaxWeight").value      = s.maxWeightKg;
+      document.getElementById("setOverlaySec").value     = s.overlayCountdownSec || 15;
+      document.getElementById("setEndScreenSec").value   = s.endScreenDurationSec || 10;
+      document.getElementById("setGraceSec").value       = s.lapGracePeriodSec !== undefined ? s.lapGracePeriodSec : 20;
       document.getElementById("setPublicUrl").value      = s.publicBaseUrl;
 
       const trackSelect = document.getElementById("setTrack");
       const tracks      = s.availableTracks || [];
       trackSelect.innerHTML = tracks.map((t) => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join("");
       trackSelect.value = s.activeTrack;
+    }
+
+    async function confirmOverlaySession() {
+      const res = await fetch("/api/session/overlay/select", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ confirm: true }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        alert(d.detail || "Start fehlgeschlagen.");
+      } else {
+        fetchAdminState();
+      }
+    }
+
+    async function triggerEStop() {
+      await adminPost("/api/admin/session/emergency-stop");
+    }
+
+    async function toggleMockF1() {
+      await adminPost("/api/admin/mock-f1/toggle");
+    }
+
+    async function applyLiveMotion(presetOverride = null) {
+      const payload = presetOverride
+        ? { presetName: presetOverride }
+        : {
+            masterIntensity: Number(document.getElementById("motionMasterSlider").value),
+            smoothingAlpha: Number(document.getElementById("motionAlphaSlider").value),
+            axisScale: Number(document.getElementById("motionScaleSlider").value),
+            runningIntervalUs: Number(document.getElementById("motionIntervalSlider").value),
+          };
+      const data = await adminPost("/api/admin/motion/live", payload);
+      if (data) renderSessionAndMotion(null, data);
+    }
+
+    async function saveMotionAsPreset() {
+      await applyLiveMotion(null);
+      const data = await adminPost("/api/admin/motion/save-preset");
+      if (data && data.savedPreset) {
+        alert(`Werte dauerhaft als Standard für "${data.savedPreset}" gespeichert.`);
+      }
+    }
+
+    async function submitWalkInRegular() {
+      const nick = document.getElementById("vipNick").value.trim();
+      if (!nick) {
+        alert("Bitte einen Fahrernamen eingeben.");
+        return;
+      }
+      await adminPost("/api/admin/queue/regular", {
+        nickname: nick,
+        experiencePreset: document.getElementById("vipPreset").value,
+        phone: document.getElementById("vipPhone").value.trim(),
+        email: document.getElementById("vipEmail").value.trim(),
+      });
+      document.getElementById("vipNick").value  = "";
+      document.getElementById("vipPhone").value = "";
+      document.getElementById("vipEmail").value = "";
     }
 
     function fillDemoLapTime() {
@@ -641,6 +914,10 @@
         checkinEnabled: document.getElementById("setCheckinEnabled").checked,
         ipRateLimitEnabled: document.getElementById("setIpLimitEnabled").checked,
         autoEspStopOnComplete: document.getElementById("setAutoEspStop").checked,
+        allowInvalidLapsInLeaderboard: document.getElementById("setAllowInvalid").checked,
+        countOutLap: document.getElementById("setCountOutLap").checked,
+        autoStartAfterConfirm: document.getElementById("setAutoStartConfirm").checked,
+        autoTrackSync: document.getElementById("setAutoTrackSync").checked,
         slotDurationSec: Number(document.getElementById("setSlotSec").value),
         changeoverSec: Number(document.getElementById("setChangeSec").value),
         callThreshold: Number(document.getElementById("setCallThresh").value),
@@ -649,6 +926,9 @@
         maxSnoozeCount: Number(document.getElementById("setMaxSnooze").value),
         minHeightCm: Number(document.getElementById("setMinHeight").value),
         maxWeightKg: Number(document.getElementById("setMaxWeight").value),
+        overlayCountdownSec: Number(document.getElementById("setOverlaySec").value),
+        endScreenDurationSec: Number(document.getElementById("setEndScreenSec").value),
+        lapGracePeriodSec: Number(document.getElementById("setGraceSec").value),
         publicBaseUrl: document.getElementById("setPublicUrl").value.trim(),
       };
       const res = await adminFetch("/api/admin/settings", {
@@ -773,6 +1053,15 @@
     fetch("/api/state").then((r) => r.json()).then(renderPublicTab).catch(() => {});
     if (getAdminToken()) fetchAdminState();
     connectControlCenterWs();
+
+    setInterval(() => {
+      if (getAdminToken() && !document.getElementById("tabAdmin").classList.contains("hidden")) {
+        fetch("/api/session/state")
+          .then((r) => r.ok ? r.json() : null)
+          .then((d) => { if (d) renderSessionAndMotion(d.session, d.motion); })
+          .catch(() => {});
+      }
+    }, 700);
   </script>
 </body>
 </html>

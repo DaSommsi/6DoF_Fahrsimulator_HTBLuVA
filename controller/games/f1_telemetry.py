@@ -413,9 +413,10 @@ class F1TelemetryModule(IGameTelemetrySource):
         anglesRad = self._kinematics.calculateServoAnglesRad(pose)
 
         packetStr = ""
-        if self.motionStreamingEnabled:
-            packetStr = self._serialClient.sendAnglesRad(anglesRad)
-            if self._serialClient.isCsvRecording:
+        if self.motionStreamingEnabled and self._serialClient is not None:
+            if hasattr(self._serialClient, "sendAnglesRad"):
+                packetStr = self._serialClient.sendAnglesRad(anglesRad)
+            if getattr(self._serialClient, "isCsvRecording", False) and hasattr(self._serialClient, "logTelemetrySample"):
                 self._serialClient.logTelemetrySample(gLong, gLat, gVert, pose, anglesRad)
 
         with self._snapshotLock:
