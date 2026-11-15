@@ -77,6 +77,11 @@ class HexaDriveWebServer:
         self._templates = Jinja2Templates(directory=self._tplDir)
         self.app        = self._createFastApiApp()
 
+    @property
+    def port(self) -> int:
+        """Returns the configured HTTP/WebSocket listening port."""
+        return self._port
+
     def getLocalControlCenterUrl(self) -> str:
         """Returns localhost Control Center URL pre-authenticated for the local operator PC."""
         return f"http://127.0.0.1:{self._port}/?admin_token={self._localToken}"
@@ -166,19 +171,66 @@ class HexaDriveWebServer:
             return forwarded
         return request.client.host if request.client else "unknown"
 
-    async def _broadcastChange(self) -> None:
-        """Broadcasts updated queue/settings state via WebSockets and notifies local UI callback."""
-        await self.wsHub.broadcastAll(self.db, self.getHardwareSnapshot())
+    def _invokeLocalStateCallback(self) -> None:
+        """Notifies an attached desktop UI listener without propagating widget errors."""
         if self.onStateChanged is not None:
             try:
                 self.onStateChanged()
             except Exception:
                 pass
 
+    async def _broadcastChange(self) -> None:
+        """Broadcasts updated queue/settings state via WebSockets and notifies local UI callback."""
+        await self.wsHub.broadcastAll(self.db, self.getHardwareSnapshot())
+        self._invokeLocalStateCallback()
+
     def _syncPresetWithHardware(self, presetName: str) -> None:
         """Prepares Module 2 hook: applies the driver's chosen Experience Preset via ProfileManager."""
         if self.profileMgr is not None and presetName:
             self.profileMgr.selectPreset(presetName)
+
+    def _maybeAutoStopHardware(self) -> None:
+        """Sends a soft stop command to ESP32 on session completion when auto-stop is enabled."""
+        settings = self.db.getAllSettings()
+        if settings.get("autoEspStopOnComplete") and self.serialClient and self.serialClient.isConnected:
+            self.serialClient.sendRemoteStop()
+
+    def _broadcastFromSyncThread(self) -> None:
+        """Schedules WebSocket broadcast from synchronous UI threads and triggers local listener."""
+        self.wsHub.scheduleBroadcast(self.db, self.getHardwareSnapshot())
+        self._invokeLocalStateCallback()
+
+    def triggerCallNext(self) -> Dict[str, Any]:
+        """Calls the next waiting driver from synchronous desktop/overlay UI controls."""
+        payload = self.db.callDriverById(None)
+        self._broadcastFromSyncThread()
+        return payload
+
+    def triggerStartNext(self) -> Dict[str, Any]:
+        """Starts the next driver session synchronously, syncing preset and broadcasting state."""
+        payload = self.db.startDriverSession(None)
+        self._syncPresetWithHardware(payload["experiencePreset"])
+        self._broadcastFromSyncThread()
+        return payload
+
+    def triggerCompleteActive(
+        self,
+        bestLapMs: Optional[int] = None,
+        bestLapStr: Optional[str] = None,
+        lapCount: int = 0,
+        validLaps: int = 0,
+    ) -> Dict[str, Any]:
+        """Completes the active driver session synchronously with optional lap record and ESP stop."""
+        payload = self.db.completeDriverSession(
+            entryId=None,
+            bestLapMs=bestLapMs,
+            bestLapStr=bestLapStr,
+            lapCount=lapCount,
+            validLaps=validLaps,
+        )
+        self._maybeAutoStopHardware()
+        self._broadcastFromSyncThread()
+        return payload
 
     def _createFastApiApp(self) -> FastAPI:
         """Constructs the FastAPI instance, exception handlers, static files, and routes."""
@@ -448,9 +500,7 @@ class HexaDriveWebServer:
                 lapCount=req.lapCount,
                 validLaps=req.validLaps,
             )
-            settings = self.db.getAllSettings()
-            if settings.get("autoEspStopOnComplete") and self.serialClient and self.serialClient.isConnected:
-                self.serialClient.sendRemoteStop()
+            self._maybeAutoStopHardware()
             await self._broadcastChange()
             return payload
 
@@ -471,9 +521,7 @@ class HexaDriveWebServer:
                 lapCount=req.lapCount,
                 validLaps=req.validLaps,
             )
-            settings = self.db.getAllSettings()
-            if settings.get("autoEspStopOnComplete") and self.serialClient and self.serialClient.isConnected:
-                self.serialClient.sendRemoteStop()
+            self._maybeAutoStopHardware()
             await self._broadcastChange()
             return payload
 
