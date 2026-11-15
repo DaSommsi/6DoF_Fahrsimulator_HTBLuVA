@@ -1,58 +1,98 @@
-# 🎮 6DoF Fahrsimulator – HTBLuVA Salzburg
+# HEXADRIVE – 6DoF Stewart Fahrsimulator & Messe-Leitsystem (HTBLuVA Salzburg)
 
-Ein Schulprojekt zur Wiederinbetriebnahme und Weiterentwicklung eines sechsachsigen Fahrsimulators. Dieses System bietet durch die Bewegungsplattform mit sechs Motoren ein realistisches Fahrgefühl – ideal für Ausbildung, Forschung oder Präsentationen. Die ursprüngliche Software ging verloren, daher entsteht nun eine neue, robuste und wartbare Softwarelösung – mit modernem Entwicklungsworkflow, Versionskontrolle und detaillierter Dokumentation.
+**HEXADRIVE** ist das modulare Steuerungssystem für den sechsachsigen Bewegungs-Rennsimulator (**6DoF Stewart Motion System**) der **HTBLuVA Salzburg**.
 
----
-
-## 🚀 Projektziel
-
-Das Hauptziel dieses Projekts ist es, den bestehenden Fahrsimulator der HTBLuVA Salzburg technisch und softwareseitig wieder funktionstüchtig zu machen. Neben dem Neuaufbau der Software liegt ein besonderer Fokus auf:
-
-- der Behebung von elektromagnetischen Störungen (EMF),
-- der Optimierung der Kommunikationswege zwischen Spiel und Steuerung,
-- einer sauberen, dokumentierten Codebasis für zukünftige Erweiterungen,
-- und einer funktionalen Dokumentation, die auch Dritten einen schnellen Einstieg ermöglicht.
-
-Langfristig ist geplant, das System modular zu gestalten, sodass neue Funktionen wie VR-Unterstützung, Fahrdynamikanalyse oder Safety-Mechanismen leichter integriert werden können.
+Das Projekt verbindet Echtzeit-Telemetrie aus *F1 24* (inkl. inverser Stewart-Kinematik und Motion-Cueing), eine sichere ESP32-Echtzeitsteuerung, ein natives Desktop-Steuerzentrum mit Always-on-Top In-Game HUD sowie ein integriertes **Web Control Center** für **Besucher-Self-Check-in (QR-Code)**, **Smartphone Live-Ticker** und **2.-Monitor Stand-TV & Leaderboard**.
 
 ---
 
-## 🕹️ Systemübersicht
+## Architektur & Kernkomponenten
 
-Der Simulator ist mechanisch in der Lage, Bewegungen in allen sechs Freiheitsgraden (6DoF) auszuführen: Nick (Pitch), Gier (Yaw), Roll, sowie lineare Verschiebungen entlang der X-, Y- und Z-Achse. Die Bewegungen werden durch Fahrdaten aus einer Echtzeitsimulation ausgelöst und direkt auf den Sitz übertragen.
+```
++-----------------------------------------------------------------------------+
+|                        Simulator-PC (HTBLuVA Salzburg)                      |
+|                                                                             |
+|  F1 24 (UDP Telemetry) ──► controller/games/f1_telemetry.py                 |
+|                              │                                              |
+|                              ▼                                              |
+|                     controller/kinematics.py (6DoF -> 6 Motorwinkel [rad])  |
+|                              │                                              |
+|                              ▼  UART (115200 Baud, A<m1>..<m6>X)            |
+|                        ESP32 + MCP23S17 SPI                                 |
+|                 (6 Endschalter + GPIO-21 Hardware Not-Aus)                  |
+|                                                                             |
+|  Desktop Control Center: controller/gui/app_window.py                       |
+|  Always-on-Top F1 HUD  : controller/gui/ingame_overlay.py                   |
+|  Web Backend & WS Hub  : controller/web/server.py (FastAPI + SQLite WAL)    |
++-------------------------------┬─────────────────────────────────────────────+
+                                │ HTTP / WebSockets (Port 8000 / Ngrok)
+          ┌─────────────────────┼─────────────────────┐
+          ▼                     ▼                     ▼
+   Monitor 2 (Stand-TV)    Admin-Tablet        Besucher-Smartphone
+       /tv (F11)          / (Control Center)   /checkin -> /ticket/<token>
+```
 
-Das Erlebnis ist dadurch nicht nur optisch, sondern auch physisch immersiv – vergleichbar mit professionellen Fahrschul- oder Racing-Simulatoren.
+* **High-Level-Controller (Python):** `main_controller.py` startet standardmäßig die 4-Tab Desktop-GUI (`SimulatorControlCenterApp`) inklusive des integrierten FastAPI/WebSocket-Servers (`HexaDriveWebServer`) auf Port `8000`.
+* **ESP32-Firmware (`src/`):** Deterministische Schrittmotor-Impulsgenerierung über MCP23S17 SPI-Port-Expander, 6 induktive Homing-Sensoren und höchstpriorer Interrupt-Not-Aus (`GPIO 21`).
+* **HEXADRIVE Modul 1 (Messe & Warteschlange):**
+  * **Mobiler QR-Check-in (`/checkin`):** Nickname (2–20 Zeichen, Wortfilter), freiwillige Kontaktangaben (nur Admin sichtbar), wählbares Bewegungs-Preset (`Sanft / Besucher`, `Standard`, `Intensiv / Racer`, `Testing`) sowie 4 verpflichtende Sicherheits- und DSGVO-Einwilligungen.
+  * **Smartphone Live-Ticker (`/ticket/<token>`):** Echtzeit-Position & Wartezeit per WebSocket, explizite Audio-/Vibrations-Freigabe, zweistufiger Aufruf-Alarm, Self-Service *Snooze (+3)* / *Storno* und automatische **9:16 Share-Card (PNG)** nach Fahrtende.
+  * **Stand-TV Vollbild (`/tv`):** Optimiert für den 2. Monitor am Messestand mit aktivem Fahrer-Timer, nächstem Aufruf, Tages-/All-Time-Strecken-Leaderboard und offline generiertem QR-Code (inkl. Ngrok-Auto-Erkennung).
+  * **In-Game Mini-Overlay:** Rahmenloses Always-on-Top-HUD direkt über *F1 24* mit 1-Klick-Steuerung (`Aufrufen`, `Start`, `Ende`).
 
 ---
 
-## 🔩 Hardwarekomponenten
+## Schnellstart
 
-- **ESP32** – Zentrale Steuerungseinheit für die Plattformbewegung
-- **Arduino (zusätzlich)** – Steuert das Gurtstraffsystem (z. B. bei Kollisionen)
-- **Frequenzumrichter** – Dient zur präzisen Ansteuerung der Motoren
-- **Eigenentwickelte PCBs** – Schalt- und Sicherheitslogik
-- **6DoF Plattform** – Robuste mechanische Konstruktion mit sechs Motoren
+```bash
+# Standardstart: Desktop Control Center (4 Tabs) + Web-Server (Port 8000) + Overlay-Steuerung
+python main_controller.py
 
-Die Hardware wurde ursprünglich im Zuge eines Diplomprojekts aufgebaut. Unser aktuelles Ziel ist es, diese zu revitalisieren, Fehlerquellen zu minimieren und klar zu dokumentieren.
+# Nur Web-Backend & Stand-TV Server (Headless, z. B. für reinen Browserbetrieb)
+python main_controller.py --mode web-only --web-port 8000
 
----
+# Desktop-GUI ohne Web-Server
+python main_controller.py --no-web
+```
 
-## 💻 Softwarearchitektur
-
-- **Programmiersprachen:** C / C++
-- **Entwicklungsumgebung:** Visual Studio Code mit PlatformIO
-- **Versionskontrolle:** Git (GitHub-basiert)
-- **Telemetrie-Integration:** SimTools v3 Pro, SimHub
-- **Kommunikation:** USB-Verbindung zwischen Gaming-Laptop und ESP32
-
-Das Spiel liefert über SimTools oder SimHub Echtzeitdaten (Geschwindigkeit, G-Kräfte, Position etc.), welche durch die Firmware auf dem ESP32 in Motorbefehle übersetzt werden. Die Regelung erfolgt möglichst deterministisch, um eine Verzögerung zwischen In-Game-Bewegung und Plattformreaktion zu minimieren.
+Standard-Admin-PIN im Auslieferungszustand: **`2026`** (PBKDF2-HMAC-SHA256-Hash in SQLite gespeichert, änderbar im Tab *Settings, Strecken & DSGVO*).
 
 ---
 
-## 🗂️ Projektstruktur
+## Projektstruktur
 
 ```plaintext
-/src              → Hauptcode für ESP32 & Gurtstraffer
-/documentation    → Detaillierte Projektdokumentation, development.md etc.
-README.md         → Projektübersicht
-development.md    → Entwicklungslogbuch mit Fortschrittsnotizen
+.
+├── main_controller.py             # Zentraler Einstiegspunkt (GUI + Web-Server / CLI)
+├── simulator_config.json          # Persistente Hardware-, Tuning- und Preset-Profile
+├── src/                           # ESP32 Firmware (PlatformIO / C++)
+├── controller/
+│   ├── kinematics.py              # 6DoF Stewart-Plattform Inverskinematik & Motion-Cueing
+│   ├── serial_client.py           # UART-Kommunikation & ESP32 Status-Parser
+│   ├── profile_manager.py         # Preset- und Konfigurationsverwaltung
+│   ├── games/f1_telemetry.py      # F1 24 UDP Telemetrie-Empfänger
+│   ├── gui/
+│   │   ├── app_window.py          # 4-Tab Desktop Control Center
+│   │   └── ingame_overlay.py      # Always-on-Top F1 24 Mini-Overlay HUD
+│   └── web/
+│       ├── server.py              # FastAPI App, REST-APIs & Hardware-Hooks
+│       ├── database.py            # SQLite WAL DB, Warteschlangen- & Auth-Logik
+│       ├── ws_hub.py              # WebSocket Broadcast Hub
+│       ├── qr_generator.py        # Offline QR-Code Generator + Ngrok 4040 Detector
+│       ├── share_card.py          # Pillow 1080x1920 9:16 Ergebnis-Share-Card
+│       ├── templates/             # HTML-Ansichten (checkin, ticket, tv_fullscreen, control_center)
+│       └── static/                # CSS-Tokens & Styling (styles.css)
+└── docs/                          # Vollständige deutsche Projektdokumentation
+```
+
+---
+
+## Dokumentation
+
+Alle Anleitungen und technischen Details befinden sich im Ordner [`docs/`](docs/README.md):
+
+* [Systemübersicht (Einfach)](docs/01_System_Overview_Simple.md)
+* [Code-Architektur im Detail](docs/02_Code_Architektur_Detail.md)
+* [Benutzeranleitung Desktop-App](docs/03_Benutzeranleitung_App.md)
+* [Entwickler- & Änderungshinweise](docs/04_Entwickler_Aenderungshinweise.md)
+* [HEXADRIVE Messe- & Warteschlangensystem (Modul 1)](docs/05_Messe_Queue_System_HEXADRIVE.md)
