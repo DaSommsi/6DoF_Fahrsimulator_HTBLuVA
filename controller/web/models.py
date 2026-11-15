@@ -149,8 +149,10 @@ class SettingsUpdateRequest(BaseModel):
     countOutLap: Optional[bool] = None
     lapGracePeriodSec: Optional[int] = Field(default=None, ge=0, le=120)
     overlayCountdownSec: Optional[int] = Field(default=None, ge=5, le=60)
+    briefingDurationSec: Optional[int] = Field(default=None, ge=2, le=60)
     endScreenDurationSec: Optional[int] = Field(default=None, ge=3, le=60)
     autoStartAfterConfirm: Optional[bool] = None
+    autoCycleEnabled: Optional[bool] = None
     autoTrackSync: Optional[bool] = None
     homingTimeoutSec: Optional[int] = Field(default=None, ge=2, le=30)
     activeGame: Optional[str] = None

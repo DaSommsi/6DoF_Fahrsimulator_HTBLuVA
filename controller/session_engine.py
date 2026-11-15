@@ -82,10 +82,15 @@ class AutomatedSessionEngine:
         self.countdownRemainingSec: float = 0.0
 
         self._homingStartTs: float = 0.0
+        self._briefingTotalSec: float = 8.0
+        self.briefingRemainingSec: float = 0.0
+        self._briefingConfirmed: bool = False
         self._raceStartTs: float = 0.0
         self._endScreenStartTs: float = 0.0
-        self._endScreenTotalSec: float = 10.0
+        self._endScreenTotalSec: float = 15.0
         self.endScreenRemainingSec: float = 0.0
+        self.autoCycleEnabled: bool = bool(self.db.getAllSettings().get("autoCycleEnabled", True))
+        self._waitingForNextAutoDriver: bool = False
 
         self._initialLapNum: int = 0
         self._lastObservedLapNum: int = 0
@@ -140,14 +145,16 @@ class AutomatedSessionEngine:
             return
 
         with self._lock:
-            if self.phase != SessionPhase.WELCOME_PREP:
-                return
-            if rising & (1 << 0):
-                self.navigateOverlayPreset("prev")
-            elif rising & (1 << 1):
-                self.navigateOverlayPreset("next")
-            elif rising & ((1 << 2) | (1 << 3)):
-                self.confirmDriverReady()
+            if self.phase == SessionPhase.WELCOME_PREP:
+                if rising & (1 << 0):
+                    self.navigateOverlayPreset("prev")
+                elif rising & (1 << 1):
+                    self.navigateOverlayPreset("next")
+                elif rising & ((1 << 2) | (1 << 3)):
+                    self.confirmDriverReady()
+            elif self.phase == SessionPhase.HOMING_WAIT:
+                if rising & ((1 << 2) | (1 << 3)):
+                    self.confirmBriefingReady()
 
     # =========================================================================
     # SESSION FLOW TRIGGERS (ADMIN / OVERLAY / AUTO)
@@ -184,22 +191,18 @@ class AutomatedSessionEngine:
             self.countdownRemainingSec = self._countdownTotalSec
             self._lastInputTs          = now
             self.lastSummary           = None
+            self._waitingForNextAutoDriver = False
             self.phase                 = SessionPhase.WELCOME_PREP
 
+            # Keep platform safely lowered & stationary during climb-in and mode choice
             if self.f1Module is not None:
                 self.f1Module.setMotionStreaming(False)
-
-            if self.serialClient is not None:
-                if hasattr(self.serialClient, "applyHardwareConfig"):
-                    self.serialClient.applyHardwareConfig(self.profileMgr.hardware)
-                if hasattr(self.serialClient, "sendRemoteStart"):
-                    self.serialClient.sendRemoteStart()
 
         self._notifyChanged()
         return entry
 
     def navigateOverlayPreset(self, direction: str) -> str:
-        """Cycles the highlighted Experience Preset and resets the 15s countdown."""
+        """Cycles across Sanft, Standard, Racer, and hidden Ferner Modus on further right."""
         with self._lock:
             if self.phase != SessionPhase.WELCOME_PREP:
                 return self.selectedPreset
@@ -210,7 +213,7 @@ class AutomatedSessionEngine:
                 else 1
             )
             step = -1 if direction == "prev" else 1
-            newIdx = (idx + step) % len(OVERLAY_PRESET_ORDER)
+            newIdx = max(0, min(len(OVERLAY_PRESET_ORDER) - 1, idx + step))
             self.selectedPreset = OVERLAY_PRESET_ORDER[newIdx]
             self._userTouchedPreset = True
             self._lastInputTs = time.time()
@@ -235,8 +238,8 @@ class AutomatedSessionEngine:
 
     def confirmDriverReady(self, fromFallback: bool = False, nowTs: Optional[float] = None) -> Dict[str, Any]:
         """
-        Locks the chosen preset, updates 6DoF speed + Wheelbase FFB, and enters
-        HOMING_WAIT (waiting for ESP32 state 5 before restarting F1 24).
+        Locks the chosen preset, updates 6DoF speed + FFB, triggers ESP32 CSTARTX homing,
+        and transitions to Screen 2 (Safety & Pedal Briefing) while the rig levels up.
         """
         with self._lock:
             if self.driverEntry is None:
@@ -245,19 +248,53 @@ class AutomatedSessionEngine:
             if fromFallback and not self._userTouchedPreset:
                 self.selectedPreset = "Standard"
 
+            settings = self.db.getAllSettings()
             self.profileMgr.selectPreset(self.selectedPreset)
             self.wheelbaseMgr.applyPreset(self.selectedPreset)
 
             if self.serialClient is not None:
                 if hasattr(self.serialClient, "applyHardwareConfig"):
                     self.serialClient.applyHardwareConfig(self.profileMgr.hardware)
+                if hasattr(self.serialClient, "sendRemoteStart"):
+                    self.serialClient.sendRemoteStart()
 
-            self.driverEntry = self.db.updateEntryPreset(self.driverEntry["id"], self.selectedPreset)
-            self._homingStartTs = nowTs if nowTs is not None else time.time()
-            self.phase = SessionPhase.HOMING_WAIT
+            now = nowTs if nowTs is not None else time.time()
+            self.driverEntry           = self.db.updateEntryPreset(self.driverEntry["id"], self.selectedPreset)
+            self._homingStartTs        = now
+            self._briefingTotalSec     = float(settings.get("briefingDurationSec", 8))
+            self.briefingRemainingSec  = self._briefingTotalSec
+            self._briefingConfirmed    = False
+            self.phase                 = SessionPhase.HOMING_WAIT
 
         self._notifyChanged()
         return self.driverEntry
+
+    def confirmBriefingReady(self, nowTs: Optional[float] = None) -> bool:
+        """Marks Screen 2 Safety Briefing as acknowledged so racing begins once ESP32 is Ready."""
+        with self._lock:
+            if self.phase != SessionPhase.HOMING_WAIT:
+                return False
+            self._briefingConfirmed   = True
+            self.briefingRemainingSec = 0.0
+        self._notifyChanged()
+        return True
+
+    def setAutoCycle(self, enabled: bool) -> bool:
+        """Pauses or resumes automatic advancing to the next queue driver after Session End."""
+        with self._lock:
+            self.autoCycleEnabled = bool(enabled)
+            self.db.updateSettings({"autoCycleEnabled": self.autoCycleEnabled})
+            if not self.autoCycleEnabled:
+                self._waitingForNextAutoDriver = False
+            elif self.phase == SessionPhase.IDLE:
+                try:
+                    self.prepareNextDriver()
+                    return self.autoCycleEnabled
+                except QueueError:
+                    self._waitingForNextAutoDriver = True
+
+        self._notifyChanged()
+        return self.autoCycleEnabled
 
     def abortActiveSession(self) -> Optional[Dict[str, Any]]:
         """Performs an ordered soft-stop without logging a leaderboard lap time."""
@@ -291,6 +328,7 @@ class AutomatedSessionEngine:
 
             self.driverEntry = None
             self.lastSummary = None
+            self._waitingForNextAutoDriver = False
             self.phase       = SessionPhase.IDLE
 
         self._notifyChanged()
@@ -358,14 +396,19 @@ class AutomatedSessionEngine:
             self._tickRacing(now)
         elif self.phase == SessionPhase.SESSION_END:
             self._tickSessionEnd(now)
+        elif self.phase == SessionPhase.IDLE and self.autoCycleEnabled and self._waitingForNextAutoDriver:
+            try:
+                self.prepareNextDriver()
+            except QueueError:
+                pass
 
-        if self.phase in (SessionPhase.WELCOME_PREP, SessionPhase.RACING, SessionPhase.SESSION_END):
+        if self.phase in (SessionPhase.WELCOME_PREP, SessionPhase.HOMING_WAIT, SessionPhase.RACING, SessionPhase.SESSION_END):
             if (now - self._lastBroadcastTs) >= 1.0:
                 self._lastBroadcastTs = now
                 self._notifyChanged()
 
     def _tickWelcomePrep(self, now: float) -> None:
-        """Polls steering wheel inputs and handles 15s auto-fallback countdown."""
+        """Polls steering wheel inputs on Screen 1; remains visible until driver/admin confirms."""
         wheelAction = self.joystick.pollAction()
         if wheelAction in ("prev", "next"):
             self.navigateOverlayPreset(wheelAction)
@@ -373,25 +416,26 @@ class AutomatedSessionEngine:
             self.confirmDriverReady(fromFallback=False, nowTs=now)
             return
 
-        with self._lock:
-            elapsed = max(0.0, now - self._lastInputTs)
-            self.countdownRemainingSec = max(0.0, self._countdownTotalSec - elapsed)
-            if self.countdownRemainingSec <= 0.0:
-                settings = self.db.getAllSettings()
-                if settings.get("autoStartAfterConfirm", True):
-                    self.confirmDriverReady(fromFallback=True, nowTs=now)
-                elif not self._userTouchedPreset:
-                    self.selectedPreset = "Standard"
-
     def _tickHomingWait(self, now: float) -> None:
-        """Waits for ESP32 stateId == 5 (AKTIV/RUNNING) or dry-run/timeout, then starts F1 24."""
+        """Displays Safety Briefing while ESP32 homes (stateId == 5) before launching F1 24."""
+        wheelAction = self.joystick.pollAction()
+        if wheelAction == "confirm" and (now - self._homingStartTs) >= 0.8:
+            self.confirmBriefingReady(nowTs=now)
+
         with self._lock:
             settings    = self.db.getAllSettings()
             isConnected = bool(self.serialClient and self.serialClient.isConnected)
             hwStateId   = self.serialClient.hardwareStatus.stateId if self.serialClient else 0
             timeoutSec  = float(settings.get("homingTimeoutSec", 8))
 
-            ready = (not isConnected) or (hwStateId == 5) or ((now - self._homingStartTs) >= timeoutSec)
+            if not self._briefingConfirmed:
+                self.briefingRemainingSec = max(0.0, self._briefingTotalSec - (now - self._homingStartTs))
+
+            if isConnected:
+                ready = (hwStateId == 5) or ((now - self._homingStartTs) >= timeoutSec)
+            else:
+                ready = (self.briefingRemainingSec <= 0.0) or self._briefingConfirmed
+
             if not ready:
                 return
 
@@ -543,20 +587,28 @@ class AutomatedSessionEngine:
             }
             self.driverEntry           = None
             self._endScreenStartTs     = now
-            self._endScreenTotalSec    = float(settings.get("endScreenDurationSec", 10))
+            self._endScreenTotalSec    = float(settings.get("endScreenDurationSec", 15))
             self.endScreenRemainingSec = self._endScreenTotalSec
             self.phase                 = SessionPhase.SESSION_END
 
         self._notifyChanged()
 
     def _tickSessionEnd(self, now: float) -> None:
-        """Displays End-of-Session overlay for configured 10s then resets to IDLE."""
+        """Displays End-of-Session overlay for 15s then auto-advances to Welcome or IDLE."""
         with self._lock:
             elapsed = max(0.0, now - self._endScreenStartTs)
             self.endScreenRemainingSec = max(0.0, self._endScreenTotalSec - elapsed)
-            if self.endScreenRemainingSec <= 0.0:
-                self.phase = SessionPhase.IDLE
-                self._notifyChanged()
+            if self.endScreenRemainingSec > 0.0:
+                return
+
+            if self.autoCycleEnabled:
+                try:
+                    self.prepareNextDriver()
+                    return
+                except QueueError:
+                    self._waitingForNextAutoDriver = True
+            self.phase = SessionPhase.IDLE
+        self._notifyChanged()
 
     def getEngineSnapshot(self) -> Dict[str, Any]:
         """Returns complete SessionEngine + Telemetry state for Web UI, Overlay, and API."""
@@ -586,7 +638,10 @@ class AutomatedSessionEngine:
                 "presetsOrder": list(OVERLAY_PRESET_ORDER),
                 "countdownRemainingSec": round(self.countdownRemainingSec, 1),
                 "countdownTotalSec": self._countdownTotalSec,
+                "briefingRemainingSec": round(self.briefingRemainingSec, 1),
+                "briefingTotalSec": self._briefingTotalSec,
                 "endScreenRemainingSec": round(self.endScreenRemainingSec, 1),
+                "autoCycleEnabled": self.autoCycleEnabled,
                 "completedFlyingLaps": self.completedFlyingLaps,
                 "targetLaps": targetLaps,
                 "isOutLap": isOutLap,
@@ -614,5 +669,22 @@ class AutomatedSessionEngine:
                     "resultStatus": snap.resultStatus if snap else 0,
                     "gamePaused": snap.gamePaused if snap else False,
                     "trackName": snap.trackName if snap else "",
+                    "speedKmh": snap.speedKmh if snap else 0,
+                    "gear": snap.gear if snap else 0,
+                    "throttle": round(snap.throttle, 2) if snap else 0.0,
+                    "brake": round(snap.brake, 2) if snap else 0.0,
+                    "engineRpm": snap.engineRpm if snap else 0,
+                    "revLightsPercent": snap.revLightsPercent if snap else 0,
+                    "revLightsBitmask": snap.revLightsBitmask if snap else 0,
+                    "drsActive": snap.drsActive if snap else False,
+                    "drsAllowed": snap.drsAllowed if snap else False,
+                    "ersPercent": snap.ersPercent if snap else 92,
+                    "sector1Ms": snap.sector1Ms if snap else 0,
+                    "sector2Ms": snap.sector2Ms if snap else 0,
+                    "sector3Ms": snap.sector3Ms if snap else 0,
+                    "bestSector1Ms": snap.bestSector1Ms if snap else 0,
+                    "bestSector2Ms": snap.bestSector2Ms if snap else 0,
+                    "bestSector3Ms": snap.bestSector3Ms if snap else 0,
+                    "deltaToBestMs": snap.deltaToBestMs if snap else 0,
                 },
             }
