@@ -1,0 +1,610 @@
+"""Automated end-to-end HEXADRIVE booth session engine (Queue <-> Hardware <-> F1 24)."""
+
+from enum import Enum
+import threading
+import time
+from typing import Any, Callable, Dict, List, Optional
+
+from controller.games.f1_mock_sender import F1MockUdpSender
+from controller.games.f1_telemetry import F1TelemetryModule
+from controller.input_macros import GameMacroExecutor, WindowsJoystickReader
+from controller.profile_manager import ProfileManager
+from controller.serial_client import EspSerialClient
+from controller.web.database import QueueDatabaseManager, QueueError
+from controller.web.models import formatMsToLapTime
+from controller.wheelbase import WheelbaseManager
+
+
+OVERLAY_PRESET_ORDER: List[str] = [
+    "Sanft / Besucher",
+    "Standard",
+    "Intensiv / Racer",
+    "Ferner Modus",
+]
+
+
+class SessionPhase(str, Enum):
+    """High-level finite states of a single visitor ride cycle."""
+
+    IDLE           = "IDLE"
+    WELCOME_PREP   = "WELCOME_PREP"
+    HOMING_WAIT    = "HOMING_WAIT"
+    RACING         = "RACING"
+    SESSION_END    = "SESSION_END"
+    EMERGENCY_STOP = "EMERGENCY_STOP"
+
+
+class AutomatedSessionEngine:
+    """
+    Coordinates the complete closed-loop simulator cycle:
+      1. Loads the next driver into WELCOME_PREP while parallel-homing the 6DoF rig
+      2. Handles wheel/keyboard/mouse preset selection + 15s fallback to Standard
+      3. Waits for ESP32 READY/RUNNING state and fires the F1 restart scan-code macro
+      4. Monitors F1 24 UDP telemetry for Out-Lap vs Flying Laps, Track Limits, DNF, and timer
+      5. Fires ESC auto-pause + neutral + CSTOPX soft-park + saves lap + 10s End-Screen
+    """
+
+    def __init__(
+        self,
+        dbManager: QueueDatabaseManager,
+        profileManager: ProfileManager,
+        serialClient: Optional[EspSerialClient],
+        f1Module: Optional[F1TelemetryModule],
+        wheelbaseMgr: Optional[WheelbaseManager] = None,
+        macroExecutor: Optional[GameMacroExecutor] = None,
+        joystickReader: Optional[WindowsJoystickReader] = None,
+        mockSender: Optional[F1MockUdpSender] = None,
+        onStateChanged: Optional[Callable[[], None]] = None,
+    ):
+        self.db            = dbManager
+        self.profileMgr    = profileManager
+        self.serialClient  = serialClient
+        self.f1Module      = f1Module
+        self.wheelbaseMgr  = wheelbaseMgr or WheelbaseManager()
+        self.macroExecutor = macroExecutor or GameMacroExecutor()
+        self.joystick      = joystickReader or WindowsJoystickReader()
+        self.mockSender    = mockSender
+        self.onStateChanged = onStateChanged
+
+        self._lock = threading.RLock()
+        self._thread: Optional[threading.Thread] = None
+        self._running = False
+
+        self.phase: SessionPhase = SessionPhase.IDLE
+        self.driverEntry: Optional[Dict[str, Any]] = None
+        self.selectedPreset: str = "Standard"
+        self.lastSummary: Optional[Dict[str, Any]] = None
+        self.emergencyReason: str = ""
+
+        self._userTouchedPreset: bool = False
+        self._countdownTotalSec: float = 15.0
+        self._lastInputTs: float = 0.0
+        self.countdownRemainingSec: float = 0.0
+
+        self._homingStartTs: float = 0.0
+        self._raceStartTs: float = 0.0
+        self._endScreenStartTs: float = 0.0
+        self._endScreenTotalSec: float = 10.0
+        self.endScreenRemainingSec: float = 0.0
+
+        self._initialLapNum: int = 0
+        self._lastObservedLapNum: int = 0
+        self._prevLapInvalid: bool = False
+        self.completedFlyingLaps: int = 0
+        self.bestValidLapMs: Optional[int] = None
+        self.bestAnyLapMs: Optional[int] = None
+
+        self._lastUdpButtons: int = 0
+        self._lastBroadcastTs: float = 0.0
+
+        if self.f1Module is not None:
+            self.f1Module.registerButtonCallback(self._onUdpButtonBitmask)
+
+    def start(self) -> None:
+        """Starts the 20 Hz background session supervision thread."""
+        if self._running:
+            return
+        self._running = True
+        self._thread  = threading.Thread(target=self._runLoop, daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        """Stops the background session supervision thread cleanly."""
+        self._running = False
+        if self._thread is not None and self._thread.is_alive():
+            self._thread.join(timeout=1.0)
+        self._thread = None
+
+    def _runLoop(self) -> None:
+        """Continuously evaluates hardware, wheel inputs, and F1 telemetry at 20 Hz."""
+        while self._running:
+            try:
+                self.tickOnce()
+            except Exception as exc:
+                print(f"[SessionEngine] Fehler in Loop: {exc}")
+            time.sleep(0.05)
+
+    def _notifyChanged(self) -> None:
+        """Invokes optional UI/WebSocket refresh callback safely."""
+        if self.onStateChanged is not None:
+            try:
+                self.onStateChanged()
+            except Exception:
+                pass
+
+    def _onUdpButtonBitmask(self, bitmask: int) -> None:
+        """Handles steering-wheel button edges received over F1 UDP Event packets."""
+        rising = bitmask & (~self._lastUdpButtons)
+        self._lastUdpButtons = bitmask
+        if not rising:
+            return
+
+        with self._lock:
+            if self.phase != SessionPhase.WELCOME_PREP:
+                return
+            if rising & (1 << 0):
+                self.navigateOverlayPreset("prev")
+            elif rising & (1 << 1):
+                self.navigateOverlayPreset("next")
+            elif rising & ((1 << 2) | (1 << 3)):
+                self.confirmDriverReady()
+
+    # =========================================================================
+    # SESSION FLOW TRIGGERS (ADMIN / OVERLAY / AUTO)
+    # =========================================================================
+
+    def prepareNextDriver(self, entryId: Optional[int] = None) -> Dict[str, Any]:
+        """
+        Loads the next waiting/called guest onto the Simulator Welcome Overlay,
+        starts parallel ESP32 homing (CSTARTX), and arms the 15s profile countdown.
+        """
+        with self._lock:
+            if self.phase == SessionPhase.EMERGENCY_STOP:
+                raise QueueError("Not-Stopp ist aktiv. Bitte zuerst Not-Stopp quittieren.", 409)
+
+            settings = self.db.getAllSettings()
+            if entryId is None:
+                called = self.db.getPublicState().get("calledDrivers") or []
+                if called:
+                    entry = self.db.callDriverById(called[0]["id"])
+                else:
+                    entry = self.db.callDriverById(None)
+            else:
+                entry = self.db.callDriverById(entryId)
+
+            preset = entry.get("experiencePreset", "Standard")
+            if preset not in OVERLAY_PRESET_ORDER:
+                preset = "Standard"
+
+            now = time.time()
+            self.driverEntry           = entry
+            self.selectedPreset        = preset
+            self._userTouchedPreset    = False
+            self._countdownTotalSec    = float(settings.get("overlayCountdownSec", 15))
+            self.countdownRemainingSec = self._countdownTotalSec
+            self._lastInputTs          = now
+            self.lastSummary           = None
+            self.phase                 = SessionPhase.WELCOME_PREP
+
+            if self.f1Module is not None:
+                self.f1Module.setMotionStreaming(False)
+
+            if self.serialClient is not None:
+                self.serialClient.applyHardwareConfig(self.profileMgr.hardware)
+                self.serialClient.sendRemoteStart()
+
+        self._notifyChanged()
+        return entry
+
+    def navigateOverlayPreset(self, direction: str) -> str:
+        """Cycles the highlighted Experience Preset and resets the 15s countdown."""
+        with self._lock:
+            if self.phase != SessionPhase.WELCOME_PREP:
+                return self.selectedPreset
+
+            idx = (
+                OVERLAY_PRESET_ORDER.index(self.selectedPreset)
+                if self.selectedPreset in OVERLAY_PRESET_ORDER
+                else 1
+            )
+            step = -1 if direction == "prev" else 1
+            newIdx = (idx + step) % len(OVERLAY_PRESET_ORDER)
+            self.selectedPreset = OVERLAY_PRESET_ORDER[newIdx]
+            self._userTouchedPreset = True
+            self._lastInputTs = time.time()
+            self.countdownRemainingSec = self._countdownTotalSec
+
+        self._notifyChanged()
+        return self.selectedPreset
+
+    def selectOverlayPresetByName(self, presetName: str) -> str:
+        """Directly selects one of the 4 cockpit presets and resets the 15s countdown."""
+        if presetName not in OVERLAY_PRESET_ORDER:
+            raise QueueError("Unbekanntes Cockpit-Preset.", 400)
+
+        with self._lock:
+            self.selectedPreset = presetName
+            self._userTouchedPreset = True
+            self._lastInputTs = time.time()
+            self.countdownRemainingSec = self._countdownTotalSec
+
+        self._notifyChanged()
+        return self.selectedPreset
+
+    def confirmDriverReady(self, fromFallback: bool = False, nowTs: Optional[float] = None) -> Dict[str, Any]:
+        """
+        Locks the chosen preset, updates 6DoF speed + Wheelbase FFB, and enters
+        HOMING_WAIT (waiting for ESP32 state 5 before restarting F1 24).
+        """
+        with self._lock:
+            if self.driverEntry is None:
+                raise QueueError("Kein vorbereiteter Fahrer vorhanden.", 404)
+
+            if fromFallback and not self._userTouchedPreset:
+                self.selectedPreset = "Standard"
+
+            self.profileMgr.selectPreset(self.selectedPreset)
+            self.wheelbaseMgr.applyPreset(self.selectedPreset)
+
+            if self.serialClient is not None:
+                self.serialClient.applyHardwareConfig(self.profileMgr.hardware)
+
+            self.driverEntry = self.db.updateEntryPreset(self.driverEntry["id"], self.selectedPreset)
+            self._homingStartTs = nowTs if nowTs is not None else time.time()
+            self.phase = SessionPhase.HOMING_WAIT
+
+        self._notifyChanged()
+        return self.driverEntry
+
+    def abortActiveSession(self) -> Optional[Dict[str, Any]]:
+        """Performs an ordered soft-stop without logging a leaderboard lap time."""
+        with self._lock:
+            if self.f1Module is not None:
+                self.f1Module.setMotionStreaming(False)
+
+            getSnap = self.f1Module.getSnapshot if self.f1Module is not None else None
+            self.macroExecutor.triggerAutoPause(getTelemetryFn=getSnap)
+            if self.mockSender is not None and self.mockSender.isRunning:
+                self.mockSender.isPaused = True
+
+            if self.serialClient is not None:
+                self.serialClient.sendNeutral()
+                self.serialClient.sendRemoteStop()
+
+            entryPayload = None
+            if self.driverEntry is not None:
+                if self.driverEntry.get("status") == "ACTIVE":
+                    entryPayload = self.db.completeDriverSession(
+                        entryId=self.driverEntry["id"],
+                        bestLapMs=None,
+                        lapCount=self.completedFlyingLaps,
+                        validLaps=0,
+                        isValidLap=False,
+                    )
+                elif self.driverEntry.get("status") in ("WAITING", "CALLED"):
+                    entryPayload = self.db.requeueEntryToEnd(self.driverEntry["id"])
+
+            self.driverEntry = None
+            self.lastSummary = None
+            self.phase       = SessionPhase.IDLE
+
+        self._notifyChanged()
+        return entryPayload
+
+    def triggerEmergencyStop(self, reason: str = "Not-Stopp im Admin-Leitstand ausgelöst!") -> None:
+        """Immediately stops 6DoF streaming, pauses F1 24, commands park, and raises alarm."""
+        with self._lock:
+            if self.f1Module is not None:
+                self.f1Module.setMotionStreaming(False)
+
+            getSnap = self.f1Module.getSnapshot if self.f1Module is not None else None
+            self.macroExecutor.triggerAutoPause(getTelemetryFn=getSnap, maxRetries=1)
+            if self.mockSender is not None and self.mockSender.isRunning:
+                self.mockSender.isPaused = True
+
+            if self.serialClient is not None:
+                self.serialClient.sendNeutral()
+                self.serialClient.sendRemoteStop()
+
+            if self.driverEntry is not None and self.driverEntry.get("status") == "ACTIVE":
+                self.db.completeDriverSession(
+                    entryId=self.driverEntry["id"],
+                    bestLapMs=None,
+                    lapCount=self.completedFlyingLaps,
+                    validLaps=0,
+                    isValidLap=False,
+                )
+
+            self.emergencyReason = reason
+            self.phase           = SessionPhase.EMERGENCY_STOP
+
+        self._notifyChanged()
+
+    def clearEmergencyStop(self) -> None:
+        """Clears an active EMERGENCY_STOP lock after physical inspection."""
+        with self._lock:
+            self.emergencyReason = ""
+            self.driverEntry     = None
+            self.phase           = SessionPhase.IDLE
+        self._notifyChanged()
+
+    # =========================================================================
+    # DETERMINISTIC 20 HZ STATE MACHINE TICK
+    # =========================================================================
+
+    def tickOnce(self, nowTs: Optional[float] = None) -> None:
+        """Advances timers, joystick polling, homing sync, lap tracking, and auto-stop once."""
+        now = nowTs if nowTs is not None else time.time()
+
+        # Check hardware emergency switch first across all active phases
+        if self.serialClient is not None and self.phase not in (SessionPhase.IDLE, SessionPhase.EMERGENCY_STOP):
+            hw = self.serialClient.hardwareStatus
+            if hw.eStopActive or hw.stateId == 9:
+                self.triggerEmergencyStop("Physischer Hardware-Not-Aus (E-Stop) betätigt!")
+                return
+
+        if self.phase == SessionPhase.WELCOME_PREP:
+            self._tickWelcomePrep(now)
+        elif self.phase == SessionPhase.HOMING_WAIT:
+            self._tickHomingWait(now)
+        elif self.phase == SessionPhase.RACING:
+            self._tickRacing(now)
+        elif self.phase == SessionPhase.SESSION_END:
+            self._tickSessionEnd(now)
+
+        if self.phase in (SessionPhase.WELCOME_PREP, SessionPhase.RACING, SessionPhase.SESSION_END):
+            if (now - self._lastBroadcastTs) >= 1.0:
+                self._lastBroadcastTs = now
+                self._notifyChanged()
+
+    def _tickWelcomePrep(self, now: float) -> None:
+        """Polls steering wheel inputs and handles 15s auto-fallback countdown."""
+        wheelAction = self.joystick.pollAction()
+        if wheelAction in ("prev", "next"):
+            self.navigateOverlayPreset(wheelAction)
+        elif wheelAction == "confirm":
+            self.confirmDriverReady(fromFallback=False, nowTs=now)
+            return
+
+        with self._lock:
+            elapsed = max(0.0, now - self._lastInputTs)
+            self.countdownRemainingSec = max(0.0, self._countdownTotalSec - elapsed)
+            if self.countdownRemainingSec <= 0.0:
+                settings = self.db.getAllSettings()
+                if settings.get("autoStartAfterConfirm", True):
+                    self.confirmDriverReady(fromFallback=True, nowTs=now)
+                elif not self._userTouchedPreset:
+                    self.selectedPreset = "Standard"
+
+    def _tickHomingWait(self, now: float) -> None:
+        """Waits for ESP32 stateId == 5 (AKTIV/RUNNING) or dry-run/timeout, then starts F1 24."""
+        with self._lock:
+            settings    = self.db.getAllSettings()
+            isConnected = bool(self.serialClient and self.serialClient.isConnected)
+            hwStateId   = self.serialClient.hardwareStatus.stateId if self.serialClient else 0
+            timeoutSec  = float(settings.get("homingTimeoutSec", 8))
+
+            ready = (not isConnected) or (hwStateId == 5) or ((now - self._homingStartTs) >= timeoutSec)
+            if not ready:
+                return
+
+            self._enterRacingPhase(now, settings)
+
+    def _enterRacingPhase(self, now: float, settings: Dict[str, Any]) -> None:
+        """Starts DB active state, resets counters, enables motion, and fires F1 restart macro."""
+        if self.driverEntry is None:
+            self.phase = SessionPhase.IDLE
+            return
+
+        self.driverEntry = self.db.startDriverSession(self.driverEntry["id"])
+
+        if self.f1Module is not None:
+            self.f1Module.resetSessionCounters()
+            self.f1Module.setMotionStreaming(True)
+
+        if self.mockSender is not None and self.mockSender.isRunning:
+            self.mockSender.resetSession()
+
+        getSnap = self.f1Module.getSnapshot if self.f1Module is not None else None
+        self.macroExecutor.triggerSessionRestart(
+            gameName=settings.get("activeGame", "F1 24"),
+            mode="TIME_TRIAL",
+            getTelemetryFn=getSnap,
+        )
+
+        initialLap = getSnap().currentLapNum if getSnap is not None else 0
+        self._raceStartTs        = now
+        self._initialLapNum      = initialLap
+        self._lastObservedLapNum = initialLap
+        self._prevLapInvalid     = False
+        self.completedFlyingLaps = 0
+        self.bestValidLapMs      = None
+        self.bestAnyLapMs        = None
+        self.phase               = SessionPhase.RACING
+        self._notifyChanged()
+
+    def _tickRacing(self, now: float) -> None:
+        """Tracks Out-Lap vs Flying Laps, invalidation, DNF, track sync, and time limits."""
+        if self.driverEntry is None:
+            self.phase = SessionPhase.IDLE
+            return
+
+        settings   = self.db.getAllSettings()
+        snap       = self.f1Module.getSnapshot() if self.f1Module is not None else None
+        targetLaps = int(settings.get("targetLaps", 3))
+        countOut   = bool(settings.get("countOutLap", False))
+        slotSec    = float(settings.get("slotDurationSec", 180))
+        graceSec   = float(settings.get("lapGracePeriodSec", 20))
+
+        # 1. Live track synchronization with F1 24 UDP trackId
+        if snap and snap.trackName and settings.get("autoTrackSync", True):
+            if snap.trackName != settings.get("activeTrack"):
+                self.db.updateSettings({"activeTrack": snap.trackName})
+
+        # 2. Terminal Crash / DNF check
+        if snap and snap.resultStatus in (4, 5, 7):
+            self._finishRaceSession(now, reason="Unfall / DNF – Sicherheits-Stopp")
+            return
+
+        elapsedSec = now - self._raceStartTs
+        lapJustFinished = False
+
+        # 3. Lap boundary detection with Out-Lap exclusion & invalid-lap latch
+        if snap and snap.isConnected:
+            curLap = int(snap.currentLapNum)
+            if curLap > 0 and self._initialLapNum == 0:
+                self._initialLapNum = curLap
+
+            if curLap > self._lastObservedLapNum and self._lastObservedLapNum > 0:
+                finishedLapNum = self._lastObservedLapNum
+                wasLapValid    = not self._prevLapInvalid
+                self._lastObservedLapNum = curLap
+                self._prevLapInvalid     = bool(snap.currentLapInvalid)
+
+                countsAsTimedLap = countOut or (finishedLapNum > self._initialLapNum)
+                if countsAsTimedLap:
+                    self.completedFlyingLaps += 1
+                    lapJustFinished = True
+                    lapMs = int(snap.lastLapTimeMs)
+                    if lapMs > 0:
+                        if self.bestAnyLapMs is None or lapMs < self.bestAnyLapMs:
+                            self.bestAnyLapMs = lapMs
+                        if wasLapValid and (self.bestValidLapMs is None or lapMs < self.bestValidLapMs):
+                            self.bestValidLapMs = lapMs
+            else:
+                if snap.currentLapNum > self._lastObservedLapNum:
+                    self._lastObservedLapNum = curLap
+                if snap.currentLapInvalid:
+                    self._prevLapInvalid = True
+
+        # 4. Auto-stop conditions
+        if self.completedFlyingLaps >= targetLaps:
+            self._finishRaceSession(now, reason="Rundenlimit erreicht")
+            return
+
+        if elapsedSec >= (slotSec + graceSec):
+            self._finishRaceSession(now, reason="Zeitlimit abgelaufen")
+        elif elapsedSec >= slotSec and (lapJustFinished or graceSec <= 0 or (snap and not snap.isConnected)):
+            self._finishRaceSession(now, reason="Slot-Zeit abgelaufen")
+
+    def _finishRaceSession(self, now: float, reason: str) -> None:
+        """Auto-pauses F1 24, soft-parks ESP32, stores best lap, and opens End-Screen."""
+        with self._lock:
+            settings = self.db.getAllSettings()
+            if self.f1Module is not None:
+                self.f1Module.setMotionStreaming(False)
+
+            getSnap = self.f1Module.getSnapshot if self.f1Module is not None else None
+            self.macroExecutor.triggerAutoPause(getTelemetryFn=getSnap)
+            if self.mockSender is not None and self.mockSender.isRunning:
+                self.mockSender.isPaused = True
+
+            if self.serialClient is not None:
+                self.serialClient.sendNeutral()
+                if settings.get("autoEspStopOnComplete", True):
+                    self.serialClient.sendRemoteStop()
+
+            if self.bestValidLapMs is not None:
+                finalMs    = self.bestValidLapMs
+                isValidLap = True
+            elif self.bestAnyLapMs is not None:
+                finalMs    = self.bestAnyLapMs
+                isValidLap = False
+            else:
+                finalMs    = None
+                isValidLap = False
+
+            completed = self.db.completeDriverSession(
+                entryId=self.driverEntry["id"],
+                bestLapMs=finalMs,
+                lapCount=self.completedFlyingLaps,
+                validLaps=(1 if isValidLap and finalMs else 0),
+                isValidLap=isValidLap,
+            )
+
+            self.lastSummary = {
+                "nickname": completed["nickname"],
+                "ticketNumber": completed["ticketNumber"],
+                "bestLapMs": finalMs,
+                "bestLapFormatted": formatMsToLapTime(finalMs),
+                "isValidLap": isValidLap,
+                "dailyRank": completed.get("dailyRank"),
+                "dailyTotal": completed.get("dailyTotal", 0),
+                "completedLaps": self.completedFlyingLaps,
+                "reason": reason,
+            }
+            self.driverEntry           = None
+            self._endScreenStartTs     = now
+            self._endScreenTotalSec    = float(settings.get("endScreenDurationSec", 10))
+            self.endScreenRemainingSec = self._endScreenTotalSec
+            self.phase                 = SessionPhase.SESSION_END
+
+        self._notifyChanged()
+
+    def _tickSessionEnd(self, now: float) -> None:
+        """Displays End-of-Session overlay for configured 10s then resets to IDLE."""
+        with self._lock:
+            elapsed = max(0.0, now - self._endScreenStartTs)
+            self.endScreenRemainingSec = max(0.0, self._endScreenTotalSec - elapsed)
+            if self.endScreenRemainingSec <= 0.0:
+                self.phase = SessionPhase.IDLE
+                self._notifyChanged()
+
+    def getEngineSnapshot(self) -> Dict[str, Any]:
+        """Returns complete SessionEngine + Telemetry state for Web UI, Overlay, and API."""
+        with self._lock:
+            snap     = self.f1Module.getSnapshot() if self.f1Module is not None else None
+            settings = self.db.getAllSettings()
+            targetLaps = int(settings.get("targetLaps", 3))
+            countOut   = bool(settings.get("countOutLap", False))
+            slotSec    = int(settings.get("slotDurationSec", 180))
+
+            raceElapsedSec   = max(0, int(time.time() - self._raceStartTs)) if self.phase == SessionPhase.RACING else 0
+            raceRemainingSec = max(0, slotSec - raceElapsedSec) if self.phase == SessionPhase.RACING else 0
+
+            isOutLap = (
+                self.phase == SessionPhase.RACING
+                and not countOut
+                and snap is not None
+                and snap.isConnected
+                and snap.currentLapNum <= max(1, self._initialLapNum)
+                and self.completedFlyingLaps == 0
+            )
+
+            return {
+                "phase": self.phase.value,
+                "driver": self.driverEntry,
+                "selectedPreset": self.selectedPreset,
+                "presetsOrder": list(OVERLAY_PRESET_ORDER),
+                "countdownRemainingSec": round(self.countdownRemainingSec, 1),
+                "countdownTotalSec": self._countdownTotalSec,
+                "endScreenRemainingSec": round(self.endScreenRemainingSec, 1),
+                "completedFlyingLaps": self.completedFlyingLaps,
+                "targetLaps": targetLaps,
+                "isOutLap": isOutLap,
+                "bestValidLapMs": self.bestValidLapMs,
+                "bestValidLapFormatted": formatMsToLapTime(self.bestValidLapMs),
+                "raceElapsedSec": raceElapsedSec,
+                "raceRemainingSec": raceRemainingSec,
+                "wheelbaseFfbPercent": self.wheelbaseMgr.currentFfbPercent,
+                "wheelbaseAdapter": self.wheelbaseMgr.adapterName,
+                "mozaWheelConnected": self.joystick.deviceFound,
+                "mockF1Running": bool(self.mockSender and self.mockSender.isRunning),
+                "lastSummary": self.lastSummary,
+                "emergencyReason": self.emergencyReason,
+                "telemetry": {
+                    "isConnected": snap.isConnected if snap else False,
+                    "packetRateHz": round(snap.packetRateHz, 1) if snap else 0.0,
+                    "gLong": round(snap.gLong, 2) if snap else 0.0,
+                    "gLat": round(snap.gLat, 2) if snap else 0.0,
+                    "gVert": round(snap.gVert, 2) if snap else 0.0,
+                    "currentLapNum": snap.currentLapNum if snap else 0,
+                    "currentLapTimeMs": snap.currentLapTimeMs if snap else 0,
+                    "currentLapFormatted": formatMsToLapTime(snap.currentLapTimeMs if snap else None),
+                    "lastLapTimeMs": snap.lastLapTimeMs if snap else 0,
+                    "currentLapInvalid": snap.currentLapInvalid if snap else False,
+                    "resultStatus": snap.resultStatus if snap else 0,
+                    "gamePaused": snap.gamePaused if snap else False,
+                    "trackName": snap.trackName if snap else "",
+                },
+            }
