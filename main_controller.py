@@ -1,15 +1,15 @@
 """
-Main Modular Controller & GUI Control Center for the HEXADRIVE 6DoF Driving Simulator (HTBLuVA Salzburg).
+Main Modular Controller & Control Hub Launcher for the HEXADRIVE 6DoF Driving Simulator (HTBLuVA Salzburg).
 
-Running `python main_controller.py` directly opens the 4-Tab HEXADRIVE GUI Control Center
-alongside the FastAPI/WebSocket backend for mobile Check-in, Stand-TV, and Admin Control Center.
+Running `python main_controller.py` opens the central HEXADRIVE Control Hub (Launcher)
+alongside the FastAPI/WebSocket backend and allows opening the decoupled 4-Tab 6DoF Motion Studio.
 """
 
 import argparse
 import uvicorn
 from controller.config import DEFAULT_CONFIG_PATH
 from controller.games.f1_telemetry import F1TelemetryModule
-from controller.gui.app_window import SimulatorControlCenterApp
+from controller.gui.control_hub import HexaDriveControlHubApp
 from controller.kinematics import StewartKinematics
 from controller.profile_manager import ProfileManager
 from controller.serial_client import EspSerialClient
@@ -99,8 +99,8 @@ def main() -> None:
     if webServer is not None:
         webServer.startInBackground()
 
-    app = SimulatorControlCenterApp(profileManager=profileMgr, webServer=webServer)
-    app.run()
+    hub = HexaDriveControlHubApp(profileManager=profileMgr, webServer=webServer)
+    hub.run()
 
 
 if __name__ == "__main__":

@@ -4,8 +4,7 @@ import math
 import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
-from typing import Dict, List, Optional
-import webbrowser
+from typing import Dict, List, Optional, Union
 
 from controller.config import (
     MAX_HEAVE_CM,
@@ -19,12 +18,10 @@ from controller.config import (
     NEUTRAL_ANGLE_RAD,
 )
 from controller.games.f1_telemetry import F1TelemetryModule
-from controller.gui.ingame_overlay import InGameMiniOverlay
 from controller.gui.tooltip import HoverToolTip, createInfoBadge
 from controller.kinematics import PlatformPose, StewartKinematics
 from controller.profile_manager import ProfileManager
 from controller.serial_client import EspSerialClient
-from controller.web.server import HexaDriveWebServer
 
 
 class SimulatorControlCenterApp:
@@ -41,30 +38,27 @@ class SimulatorControlCenterApp:
     def __init__(
         self,
         profileManager: Optional[ProfileManager] = None,
-        webServer: Optional[HexaDriveWebServer] = None,
+        kinematics: Optional[StewartKinematics] = None,
+        serialClient: Optional[EspSerialClient] = None,
+        f1Module: Optional[F1TelemetryModule] = None,
     ):
         self._profileMgr = profileManager or ProfileManager()
-        self._kinematics = StewartKinematics(self._profileMgr.tuning)
-        self._serial     = EspSerialClient(
+        self._kinematics = kinematics or StewartKinematics(self._profileMgr.tuning)
+        self._serial     = serialClient or EspSerialClient(
             port=self._profileMgr.hardware.serialPort,
             baudRate=self._profileMgr.hardware.baudRate,
             allowDryRun=True,
         )
-        self._f1Module   = F1TelemetryModule(
+        self._f1Module   = f1Module or F1TelemetryModule(
             kinematics=self._kinematics,
             serialClient=self._serial,
             udpPort=self._profileMgr.hardware.f1UdpPort,
         )
 
-        self._webServer = webServer
-        if self._webServer is not None:
-            self._webServer.serialClient = self._serial
-            self._webServer.profileMgr   = self._profileMgr
-
-        self._root: Optional[tk.Tk] = None
-        self._miniOverlay: Optional[InGameMiniOverlay] = None
+        self._root: Optional[Union[tk.Tk, tk.Toplevel]] = None
+        self._isChildWindow: bool = False
+        self._updateLoopId: Optional[str] = None
         self._lastReconnectAttempt: float = 0.0
-        self._lastQueueRefresh: float = 0.0
         self._lastKnownLogCount: int = 0
 
         self._sineActive: bool = False
@@ -85,24 +79,66 @@ class SimulatorControlCenterApp:
         self._sensorBadges: List[tk.Label] = []
         self._dashMotorLabels: List[ttk.Label] = []
 
-        self._queueSummaryVar: Optional[tk.StringVar] = None
-        self._overlayToggleBtn: Optional[tk.Button] = None
+    @property
+    def isWindowOpen(self) -> bool:
+        """Returns True when the 6DoF Motion & Tuning window is open and valid."""
+        if self._root is None:
+            return False
+        try:
+            return bool(self._root.winfo_exists())
+        except tk.TclError:
+            return False
+
+    def openAsChildWindow(self, parentRoot: tk.Tk) -> tk.Toplevel:
+        """Opens or focuses the 4-Tab 6DoF Motion & Tuning Studio as a Toplevel child window."""
+        if self.isWindowOpen and isinstance(self._root, tk.Toplevel):
+            self._root.deiconify()
+            self._root.lift()
+            self._root.focus_force()
+            return self._root
+
+        win = tk.Toplevel(parentRoot)
+        self._isChildWindow = True
+        self._buildWindowContents(win)
+        self._syncRuntimeStateWithWidgets()
+        self._scheduleUiUpdate()
+        return win
 
     def run(self) -> None:
-        """Builds the Tkinter window, attempts initial serial connection, and starts the event loop."""
-        self._root = tk.Tk()
-        self._root.title("HEXADRIVE 6DoF Control Center - HTBLuVA")
-        self._root.geometry("1220x840")
-        self._root.minsize(1060, 760)
+        """Builds a standalone Tkinter window, connects serial, and starts the event loop."""
+        win = tk.Tk()
+        self._isChildWindow = False
+        self._buildWindowContents(win)
+        self._attemptInitialConnection()
+        self._scheduleUiUpdate()
+        win.mainloop()
+
+    def _buildWindowContents(self, win: Union[tk.Tk, tk.Toplevel]) -> None:
+        """Initializes window geometry, styles, header bar, and the 4-Tab SimTools layout."""
+        self._root = win
+        self._lastKnownLogCount = 0
+        self._resetWidgetCaches()
+        self._root.title("HEXADRIVE 6DoF Motion & Tuning Studio - HTBLuVA")
+        self._root.geometry("1220x820")
+        self._root.minsize(1060, 740)
 
         self._configureStyles()
         self._buildTopHeaderBar()
         self._buildMainNotebook()
-
-        self._attemptInitialConnection()
         self._root.protocol("WM_DELETE_WINDOW", self._onCloseWindow)
-        self._scheduleUiUpdate()
-        self._root.mainloop()
+
+    def _resetWidgetCaches(self) -> None:
+        """Clears cached widget references before creating a fresh window instance."""
+        self._tuningVars.clear()
+        self._invertVars.clear()
+        self._poseVars.clear()
+        self._singleMotorVars.clear()
+        self._singleMotorDegLabels.clear()
+        self._cmdAngleBars.clear()
+        self._cmdAngleLabels.clear()
+        self._actAngleLabels.clear()
+        self._sensorBadges.clear()
+        self._dashMotorLabels.clear()
 
     def _configureStyles(self) -> None:
         """Configures clean, high-contrast technical widget styles."""
@@ -364,8 +400,6 @@ class SimulatorControlCenterApp:
             lbl.grid(row=i // 3, column=i % 3, sticky="w", padx=4, pady=2)
             self._dashMotorLabels.append(lbl)
 
-        self._buildQueueIntegrationCard(parent)
-
         # Bottom Card: Quick Guide & Safety Info
         guideCard = ttk.LabelFrame(parent, text="Schnellstart-Ablauf & Sicherheits-Logik")
         guideCard.pack(fill="x", padx=8, pady=4)
@@ -378,98 +412,6 @@ class SimulatorControlCenterApp:
             "SICHERHEIT: Der physische Not-Aus (E-Stop auf GPIO 21) wird per Hardware-Interrupt überwacht und schaltet alle Motoren ohne Verzögerung sofort ab."
         )
         ttk.Label(guideCard, text=stepsText, justify="left").pack(anchor="w", padx=4, pady=4)
-
-    def _buildQueueIntegrationCard(self, parent: ttk.Frame) -> None:
-        """Builds the HEXADRIVE web control center, 2nd-monitor Stand-TV, and In-Game HUD panel."""
-        card = ttk.LabelFrame(
-            parent,
-            text="HEXADRIVE Messe-Warteschlange, Stand-TV & In-Game Overlay",
-        )
-        card.pack(fill="x", padx=8, pady=4)
-
-        initText = (
-            f"Wartend: 0 | Aktiv: — | Strecke: Red Bull Ring – Spielberg | Web: http://127.0.0.1:{self._webServer.port}"
-            if self._webServer is not None
-            else "Web-Server deaktiviert (--no-web)"
-        )
-        self._queueSummaryVar = tk.StringVar(value=initText)
-        ttk.Label(
-            card,
-            textvariable=self._queueSummaryVar,
-            style="MonoBold.TLabel",
-        ).pack(anchor="w", padx=4, pady=(2, 6))
-
-        btnRow = ttk.Frame(card)
-        btnRow.pack(fill="x", padx=4, pady=(0, 4))
-
-        webState = "normal" if self._webServer is not None else "disabled"
-
-        tk.Button(
-            btnRow,
-            text="Web Control Center öffnen (Admin)",
-            bg="#0284c7",
-            fg="#ffffff",
-            activebackground="#0369a1",
-            activeforeground="#ffffff",
-            font=("Segoe UI", 9, "bold"),
-            padx=10,
-            pady=4,
-            state=webState,
-            command=self._openWebControlCenter,
-        ).pack(side="left", padx=(0, 6))
-
-        tk.Button(
-            btnRow,
-            text="Stand-TV (2. Monitor) öffnen",
-            bg="#1e293b",
-            fg="#ffffff",
-            activebackground="#0f172a",
-            activeforeground="#ffffff",
-            font=("Segoe UI", 9, "bold"),
-            padx=10,
-            pady=4,
-            state=webState,
-            command=self._openTvDisplay,
-        ).pack(side="left", padx=6)
-
-        self._overlayToggleBtn = tk.Button(
-            btnRow,
-            text="In-Game Mini-Overlay Ein/Aus",
-            bg="#16a34a",
-            fg="#ffffff",
-            activebackground="#15803d",
-            activeforeground="#ffffff",
-            font=("Segoe UI", 9, "bold"),
-            padx=10,
-            pady=4,
-            state=webState,
-            command=self._toggleMiniOverlay,
-        )
-        self._overlayToggleBtn.pack(side="left", padx=6)
-
-    def _openWebControlCenter(self) -> None:
-        """Opens the pre-authenticated HEXADRIVE Web Control Center in the default browser."""
-        if self._webServer is not None:
-            webbrowser.open(self._webServer.getLocalControlCenterUrl())
-
-    def _openTvDisplay(self) -> None:
-        """Opens the 2nd-monitor fullscreen Stand-TV & Leaderboard view in the browser."""
-        if self._webServer is not None:
-            webbrowser.open(self._webServer.getLocalTvUrl())
-
-    def _toggleMiniOverlay(self) -> None:
-        """Shows or hides the borderless Always-on-Top In-Game Mini-Overlay HUD."""
-        if self._root is None or self._webServer is None:
-            return
-        if self._miniOverlay is None:
-            self._miniOverlay = InGameMiniOverlay(self._root, self._webServer)
-        visible = self._miniOverlay.toggle()
-        if self._overlayToggleBtn is not None:
-            self._overlayToggleBtn.configure(
-                text="In-Game Mini-Overlay: AN" if visible else "In-Game Mini-Overlay Ein/Aus",
-                bg="#d97706" if visible else "#16a34a",
-                activebackground="#b45309" if visible else "#15803d",
-            )
 
     # =========================================================================
     # TAB 2: SPIEL-TUNING & PROFILE
@@ -1464,57 +1406,37 @@ class SimulatorControlCenterApp:
 
     def _scheduleUiUpdate(self) -> None:
         """Runs the periodic 50 ms GUI update cycle."""
-        if self._root is None:
+        if not self.isWindowOpen or self._root is None:
             return
 
-        self._serial.pollIncoming()
-        self._handleAutoReconnect()
+        if not self._isChildWindow:
+            self._serial.pollIncoming()
+            self._handleAutoReconnect()
+
         self._updateSineGeneratorStep()
+        self._syncRuntimeStateWithWidgets()
         self._updateHeaderBadges()
         self._updateDashboardAndDebugMonitors()
         self._updateTerminalView()
-        self._refreshWebAndQueueUi()
 
-        self._root.after(self.UI_REFRESH_MS, self._scheduleUiUpdate)
+        self._updateLoopId = self._root.after(self.UI_REFRESH_MS, self._scheduleUiUpdate)
 
-    def _refreshWebAndQueueUi(self) -> None:
-        """Syncs ESP32 state broadcasts, external preset changes, and the In-Game Mini-Overlay."""
-        if self._webServer is None:
-            return
-
-        self._webServer.notifyHardwareStateIfChanged()
-
+    def _syncRuntimeStateWithWidgets(self) -> None:
+        """Keeps child-window controls synchronized with shared Hub/WebServer state changes."""
         if self._profileMgr.activePreset != self._presetVar.get():
             self._syncTuningWidgetsFromConfig()
 
-        now = time.time()
-        if (now - self._lastQueueRefresh) < 0.25:
-            return
-        self._lastQueueRefresh = now
-
-        publicState = self._webServer.db.getPublicState(self._webServer.getHardwareSnapshot())
-        waitingCnt  = int(publicState.get("queueCount", 0))
-        active      = publicState.get("activeDriver")
-        trackName   = publicState.get("settings", {}).get("activeTrack", "Red Bull Ring")
-
-        if active:
-            remSec = max(0, int(active.get("remainingSec", 0)))
-            activeTxt = f"#{active['ticketNumber']} {active['nickname']} ({remSec // 60:02d}:{remSec % 60:02d})"
-        else:
-            activeTxt = "—"
-
-        if self._queueSummaryVar is not None:
-            self._queueSummaryVar.set(
-                f"Wartend: {waitingCnt} | Aktiv: {activeTxt} | Strecke: {trackName} | Web: http://127.0.0.1:{self._webServer.port}"
+        if self._f1Module.isRunning:
+            self._f1ToggleBtn.configure(
+                text="F1 24 TELEMETRIE STOPPEN",
+                bg="#dc2626",
+                activebackground="#b91c1c",
             )
-
-        if self._miniOverlay is not None and self._miniOverlay.isVisible:
-            self._miniOverlay.refreshFromState(publicState)
-        elif self._overlayToggleBtn is not None and self._miniOverlay is not None:
-            self._overlayToggleBtn.configure(
-                text="In-Game Mini-Overlay Ein/Aus",
-                bg="#16a34a",
-                activebackground="#15803d",
+        else:
+            self._f1ToggleBtn.configure(
+                text="F1 24 TELEMETRIE STARTEN",
+                bg="#0284c7",
+                activebackground="#0369a1",
             )
 
     def _handleAutoReconnect(self) -> None:
@@ -1679,17 +1601,25 @@ class SimulatorControlCenterApp:
         self._terminalText.configure(state="disabled")
 
     def _onCloseWindow(self) -> None:
-        """Cleanly stops background threads, web server, overlay, and serial connection."""
+        """Closes only this window in child mode, or stops hardware threads when standalone."""
         self._sineActive = False
-        if self._f1Module.isRunning:
-            self._f1Module.stopBackground()
-        if self._miniOverlay is not None:
-            self._miniOverlay.destroy()
-            self._miniOverlay = None
-        if self._webServer is not None:
-            self._webServer.stop()
+        if self._updateLoopId is not None and self._root is not None:
+            try:
+                self._root.after_cancel(self._updateLoopId)
+            except tk.TclError:
+                pass
+            self._updateLoopId = None
+
         self._profileMgr.saveConfig()
-        self._serial.close()
+        if not self._isChildWindow:
+            if self._f1Module.isRunning:
+                self._f1Module.stopBackground()
+            self._serial.close()
+
         if self._root is not None:
-            self._root.destroy()
+            try:
+                self._root.destroy()
+            except tk.TclError:
+                pass
             self._root = None
+        self._resetWidgetCaches()
