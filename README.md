@@ -100,3 +100,20 @@ Alle Anleitungen und technischen Details befinden sich im Ordner [`docs/`](docs/
 * [Benutzeranleitung Desktop-App](docs/03_Benutzeranleitung_App.md)
 * [Entwickler- & Änderungshinweise](docs/04_Entwickler_Aenderungshinweise.md)
 * [HEXADRIVE Messe- & Warteschlangensystem (Modul 1)](docs/05_Messe_Queue_System_HEXADRIVE.md)
+* [Messe-Setup & Bedienungsanleitung](docs/06_Messe_Setup_und_Bedienungsanleitung.md)
+
+---
+
+## Automatisierte Tests & Security-Suite (`pytest`)
+
+Die Test-Suite in `tests/` prüft das Check-in-UI-Backend, die Rechtstext-Seiten (`/legal/*`), dynamische Wartezeiten, Self-Service-Funktionen, Admin-PIN-Authentifizierung inkl. Brute-Force-Sperre (`429`), XSS-/Injection-Filter, DSGVO-Anonymisierung sowie Control-Hub- und Hardware-Schnittstellen vollständig isoliert gegen temporäre Test-Datenbanken.
+
+### Ausführung
+
+```powershell
+# Einmalig (falls pytest noch nicht installiert ist)
+python -m pip install pytest
+
+# Vollständige Test-Suite ausführen
+python -m pytest tests/ -v
+```

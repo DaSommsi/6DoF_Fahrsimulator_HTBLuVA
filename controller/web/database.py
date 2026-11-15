@@ -10,6 +10,7 @@ import hmac
 import io
 import json
 import os
+import re
 import secrets
 import sqlite3
 import threading
@@ -403,8 +404,11 @@ class QueueDatabaseManager:
 
     @staticmethod
     def _sanitizeNickname(rawName: str) -> str:
-        """Validates nickname length and checks against basic profanity rules."""
-        cleaned = " ".join(rawName.strip().split())
+        """Validates nickname length, strips HTML/script tags, and checks profanity rules."""
+        withoutScripts = re.sub(r"(?is)<script.*?>.*?</script>", "", rawName or "")
+        withoutTags = re.sub(r"<[^>]*>", "", withoutScripts)
+        cleaned = re.sub(r"[<>\"'`\\;]", "", withoutTags)
+        cleaned = " ".join(cleaned.strip().split())
         if len(cleaned) < 2 or len(cleaned) > 20:
             raise QueueError("Der Nickname muss zwischen 2 und 20 Zeichen lang sein.", 400)
 

@@ -48,7 +48,7 @@ class OperatingMode(str, Enum):
 class CheckinRequest(BaseModel):
     """Visitor check-in payload submitted from mobile QR check-in page."""
 
-    nickname: str = Field(..., min_length=2, max_length=24)
+    nickname: str = Field(default="", max_length=200)
     email: str = ""
     phone: str = ""
     experiencePreset: str = "Standard"
@@ -84,7 +84,7 @@ class CompleteSessionRequest(BaseModel):
 class VipInsertRequest(BaseModel):
     """Admin request to insert a VIP guest directly to the top of the waiting list."""
 
-    nickname: str = Field(..., min_length=2, max_length=24)
+    nickname: str = Field(default="", max_length=200)
     experiencePreset: str = "Standard"
     phone: str = ""
     email: str = ""
