@@ -70,6 +70,7 @@ def buildF1LapDataPacket(
     pitStatus: int = 0,
     sector1Ms: int = 0,
     sector2Ms: int = 0,
+    lapDistance: float = 0.0,
     sessionTime: float = 0.0,
     playerCarIndex: int = 0,
     packetFormat: int = 2024,
@@ -93,10 +94,12 @@ def buildF1LapDataPacket(
     struct.pack_into("<HBHB", buf, carOffset + 8, s1MsPart, s1Min, s2MsPart, s2Min)
 
     if packetFormat == 2023:
+        struct.pack_into("<f", buf, carOffset + 18, float(lapDistance))
         struct.pack_into("<BB", buf, carOffset + 31, int(currentLapNum), int(pitStatus))
         struct.pack_into("<B", buf, carOffset + 35, 1 if currentLapInvalid else 0)
         struct.pack_into("<BB", buf, carOffset + 42, int(driverStatus), int(resultStatus))
     else:
+        struct.pack_into("<f", buf, carOffset + 20, float(lapDistance))
         struct.pack_into("<BB", buf, carOffset + 33, int(currentLapNum), int(pitStatus))
         struct.pack_into("<B", buf, carOffset + 37, 1 if currentLapInvalid else 0)
         struct.pack_into("<BB", buf, carOffset + 44, int(driverStatus), int(resultStatus))
@@ -274,9 +277,16 @@ class F1MockUdpSender:
                     revPct     = int(35 + 65 * ((speedPhase * 6.4) % 1.0))
                     drsActive  = 1 if speedKmh > 270 else 0
 
-                lapFrac = lapElapsed / self._lapDurationSec
-                s1Ms    = 22410 if lapFrac >= 0.33 else 0
-                s2Ms    = 26180 if lapFrac >= 0.66 else 0
+                lapIdx      = max(0, (self.currentLapNum - 1) % len(simulatedLapsMs))
+                targetLapMs = simulatedLapsMs[lapIdx]
+                lapFrac     = max(0.0, min(1.0, lapElapsed / self._lapDurationSec))
+                lapDistM    = lapFrac * 4318.0
+                curLapMs    = 0 if (self.isPaused or self.forceDnf) else max(
+                    0,
+                    int(lapFrac * targetLapMs + 160.0 * math.sin(simTime * 1.4)),
+                )
+                s1Ms        = 22410 if lapFrac >= 0.33 else 0
+                s2Ms        = 26180 if lapFrac >= 0.66 else 0
 
                 motionPkt = buildF1MotionPacket(
                     gLat=gLat,
@@ -295,11 +305,12 @@ class F1MockUdpSender:
                 lapPkt = buildF1LapDataPacket(
                     currentLapNum=self.currentLapNum,
                     lastLapTimeMs=self.lastLapMs,
-                    currentLapTimeMs=int(lapElapsed * 1000),
+                    currentLapTimeMs=curLapMs,
                     currentLapInvalid=self.forceInvalid,
                     resultStatus=7 if self.forceDnf else 2,
                     sector1Ms=s1Ms,
                     sector2Ms=s2Ms,
+                    lapDistance=lapDistM,
                     sessionTime=simTime,
                 )
                 telemPkt = buildF1CarTelemetryPacket(

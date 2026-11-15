@@ -10,6 +10,15 @@ import time
 import tkinter as tk
 from typing import Any, Dict, List, Optional, Tuple
 
+from ctypes import wintypes as wt
+
+try:
+    import numpy as np
+    HAS_NUMPY = True
+except ImportError:  # pragma: no cover - optional fast-path acceleration
+    np = None  # type: ignore[assignment]
+    HAS_NUMPY = False
+
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageTk
 
 from controller.input_macros import WindowsJoystickReader
@@ -24,9 +33,22 @@ CHROMA_BG  = "#010203"
 CHROMA_RGB = (1, 2, 3)
 MODAL_BG   = "#070b12"
 
-GWL_EXSTYLE            = -20
-WS_EX_LAYERED          = 0x00080000
-WS_EX_TRANSPARENT      = 0x00000020
+GWL_EXSTYLE              = -20
+WS_EX_TOPMOST            = 0x00000008
+WS_EX_TRANSPARENT        = 0x00000020
+WS_EX_LAYERED            = 0x00080000
+WS_EX_NOACTIVATE         = 0x08000000
+SWP_NOSIZE               = 0x0001
+SWP_NOMOVE               = 0x0002
+SWP_NOACTIVATE           = 0x0010
+SWP_FRAMECHANGED         = 0x0020
+SWP_SHOWWINDOW           = 0x0040
+ULW_ALPHA                = 0x00000002
+AC_SRC_OVER              = 0x00
+AC_SRC_ALPHA             = 0x01
+DIB_RGB_COLORS           = 0
+BI_RGB                   = 0
+VK_LBUTTON               = 0x01
 MONITOR_DEFAULTTOPRIMARY = 1
 
 PRESET_UI_SPECS: List[Dict[str, Any]] = [
@@ -92,6 +114,244 @@ class _MonitorInfo(ctypes.Structure):
         ("rcWork", _Rect),
         ("dwFlags", ctypes.c_ulong),
     ]
+
+
+class _Size(ctypes.Structure):
+    _fields_ = [("cx", ctypes.c_long), ("cy", ctypes.c_long)]
+
+
+class _BlendFunction(ctypes.Structure):
+    _fields_ = [
+        ("BlendOp", ctypes.c_ubyte),
+        ("BlendFlags", ctypes.c_ubyte),
+        ("SourceConstantAlpha", ctypes.c_ubyte),
+        ("AlphaFormat", ctypes.c_ubyte),
+    ]
+
+
+class _BitmapInfoHeader(ctypes.Structure):
+    _fields_ = [
+        ("biSize", ctypes.c_uint32),
+        ("biWidth", ctypes.c_int32),
+        ("biHeight", ctypes.c_int32),
+        ("biPlanes", ctypes.c_uint16),
+        ("biBitCount", ctypes.c_uint16),
+        ("biCompression", ctypes.c_uint32),
+        ("biSizeImage", ctypes.c_uint32),
+        ("biXPelsPerMeter", ctypes.c_int32),
+        ("biYPelsPerMeter", ctypes.c_int32),
+        ("biClrUsed", ctypes.c_uint32),
+        ("biClrImportant", ctypes.c_uint32),
+    ]
+
+
+def _configureWin32GdiPrototypes() -> Tuple[Any, Any]:
+    """Configures 64-bit safe ctypes signatures for Win32 layered-window GDI calls."""
+    user32 = ctypes.windll.user32
+    gdi32 = ctypes.windll.gdi32
+
+    user32.GetParent.argtypes = [wt.HWND]
+    user32.GetParent.restype = wt.HWND
+    user32.GetDC.argtypes = [wt.HWND]
+    user32.GetDC.restype = wt.HDC
+    user32.ReleaseDC.argtypes = [wt.HWND, wt.HDC]
+    user32.ReleaseDC.restype = ctypes.c_int
+    user32.GetWindowLongW.argtypes = [wt.HWND, ctypes.c_int]
+    user32.GetWindowLongW.restype = ctypes.c_long
+    user32.SetWindowLongW.argtypes = [wt.HWND, ctypes.c_int, ctypes.c_long]
+    user32.SetWindowLongW.restype = ctypes.c_long
+    user32.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+    user32.SetWindowPos.restype = wt.BOOL
+    user32.GetForegroundWindow.argtypes = []
+    user32.GetForegroundWindow.restype = wt.HWND
+    user32.GetCursorPos.argtypes = [ctypes.POINTER(_Point)]
+    user32.GetCursorPos.restype = wt.BOOL
+    user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+    user32.GetAsyncKeyState.restype = ctypes.c_short
+    user32.UpdateLayeredWindow.argtypes = [
+        wt.HWND,
+        wt.HDC,
+        ctypes.POINTER(_Point),
+        ctypes.POINTER(_Size),
+        wt.HDC,
+        ctypes.POINTER(_Point),
+        wt.COLORREF,
+        ctypes.POINTER(_BlendFunction),
+        wt.DWORD,
+    ]
+    user32.UpdateLayeredWindow.restype = wt.BOOL
+
+    gdi32.CreateCompatibleDC.argtypes = [wt.HDC]
+    gdi32.CreateCompatibleDC.restype = wt.HDC
+    gdi32.DeleteDC.argtypes = [wt.HDC]
+    gdi32.DeleteDC.restype = wt.BOOL
+    gdi32.SelectObject.argtypes = [wt.HDC, wt.HGDIOBJ]
+    gdi32.SelectObject.restype = wt.HGDIOBJ
+    gdi32.DeleteObject.argtypes = [wt.HGDIOBJ]
+    gdi32.DeleteObject.restype = wt.BOOL
+    gdi32.CreateDIBSection.argtypes = [
+        wt.HDC,
+        ctypes.c_void_p,
+        ctypes.c_uint,
+        ctypes.POINTER(ctypes.c_void_p),
+        wt.HANDLE,
+        wt.DWORD,
+    ]
+    gdi32.CreateDIBSection.restype = wt.HBITMAP
+    return user32, gdi32
+
+
+class _Win32LayeredSurface:
+    """Persistent 32-bit top-down premultiplied BGRa DIB surface for UpdateLayeredWindow."""
+
+    def __init__(self, hwnd: int):
+        self._hwnd = int(hwnd)
+        self._user32, self._gdi32 = _configureWin32GdiPrototypes()
+        self._memDc: Optional[int] = None
+        self._hBitmap: Optional[int] = None
+        self._oldObj: Optional[int] = None
+        self._bitsPtr = ctypes.c_void_p()
+        self._npView: Any = None
+        self._size: Tuple[int, int] = (0, 0)
+
+    def _ensureSurface(self, w: int, h: int) -> bool:
+        if w <= 0 or h <= 0:
+            return False
+        if self._size == (w, h) and self._memDc and self._hBitmap and self._bitsPtr.value:
+            return True
+
+        self._releaseBitmap()
+        if not self._memDc:
+            screenDc = self._user32.GetDC(None)
+            try:
+                self._memDc = self._gdi32.CreateCompatibleDC(screenDc)
+            finally:
+                self._user32.ReleaseDC(None, screenDc)
+        if not self._memDc:
+            return False
+
+        bmi = _BitmapInfoHeader()
+        bmi.biSize = ctypes.sizeof(_BitmapInfoHeader)
+        bmi.biWidth = w
+        bmi.biHeight = -h  # Negative height creates a top-down DIB matching Pillow row order.
+        bmi.biPlanes = 1
+        bmi.biBitCount = 32
+        bmi.biCompression = BI_RGB
+
+        bits = ctypes.c_void_p()
+        hBmp = self._gdi32.CreateDIBSection(
+            self._memDc,
+            ctypes.byref(bmi),
+            DIB_RGB_COLORS,
+            ctypes.byref(bits),
+            None,
+            0,
+        )
+        if not hBmp or not bits.value:
+            return False
+
+        self._hBitmap = hBmp
+        self._bitsPtr = bits
+        self._oldObj = self._gdi32.SelectObject(self._memDc, hBmp)
+        self._size = (w, h)
+
+        if HAS_NUMPY:
+            rawBuf = (ctypes.c_ubyte * (w * h * 4)).from_address(int(bits.value))
+            self._npView = np.frombuffer(rawBuf, dtype=np.uint8).reshape((h, w, 4))
+        else:
+            self._npView = None
+        return True
+
+    def presentFullFrame(self, x: int, y: int, w: int, h: int, rgbaImg: Image.Image) -> bool:
+        """Uploads a full-screen Pillow RGBA frame via true per-pixel alpha ULW_ALPHA."""
+        if not self._ensureSurface(w, h):
+            return False
+
+        frame = rgbaImg if rgbaImg.size == (w, h) else rgbaImg.resize((w, h), Image.Resampling.BILINEAR)
+        premul = frame.convert("RGBa").tobytes("raw", "BGRa")
+        ctypes.memmove(self._bitsPtr, premul, len(premul))
+        return self._commitLayeredWindow(x, y, w, h)
+
+    def presentHudPods(
+        self, x: int, y: int, w: int, h: int, pods: List[Tuple[int, int, Image.Image]]
+    ) -> bool:
+        """Blits floating RGBA pods into a zeroed premultiplied surface over transparent background."""
+        if not self._ensureSurface(w, h):
+            return False
+
+        if self._npView is not None:
+            ctypes.memset(self._bitsPtr, 0, w * h * 4)
+            for px, py, podRgba in pods:
+                pw, ph = podRgba.size
+                dx1 = max(0, int(px))
+                dy1 = max(0, int(py))
+                dx2 = min(w, int(px) + pw)
+                dy2 = min(h, int(py) + ph)
+                if dx1 >= dx2 or dy1 >= dy2:
+                    continue
+                podArr = np.frombuffer(
+                    podRgba.convert("RGBa").tobytes("raw", "BGRa"), dtype=np.uint8
+                ).reshape((ph, pw, 4))
+                self._npView[dy1:dy2, dx1:dx2] = podArr[dy1 - int(py) : dy2 - int(py), dx1 - int(px) : dx2 - int(px)]
+        else:
+            canvas = Image.new("RGBa", (w, h), (0, 0, 0, 0))
+            for px, py, podRgba in pods:
+                canvas.paste(podRgba.convert("RGBa"), (int(px), int(py)))
+            raw = canvas.tobytes("raw", "BGRa")
+            ctypes.memmove(self._bitsPtr, raw, len(raw))
+
+        return self._commitLayeredWindow(x, y, w, h)
+
+    def _commitLayeredWindow(self, x: int, y: int, w: int, h: int) -> bool:
+        blend = _BlendFunction(AC_SRC_OVER, 0, 255, AC_SRC_ALPHA)
+        dstPt = _Point(int(x), int(y))
+        srcPt = _Point(0, 0)
+        sz = _Size(int(w), int(h))
+
+        screenDc = self._user32.GetDC(None)
+        try:
+            ok = bool(
+                self._user32.UpdateLayeredWindow(
+                    wt.HWND(self._hwnd),
+                    screenDc,
+                    ctypes.byref(dstPt),
+                    ctypes.byref(sz),
+                    self._memDc,
+                    ctypes.byref(srcPt),
+                    0,
+                    ctypes.byref(blend),
+                    ULW_ALPHA,
+                )
+            )
+            return ok
+        finally:
+            self._user32.ReleaseDC(None, screenDc)
+
+    def _releaseBitmap(self) -> None:
+        self._npView = None
+        if self._memDc and self._oldObj:
+            try:
+                self._gdi32.SelectObject(self._memDc, self._oldObj)
+            except Exception:
+                pass
+            self._oldObj = None
+        if self._hBitmap:
+            try:
+                self._gdi32.DeleteObject(self._hBitmap)
+            except Exception:
+                pass
+            self._hBitmap = None
+        self._bitsPtr = ctypes.c_void_p()
+        self._size = (0, 0)
+
+    def destroy(self) -> None:
+        self._releaseBitmap()
+        if self._memDc:
+            try:
+                self._gdi32.DeleteDC(self._memDc)
+            except Exception:
+                pass
+            self._memDc = None
 
 
 def enablePerMonitorDpiAwareness() -> None:
@@ -199,8 +459,20 @@ class OverlayArtworkRenderer:
         if baseImagePath is None:
             repoRoot = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
             baseImagePath = os.path.join(repoRoot, "images", "Base_Screen.png")
-        self._baseImagePath   = baseImagePath
+        self._baseImagePath = baseImagePath
         self._backdropCache: Dict[Tuple[int, int, int], Image.Image] = {}
+        self._welcomeBaseCache: Dict[Tuple[Any, ...], Image.Image] = {}
+        self._welcomeCardCache: Dict[Tuple[Any, ...], Tuple[Image.Image, int]] = {}
+        self._briefingStaticCache: Dict[Tuple[int, int], Image.Image] = {}
+        self._endStaticCache: Dict[Tuple[Any, ...], Image.Image] = {}
+        self._hudTemplateCache: Dict[Tuple[Any, ...], Image.Image] = {}
+
+    @staticmethod
+    def _cacheSet(cache: Dict[Any, Any], key: Any, value: Any, maxEntries: int = 16) -> None:
+        """Inserts a bounded cache entry to keep Pillow surface memory stable across drivers."""
+        if len(cache) >= maxEntries:
+            cache.pop(next(iter(cache)), None)
+        cache[key] = value
 
     def _getScaleAndOrigin(self, w: int, h: int) -> Tuple[float, float, float]:
         scale = min(w / float(REF_WIDTH), h / float(REF_HEIGHT))
@@ -265,17 +537,29 @@ class OverlayArtworkRenderer:
         strokeWidth: int = 5,
         blurRadius: int = 12,
     ) -> Image.Image:
-        """Composites a soft Gaussian-blurred neon border glow around a rounded rectangle."""
-        glow = Image.new("RGBA", base.size, (0, 0, 0, 0))
-        gd = ImageDraw.Draw(glow)
-        gd.rounded_rectangle(
-            box,
+        """Composites a local Gaussian-blurred neon border glow around a rounded rectangle."""
+        radBlur = max(1, int(blurRadius))
+        strokeW = max(2, int(strokeWidth))
+        pad = radBlur * 3 + strokeW
+        px1 = max(0, int(math.floor(box[0])) - pad)
+        py1 = max(0, int(math.floor(box[1])) - pad)
+        px2 = min(base.width, int(math.ceil(box[2])) + pad)
+        py2 = min(base.height, int(math.ceil(box[3])) + pad)
+        if px2 <= px1 or py2 <= py1:
+            return base
+
+        # Blur only the tight local bounding box so 1920x1080 frames avoid full-screen Gaussian passes.
+        glow = Image.new("RGBA", (px2 - px1, py2 - py1), (0, 0, 0, 0))
+        localBox = (box[0] - px1, box[1] - py1, box[2] - px1, box[3] - py1)
+        ImageDraw.Draw(glow).rounded_rectangle(
+            localBox,
             radius=max(2, int(radius)),
             outline=colorRgb + (alpha,),
-            width=max(2, int(strokeWidth)),
+            width=strokeW,
         )
-        glow = glow.filter(ImageFilter.GaussianBlur(radius=max(1, int(blurRadius))))
-        return Image.alpha_composite(base, glow)
+        glow = glow.filter(ImageFilter.GaussianBlur(radius=radBlur))
+        base.alpha_composite(glow, (px1, py1))
+        return base
 
     @staticmethod
     def _drawTextGlow(
@@ -289,14 +573,32 @@ class OverlayArtworkRenderer:
         blurRadius: int = 6,
         glowAlpha: int = 140,
     ) -> Image.Image:
-        """Draws sharp text accompanied by a soft ambient neon glow halo."""
-        glow = Image.new("RGBA", base.size, (0, 0, 0, 0))
-        gd = ImageDraw.Draw(glow)
-        gd.text(pos, text, font=font, fill=glowRgb + (glowAlpha,), anchor=anchor)
-        glow = glow.filter(ImageFilter.GaussianBlur(radius=max(1, int(blurRadius))))
-        out = Image.alpha_composite(base, glow)
-        ImageDraw.Draw(out).text(pos, text, font=font, fill=fillRgba, anchor=anchor)
-        return out
+        """Draws sharp text accompanied by a local-patch neon glow halo."""
+        if not text:
+            return base
+
+        radBlur = max(1, int(blurRadius))
+        pad = radBlur * 3 + 6
+        probe = ImageDraw.Draw(base)
+        try:
+            tb = probe.textbbox(pos, text, font=font, anchor=anchor)
+        except Exception:
+            tb = (0, 0, base.width, base.height)
+
+        px1 = max(0, int(math.floor(tb[0])) - pad)
+        py1 = max(0, int(math.floor(tb[1])) - pad)
+        px2 = min(base.width, int(math.ceil(tb[2])) + pad)
+        py2 = min(base.height, int(math.ceil(tb[3])) + pad)
+
+        if px2 > px1 and py2 > py1:
+            glow = Image.new("RGBA", (px2 - px1, py2 - py1), (0, 0, 0, 0))
+            localPos = (pos[0] - px1, pos[1] - py1)
+            ImageDraw.Draw(glow).text(localPos, text, font=font, fill=glowRgb + (glowAlpha,), anchor=anchor)
+            glow = glow.filter(ImageFilter.GaussianBlur(radius=radBlur))
+            base.alpha_composite(glow, (px1, py1))
+
+        ImageDraw.Draw(base).text(pos, text, font=font, fill=fillRgba, anchor=anchor)
+        return base
 
     # =========================================================================
     # WELCOME SCREEN (Welcome_Select_Screen.jpg)
@@ -330,17 +632,34 @@ class OverlayArtworkRenderer:
         confirmRect = (int(ox + 340 * s), int(oy + 986 * s), int(ox + 1580 * s), int(oy + 1076 * s))
         return cards, fernerRect, confirmRect
 
-    def renderWelcomeScreen(
-        self, w: int, h: int, publicState: Dict[str, Any], engineSnap: Dict[str, Any]
-    ) -> Image.Image:
-        """Renders Screen 1 (Welcome + Sanft/Standard/Racer cards) matching Welcome_Select_Screen.jpg."""
+    @staticmethod
+    def _alphaCompositeClipped(canvas: Image.Image, sprite: Image.Image, px: int, py: int) -> None:
+        """Composites a sprite onto canvas while clamping negative or overflowing coordinates safely."""
+        sw, sh = sprite.size
+        cw, ch = canvas.size
+        if px >= cw or py >= ch or px + sw <= 0 or py + sh <= 0:
+            return
+        sx = max(0, -px)
+        sy = max(0, -py)
+        dx = max(0, px)
+        dy = max(0, py)
+        wClip = min(sw - sx, cw - dx)
+        hClip = min(sh - sy, ch - dy)
+        if wClip <= 0 or hClip <= 0:
+            return
+        if sx == 0 and sy == 0 and wClip == sw and hClip == sh:
+            canvas.alpha_composite(sprite, (dx, dy))
+        else:
+            canvas.alpha_composite(sprite, (dx, dy), (sx, sy, sx + wClip, sy + hClip))
+
+    def _getWelcomeBasePlate(self, w: int, h: int, nick: str, showFerner: bool) -> Image.Image:
+        """Builds and caches the static Welcome screen frame independent of highlighted card."""
+        key = (w, h, nick, showFerner)
+        if key in self._welcomeBaseCache:
+            return self._welcomeBaseCache[key].copy()
+
         s, ox, oy = self._getScaleAndOrigin(w, h)
         canvas = self._getBackdrop(w, h, darknessAlpha=168)
-
-        driver     = engineSnap.get("driver") or {}
-        nick       = str(driver.get("nickname") or "MAX M.").upper()
-        activeName = str(engineSnap.get("selectedPreset") or "Standard")
-        showFerner = (activeName == "Ferner Modus")
 
         # 1. Top header: HEXADRIVE // 6DoF SIMULATOR
         self._drawSplitHeader(canvas, w * 0.5, oy + 52 * s, "HEXADRIVE", "// 6DoF SIMULATOR", 24 * s, (203, 213, 225))
@@ -352,12 +671,8 @@ class OverlayArtworkRenderer:
         d.text((w * 0.5, oy + 206 * s), f"WILLKOMMEN, {nick}", font=titleFont, fill=(255, 255, 255, 255), anchor="mm")
         d.text((w * 0.5, oy + 280 * s), "WÄHLE DEIN FAHRERLEBNIS", font=subFont, fill=(168, 178, 194, 245), anchor="mm")
 
-        # 3. Preset glass cards row
-        cards, fernerRect, _ = self.computeWelcomeCardRects(w, h, showFerner)
-        for spec, rect in cards:
-            canvas = self._drawWelcomeCard(canvas, rect, spec, spec["name"] == activeName, s)
-
-        # Subtle hidden corner trigger for Ferner Modus
+        # 3. Subtle hidden corner trigger for Ferner Modus
+        _, fernerRect, _ = self.computeWelcomeCardRects(w, h, showFerner)
         if fernerRect is not None:
             fd = ImageDraw.Draw(canvas)
             fd.rounded_rectangle(fernerRect, radius=max(4, int(8 * s)), fill=(12, 18, 28, 170), outline=(51, 65, 85, 130), width=1)
@@ -369,13 +684,11 @@ class OverlayArtworkRenderer:
                 anchor="mm",
             )
 
-        # 4. Bottom hairline divider & control hint bar (alpha-composited so canvas stays opaque)
+        # 4. Bottom hairline divider & control hint bar
         divY = int(oy + 994 * s)
-        footerLayer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-        fd = ImageDraw.Draw(footerLayer)
-        fd.rectangle([0, divY, w, h], fill=(7, 11, 18, 188))
-        fd.line([(0, divY), (w, divY)], fill=(255, 255, 255, 42), width=max(1, int(s)))
-        canvas = Image.alpha_composite(canvas, footerLayer)
+        footerLayer = Image.new("RGBA", (w, max(1, h - divY)), (7, 11, 18, 188))
+        ImageDraw.Draw(footerLayer).line([(0, 0), (w, 0)], fill=(255, 255, 255, 42), width=max(1, int(s)))
+        canvas.alpha_composite(footerLayer, (0, divY))
 
         self._drawFooterSegments(
             canvas,
@@ -393,49 +706,52 @@ class OverlayArtworkRenderer:
             ],
             fontSize=21 * s,
         )
-        return canvas
+        self._cacheSet(self._welcomeBaseCache, key, canvas, maxEntries=12)
+        return canvas.copy()
 
-    def _drawWelcomeCard(
-        self,
-        canvas: Image.Image,
-        rect: Tuple[int, int, int, int],
-        spec: Dict[str, Any],
-        isSelected: bool,
-        s: float,
-    ) -> Image.Image:
-        """Draws a single frosted-glass preset card with top ambient aura & AKTIV notch."""
-        x1, y1, x2, y2 = rect
-        rad    = max(6, int(14 * s))
+    def _getWelcomeCardSprite(
+        self, spec: Dict[str, Any], cardW: int, cardH: int, isSelected: bool, s: float
+    ) -> Tuple[Image.Image, int]:
+        """Pre-renders and caches a single frosted preset card sprite with glow & AKTIV pill."""
+        key = (spec["name"], cardW, cardH, isSelected, round(s, 4))
+        if key in self._welcomeCardCache:
+            return self._welcomeCardCache[key]
+
+        margin = max(24, int(round(56 * s)))
+        sw = cardW + 2 * margin
+        sh = cardH + 2 * margin
+        rad = max(6, int(14 * s))
         accent = spec["accent"]
-
-        if isSelected:
-            canvas = self._addGlowRect(canvas, rect, rad, accent, alpha=165, strokeWidth=max(4, int(10 * s)), blurRadius=max(4, int(16 * s)))
-
-        # Translucent frosted fill + subtle upper edge aura inside card
-        layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-        ld = ImageDraw.Draw(layer)
-        fillCol = (10, 32, 46, 168) if isSelected else (14, 21, 32, 138)
-        ld.rounded_rectangle(rect, radius=rad, fill=fillCol)
-
-        # Soft top radial highlight clipped visually along top inner half
-        aura = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-        ad = ImageDraw.Draw(aura)
+        rect = (margin, margin, margin + cardW, margin + cardH)
+        x1, y1, x2, y2 = rect
         cx = (x1 + x2) * 0.5
-        ad.ellipse([x1 + 30 * s, y1 - 36 * s, x2 - 30 * s, y1 + 88 * s], fill=accent + (72 if isSelected else 42,))
+
+        sprite = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+        if isSelected:
+            sprite = self._addGlowRect(
+                sprite, rect, rad, accent, alpha=165, strokeWidth=max(4, int(10 * s)), blurRadius=max(4, int(16 * s))
+            )
+
+        # Render frosted glass fill + top radial aura inside local card sprite bounds.
+        cardLayer = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+        fillCol = (10, 32, 46, 168) if isSelected else (14, 21, 32, 138)
+        ImageDraw.Draw(cardLayer).rounded_rectangle(rect, radius=rad, fill=fillCol)
+
+        aura = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+        ImageDraw.Draw(aura).ellipse(
+            [x1 + 30 * s, y1 - 36 * s, x2 - 30 * s, y1 + 88 * s],
+            fill=accent + (72 if isSelected else 42,),
+        )
         aura = aura.filter(ImageFilter.GaussianBlur(radius=max(3, int(22 * s))))
+        cardLayer.alpha_composite(aura)
 
-        mask = Image.new("L", canvas.size, 0)
+        mask = Image.new("L", (sw, sh), 0)
         ImageDraw.Draw(mask).rounded_rectangle(rect, radius=rad, fill=255)
-        cardLayer = Image.alpha_composite(layer, aura)
-        clipped   = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-        clipped.paste(cardLayer, (0, 0), mask)
-        canvas = Image.alpha_composite(canvas, clipped)
+        sprite.paste(cardLayer, (0, 0), mask)
 
-        # Card outline + colored top accent strip
-        d = ImageDraw.Draw(canvas)
+        d = ImageDraw.Draw(sprite)
         if isSelected:
             d.rounded_rectangle(rect, radius=rad, outline=accent + (255,), width=max(2, int(4 * s)))
-            # Top-center trapezoid notch
             nw = 98 * s
             nh = 8 * s
             d.polygon(
@@ -447,7 +763,6 @@ class OverlayArtworkRenderer:
                 ],
                 fill=accent + (255,),
             )
-            # Bottom-center glowing AKTIV chamfered pill
             bw, bh = 114 * s, 30 * s
             by1, by2 = y2 - bh * 0.5, y2 + bh * 0.5
             d.polygon(
@@ -465,24 +780,61 @@ class OverlayArtworkRenderer:
             d.rounded_rectangle(rect, radius=rad, outline=(120, 134, 152, 130), width=max(1, int(2 * s)))
             d.line([(x1 + rad, y1 + 1), (x2 - rad, y1 + 1)], fill=accent + (185,), width=max(1, int(2 * s)))
 
-        # Crisp centered title and subtitle
         cy = (y1 + y2) * 0.5
         d.text((cx, cy - 16 * s), spec["short"], font=loadOverlayFont(44 * s, "Bold"), fill=(255, 255, 255, 255), anchor="mm")
         d.text((cx, cy + 36 * s), spec["subtitle"], font=loadOverlayFont(23 * s, "SemiBold"), fill=spec["subColor"] + (245,), anchor="mm")
+
+        res = (sprite, margin)
+        self._cacheSet(self._welcomeCardCache, key, res, maxEntries=24)
+        return res
+
+    def renderWelcomeScreen(
+        self, w: int, h: int, publicState: Dict[str, Any], engineSnap: Dict[str, Any]
+    ) -> Image.Image:
+        """Renders Screen 1 (Welcome + Sanft/Standard/Racer cards) via cached card sprites."""
+        s, _, _ = self._getScaleAndOrigin(w, h)
+        driver = engineSnap.get("driver") or {}
+        nick = str(driver.get("nickname") or "MAX M.").upper()
+        activeName = str(engineSnap.get("selectedPreset") or "Standard")
+        showFerner = (activeName == "Ferner Modus")
+
+        canvas = self._getWelcomeBasePlate(w, h, nick, showFerner)
+        cards, _, _ = self.computeWelcomeCardRects(w, h, showFerner)
+        for spec, rect in cards:
+            sprite, margin = self._getWelcomeCardSprite(
+                spec, rect[2] - rect[0], rect[3] - rect[1], spec["name"] == activeName, s
+            )
+            self._alphaCompositeClipped(canvas, sprite, rect[0] - margin, rect[1] - margin)
+        return canvas
+
+    def _drawWelcomeCard(
+        self,
+        canvas: Image.Image,
+        rect: Tuple[int, int, int, int],
+        spec: Dict[str, Any],
+        isSelected: bool,
+        s: float,
+    ) -> Image.Image:
+        """Draws a single frosted-glass preset card using the cached card sprite."""
+        sprite, margin = self._getWelcomeCardSprite(
+            spec, max(10, rect[2] - rect[0]), max(10, rect[3] - rect[1]), isSelected, s
+        )
+        self._alphaCompositeClipped(canvas, sprite, rect[0] - margin, rect[1] - margin)
         return canvas
 
     # =========================================================================
     # BRIEFING SCREEN (Anweisungen_Screen.jpg)
     # =========================================================================
 
-    def renderBriefingScreen(
-        self, w: int, h: int, publicState: Dict[str, Any], engineSnap: Dict[str, Any]
-    ) -> Image.Image:
-        """Renders Screen 2 (Pedals, Automatic, Red E-Stop Stripe) matching Anweisungen_Screen.jpg."""
+    def _getBriefingStaticPlate(self, w: int, h: int) -> Image.Image:
+        """Pre-renders and caches the static Briefing screen plate without dynamic footer/spinner."""
+        key = (w, h)
+        if key in self._briefingStaticCache:
+            return self._briefingStaticCache[key].copy()
+
         s, ox, oy = self._getScaleAndOrigin(w, h)
         canvas = self._getBackdrop(w, h, darknessAlpha=184)
 
-        # 1. Header with red '//' glow & Hero Title
         canvas = self._drawHeaderRedSlash(
             canvas, w * 0.5, oy + 102 * s, "HEXADRIVE", " // ", "FAHRZEUG-EINWEISUNG", 25 * s
         )
@@ -494,7 +846,6 @@ class OverlayArtworkRenderer:
             anchor="mm",
         )
 
-        # 2. Three equal frosted instruction cards
         cardW = 450.0 * s
         gap   = 28.0 * s
         startX = ox + (REF_WIDTH * s - (3 * cardW + 2 * gap)) * 0.5
@@ -510,11 +861,18 @@ class OverlayArtworkRenderer:
             rect = (int(x1), int(cy1), int(x1 + cardW), int(cy2))
             canvas = self._drawBriefingCard(canvas, rect, item, s)
 
-        # 3. Full-width 45-degree red/black hazard stripe band + glowing red E-Stop banner
         hazY1, hazY2 = int(oy + 674 * s), int(oy + 836 * s)
         canvas = self._drawHazardStripAndEstopBox(canvas, w, hazY1, hazY2, ox, s)
+        self._cacheSet(self._briefingStaticCache, key, canvas, maxEntries=6)
+        return canvas.copy()
 
-        # 4. Bottom countdown + circular spinner + hardware status hint
+    def renderBriefingScreen(
+        self, w: int, h: int, publicState: Dict[str, Any], engineSnap: Dict[str, Any]
+    ) -> Image.Image:
+        """Renders Screen 2 (Pedals, Automatic, Red E-Stop Stripe) matching Anweisungen_Screen.jpg."""
+        s, _, oy = self._getScaleAndOrigin(w, h)
+        canvas = self._getBriefingStaticPlate(w, h)
+
         remSec = max(0, int(math.ceil(float(engineSnap.get("briefingRemainingSec", 8.0)))))
         totSec = max(1.0, float(engineSnap.get("briefingTotalSec", 8.0)))
         frac   = max(0.0, min(1.0, float(engineSnap.get("briefingRemainingSec", 0.0)) / totSec))
@@ -531,7 +889,6 @@ class OverlayArtworkRenderer:
             ],
             fontSize=29 * s,
         )
-        # Circular progress spinner right beside footer text
         d = ImageDraw.Draw(canvas)
         scx = w * 0.5 + 372 * s
         scy = oy + 1018 * s
@@ -559,13 +916,15 @@ class OverlayArtworkRenderer:
     ) -> Image.Image:
         """Draws one frosted instruction card with a glowing vector pedal or automatic icon."""
         x1, y1, x2, y2 = rect
+        cw, ch = max(1, x2 - x1), max(1, y2 - y1)
         rad = max(6, int(14 * s))
         cx  = (x1 + x2) * 0.5
 
-        layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-        ld = ImageDraw.Draw(layer)
-        ld.rounded_rectangle(rect, radius=rad, fill=(18, 25, 36, 172), outline=(148, 163, 184, 92), width=max(1, int(2 * s)))
-        canvas = Image.alpha_composite(canvas, layer)
+        cardFill = Image.new("RGBA", (cw + 2, ch + 2), (0, 0, 0, 0))
+        ImageDraw.Draw(cardFill).rounded_rectangle(
+            (0, 0, cw, ch), radius=rad, fill=(18, 25, 36, 172), outline=(148, 163, 184, 92), width=max(1, int(2 * s))
+        )
+        canvas.alpha_composite(cardFill, (x1, y1))
 
         iconCy = y1 + 102 * s
         if item["kind"] in ("gas", "brake"):
@@ -582,29 +941,34 @@ class OverlayArtworkRenderer:
     def _drawPedalBootIcon(
         canvas: Image.Image, cx: float, cy: float, colorRgb: Tuple[int, int, int], s: float
     ) -> Image.Image:
-        """Draws the tilted glowing neon racing-shoe on pedal icon matching Anweisungen_Screen.jpg."""
-        glowLayer  = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-        sharpLayer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        """Draws the tilted glowing neon racing-shoe on pedal icon inside a compact local patch."""
+        halfW, halfH = max(48, int(96 * s)), max(48, int(96 * s))
+        px1 = int(round(cx)) - halfW
+        py1 = int(round(cy)) - halfH
+        lx, ly = cx - px1, cy - py1
+        patchSize = (halfW * 2, halfH * 2)
 
-        # Horizontal pedal ground bar + sleek rounded-sole racing shoe silhouette
-        bar = [(cx - 58 * s, cy + 44 * s), (cx + 26 * s, cy + 44 * s)]
+        glowLayer  = Image.new("RGBA", patchSize, (0, 0, 0, 0))
+        sharpLayer = Image.new("RGBA", patchSize, (0, 0, 0, 0))
+
+        bar = [(lx - 58 * s, ly + 44 * s), (lx + 26 * s, ly + 44 * s)]
         shoe = [
-            (cx - 52 * s, cy - 10 * s),
-            (cx - 56 * s, cy + 2 * s),
-            (cx - 34 * s, cy + 26 * s),
-            (cx - 12 * s, cy + 32 * s),
-            (cx + 6 * s, cy + 26 * s),
-            (cx + 22 * s, cy + 8 * s),
-            (cx + 38 * s, cy - 22 * s),
-            (cx + 16 * s, cy - 42 * s),
-            (cx + 2 * s, cy - 20 * s),
-            (cx - 18 * s, cy - 8 * s),
-            (cx - 42 * s, cy - 14 * s),
+            (lx - 52 * s, ly - 10 * s),
+            (lx - 56 * s, ly + 2 * s),
+            (lx - 34 * s, ly + 26 * s),
+            (lx - 12 * s, ly + 32 * s),
+            (lx + 6 * s, ly + 26 * s),
+            (lx + 22 * s, ly + 8 * s),
+            (lx + 38 * s, ly - 22 * s),
+            (lx + 16 * s, ly - 42 * s),
+            (lx + 2 * s, ly - 20 * s),
+            (lx - 18 * s, ly - 8 * s),
+            (lx - 42 * s, ly - 14 * s),
         ]
         laces = [
-            ((cx - 10 * s, cy - 6 * s), (cx - 2 * s, cy + 4 * s)),
-            ((cx + 2 * s, cy - 14 * s), (cx + 10 * s, cy - 4 * s)),
-            ((cx + 12 * s, cy - 24 * s), (cx + 20 * s, cy - 14 * s)),
+            ((lx - 10 * s, ly - 6 * s), (lx - 2 * s, ly + 4 * s)),
+            ((lx + 2 * s, ly - 14 * s), (lx + 10 * s, ly - 4 * s)),
+            ((lx + 12 * s, ly - 24 * s), (lx + 20 * s, ly - 14 * s)),
         ]
 
         for layer, widthAdd, alpha in ((glowLayer, 6, 175), (sharpLayer, 0, 255)):
@@ -617,15 +981,22 @@ class OverlayArtworkRenderer:
                 ld.line([p1, p2], fill=col, width=max(1, int((2.5 + widthAdd * 0.5) * s)))
 
         glowLayer = glowLayer.filter(ImageFilter.GaussianBlur(radius=max(2, int(10 * s))))
-        out = Image.alpha_composite(canvas, glowLayer)
-        return Image.alpha_composite(out, sharpLayer)
+        OverlayArtworkRenderer._alphaCompositeClipped(canvas, glowLayer, px1, py1)
+        OverlayArtworkRenderer._alphaCompositeClipped(canvas, sharpLayer, px1, py1)
+        return canvas
 
     @staticmethod
     def _drawAutomaticIcon(
         canvas: Image.Image, cx: float, cy: float, cyanRgb: Tuple[int, int, int], s: float
     ) -> Image.Image:
-        """Draws dual silver gears on the left + glowing cyan D-arc on the right."""
-        base = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        """Draws dual silver gears on the left + glowing cyan D-arc on the right via local patches."""
+        halfW, halfH = max(56, int(112 * s)), max(56, int(96 * s))
+        px1 = int(round(cx)) - halfW
+        py1 = int(round(cy)) - halfH
+        lx, ly = cx - px1, cy - py1
+        patchSize = (halfW * 2, halfH * 2)
+
+        base = Image.new("RGBA", patchSize, (0, 0, 0, 0))
         bd = ImageDraw.Draw(base)
 
         def _gear(gx: float, gy: float, rOut: float, teeth: int) -> None:
@@ -640,13 +1011,12 @@ class OverlayArtworkRenderer:
             bd.polygon(pts, fill=(44, 52, 66, 210), outline=(148, 163, 184, 210), width=max(1, int(2 * s)))
             bd.ellipse([gx - rOut * 0.36, gy - rOut * 0.36, gx + rOut * 0.36, gy + rOut * 0.36], fill=(18, 25, 36, 255), outline=(148, 163, 184, 190), width=max(1, int(2 * s)))
 
-        _gear(cx - 26 * s, cy - 22 * s, 22 * s, 8)
-        _gear(cx - 28 * s, cy + 20 * s, 26 * s, 8)
+        _gear(lx - 26 * s, ly - 22 * s, 22 * s, 8)
+        _gear(lx - 28 * s, ly + 20 * s, 26 * s, 8)
 
-        # Glowing cyan semicircular right ring + bold 'D'
-        glow = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-        sharp = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-        rcx, rcy = cx + 6 * s, cy
+        glow = Image.new("RGBA", patchSize, (0, 0, 0, 0))
+        sharp = Image.new("RGBA", patchSize, (0, 0, 0, 0))
+        rcx, rcy = lx + 6 * s, ly
         rRing = 48 * s
         arcBox = [rcx - rRing, rcy - rRing, rcx + rRing, rcy + rRing]
         dFont = loadOverlayFont(58 * s, "Bold")
@@ -657,9 +1027,10 @@ class OverlayArtworkRenderer:
             td.text((rcx + 22 * s, rcy), "D", font=dFont, fill=cyanRgb + (alpha,), anchor="mm")
 
         glow = glow.filter(ImageFilter.GaussianBlur(radius=max(2, int(8 * s))))
-        out = Image.alpha_composite(canvas, base)
-        out = Image.alpha_composite(out, glow)
-        return Image.alpha_composite(out, sharp)
+        OverlayArtworkRenderer._alphaCompositeClipped(canvas, base, px1, py1)
+        OverlayArtworkRenderer._alphaCompositeClipped(canvas, glow, px1, py1)
+        OverlayArtworkRenderer._alphaCompositeClipped(canvas, sharp, px1, py1)
+        return canvas
 
     def _drawHazardStripAndEstopBox(
         self, canvas: Image.Image, w: int, y1: int, y2: int, ox: float, s: float
@@ -677,19 +1048,19 @@ class OverlayArtworkRenderer:
             )
         canvas.alpha_composite(band, (0, y1))
 
-        # Centered dark crimson warning container
         bx1 = int(ox + 272 * s)
         bx2 = int(ox + 1648 * s)
         box = (bx1, y1, bx2, y2)
         rad = max(6, int(14 * s))
         canvas = self._addGlowRect(canvas, box, rad, (239, 68, 68), alpha=185, strokeWidth=max(4, int(12 * s)), blurRadius=max(4, int(15 * s)))
 
-        boxFill = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-        bfd = ImageDraw.Draw(boxFill)
-        bfd.rounded_rectangle(box, radius=rad, fill=(38, 8, 12, 235), outline=(248, 70, 70, 255), width=max(2, int(3 * s)))
-        canvas = Image.alpha_composite(canvas, boxFill)
+        bw, bh = max(1, bx2 - bx1), max(1, y2 - y1)
+        boxFill = Image.new("RGBA", (bw + 2, bh + 2), (0, 0, 0, 0))
+        ImageDraw.Draw(boxFill).rounded_rectangle(
+            (0, 0, bw, bh), radius=rad, fill=(38, 8, 12, 235), outline=(248, 70, 70, 255), width=max(2, int(3 * s))
+        )
+        canvas.alpha_composite(boxFill, (bx1, y1))
 
-        # Left 3D metallic red E-Stop push button
         btnCx = bx1 + 112 * s
         btnCy = (y1 + y2) * 0.5
         d = ImageDraw.Draw(canvas)
@@ -709,7 +1080,6 @@ class OverlayArtworkRenderer:
             width=max(2, int(4 * s)),
         )
 
-        # Multi-line formatted warning typography
         tx = bx1 + 206 * s
         canvas = self._drawTextGlow(
             canvas,
@@ -748,13 +1118,16 @@ class OverlayArtworkRenderer:
     # SESSION END SCREEN (Abschluss_Screen.jpg)
     # =========================================================================
 
-    def renderEndScreen(self, w: int, h: int, engineSnap: Dict[str, Any]) -> Image.Image:
-        """Renders Screen 4 (Rank, Hero Best Lap, Mode, Safe Exit) matching Abschluss_Screen.jpg."""
+    def _getEndStaticPlate(
+        self, w: int, h: int, nick: str, rankVal: str, bestStr: str, shortPreset: str
+    ) -> Image.Image:
+        """Pre-renders and caches the Session End frame excluding the per-second countdown note."""
+        key = (w, h, nick, rankVal, bestStr, shortPreset)
+        if key in self._endStaticCache:
+            return self._endStaticCache[key].copy()
+
         s, ox, oy = self._getScaleAndOrigin(w, h)
         canvas = self._getBackdrop(w, h, darknessAlpha=176)
-        summary = engineSnap.get("lastSummary") or {}
-        driver  = engineSnap.get("driver") or {}
-        nick    = str(summary.get("nickname") or driver.get("nickname") or "FAHRER").upper()
 
         # 1. Top-left header: HEXADRIVE // SESSION BEENDET
         canvas = self._drawInlineSegments(
@@ -769,7 +1142,7 @@ class OverlayArtworkRenderer:
             fontSize=24 * s,
         )
 
-        # 2. Tilted Checkered Flag icon + Hero Headline
+        # 2. Tilted Checkered Flag icon + Hero Headline (keep flag on Abschluss_Screen!)
         self._drawCheckeredFlag(canvas, ox + 114 * s, oy + 144 * s, s)
         ImageDraw.Draw(canvas).text(
             (ox + 236 * s, oy + 188 * s),
@@ -780,30 +1153,52 @@ class OverlayArtworkRenderer:
         )
 
         # 3. Three Summary Stat Cards
-        # Left Card: Daily Rank
         leftRect = (int(ox + 196 * s), int(oy + 436 * s), int(ox + 564 * s), int(oy + 612 * s))
+        canvas = self._drawResultSideCard(canvas, leftRect, "TAGES-RANG:", rankVal, 54 * s, s)
+
+        midRect = (int(ox + 602 * s), int(oy + 394 * s), int(ox + 1318 * s), int(oy + 644 * s))
+        canvas = self._drawResultHeroCard(canvas, midRect, bestStr, s)
+
+        rightRect = (int(ox + 1356 * s), int(oy + 436 * s), int(ox + 1724 * s), int(oy + 612 * s))
+        canvas = self._drawResultSideCard(canvas, rightRect, "MODUS:", shortPreset, 44 * s, s)
+
+        # 4. Bottom full-width static exit banner bar
+        barRect = (int(ox + 96 * s), int(oy + 886 * s), int(ox + 1824 * s), int(oy + 960 * s))
+        canvas = self._drawStaticEndBannerBar(canvas, barRect, s)
+        self._cacheSet(self._endStaticCache, key, canvas, maxEntries=12)
+        return canvas.copy()
+
+    def renderEndScreen(self, w: int, h: int, engineSnap: Dict[str, Any]) -> Image.Image:
+        """Renders Screen 4 (Rank, Hero Best Lap, Mode, Safe Exit) matching Abschluss_Screen.jpg."""
+        s, ox, oy = self._getScaleAndOrigin(w, h)
+        summary = engineSnap.get("lastSummary") or {}
+        driver  = engineSnap.get("driver") or {}
+        nick    = str(summary.get("nickname") or driver.get("nickname") or "FAHRER").upper()
+
         if summary.get("dailyRank"):
             rankVal = f"#{summary['dailyRank']} / {summary.get('dailyTotal', 1)}"
         elif summary.get("bestLapMs"):
             rankVal = "OFF-TRACK"
         else:
             rankVal = "-- / --"
-        canvas = self._drawResultSideCard(canvas, leftRect, "TAGES-RANG:", rankVal, 54 * s, s)
 
-        # Center Hero Card: DEINE BESTZEIT with carbon lines & red glowing top bar
-        midRect = (int(ox + 602 * s), int(oy + 394 * s), int(ox + 1318 * s), int(oy + 644 * s))
-        bestStr = str(summary.get("bestLapFormatted") or "--:--.---")
-        canvas  = self._drawResultHeroCard(canvas, midRect, bestStr, s)
-
-        # Right Card: Mode
-        rightRect = (int(ox + 1356 * s), int(oy + 436 * s), int(ox + 1724 * s), int(oy + 612 * s))
-        rawPreset = str(summary.get("preset") or engineSnap.get("selectedPreset") or "Standard")
+        bestStr     = str(summary.get("bestLapFormatted") or "--:--.---")
+        rawPreset   = str(summary.get("preset") or engineSnap.get("selectedPreset") or "Standard")
         shortPreset = _PRESET_LOOKUP.get(rawPreset, {}).get("short") or rawPreset.upper()
-        canvas = self._drawResultSideCard(canvas, rightRect, "MODUS:", shortPreset, 44 * s, s)
 
-        # 4. Bottom full-width exit banner with red/white angled stripe
-        barRect = (int(ox + 96 * s), int(oy + 886 * s), int(ox + 1824 * s), int(oy + 960 * s))
-        canvas = self._drawEndExitBanner(canvas, barRect, engineSnap, s)
+        canvas = self._getEndStaticPlate(w, h, nick, rankVal, bestStr, shortPreset)
+
+        x2, y2 = int(ox + 1824 * s), int(oy + 960 * s)
+        remSec = max(0, int(math.ceil(float(engineSnap.get("endScreenRemainingSec", 0.0)))))
+        autoCycle = bool(engineSnap.get("autoCycleEnabled", True))
+        note = f"Nächster Fahrer in {remSec}s" if autoCycle else "Auto-Zyklus pausiert"
+        ImageDraw.Draw(canvas).text(
+            (x2 - 12 * s, y2 + 34 * s),
+            note,
+            font=loadOverlayFont(18 * s, "SemiBold"),
+            fill=(148, 163, 184, 210),
+            anchor="rm",
+        )
         return canvas
 
     def _drawResultSideCard(
@@ -816,11 +1211,13 @@ class OverlayArtworkRenderer:
         s: float,
     ) -> Image.Image:
         x1, y1, x2, y2 = rect
+        cw, ch = max(1, x2 - x1), max(1, y2 - y1)
         rad = max(6, int(12 * s))
-        layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-        ld = ImageDraw.Draw(layer)
-        ld.rounded_rectangle(rect, radius=rad, fill=(14, 21, 33, 188), outline=(120, 136, 158, 125), width=max(1, int(2 * s)))
-        canvas = Image.alpha_composite(canvas, layer)
+        layer = Image.new("RGBA", (cw + 2, ch + 2), (0, 0, 0, 0))
+        ImageDraw.Draw(layer).rounded_rectangle(
+            (0, 0, cw, ch), radius=rad, fill=(14, 21, 33, 188), outline=(120, 136, 158, 125), width=max(1, int(2 * s))
+        )
+        canvas.alpha_composite(layer, (x1, y1))
 
         d = ImageDraw.Draw(canvas)
         cx = (x1 + x2) * 0.5
@@ -832,23 +1229,26 @@ class OverlayArtworkRenderer:
         self, canvas: Image.Image, rect: Tuple[int, int, int, int], bestLapStr: str, s: float
     ) -> Image.Image:
         x1, y1, x2, y2 = rect
+        cw, ch = max(1, x2 - x1), max(1, y2 - y1)
         rad = max(6, int(14 * s))
         cx  = (x1 + x2) * 0.5
 
-        layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        layer = Image.new("RGBA", (cw + 2, ch + 2), (0, 0, 0, 0))
         ld = ImageDraw.Draw(layer)
-        ld.rounded_rectangle(rect, radius=rad, fill=(13, 19, 30, 218), outline=(148, 163, 184, 115), width=max(1, int(2 * s)))
-        # Subtle carbon horizontal scanlines inside center card
-        for sy in range(y1 + 6, y2 - 4, max(3, int(4 * s))):
-            ld.line([(x1 + 4, sy), (x2 - 4, sy)], fill=(255, 255, 255, 7), width=1)
-        canvas = Image.alpha_composite(canvas, layer)
+        ld.rounded_rectangle((0, 0, cw, ch), radius=rad, fill=(13, 19, 30, 218), outline=(148, 163, 184, 115), width=max(1, int(2 * s)))
+        for sy in range(6, ch - 4, max(3, int(4 * s))):
+            ld.line([(4, sy), (cw - 4, sy)], fill=(255, 255, 255, 7), width=1)
+        canvas.alpha_composite(layer, (x1, y1))
 
-        # Glowing crimson top border + downward trapezoid notch
-        glow = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-        gd = ImageDraw.Draw(glow)
-        gd.line([(x1 + rad, y1 + 1), (x2 - rad, y1 + 1)], fill=(239, 68, 68, 235), width=max(4, int(10 * s)))
-        glow = glow.filter(ImageFilter.GaussianBlur(radius=max(2, int(10 * s))))
-        canvas = Image.alpha_composite(canvas, glow)
+        # Local patch crimson glow strip above hero top edge
+        blurRad = max(2, int(10 * s))
+        pad = blurRad * 3 + 8
+        gw = cw + 2 * pad
+        gh = pad * 2
+        glow = Image.new("RGBA", (gw, gh), (0, 0, 0, 0))
+        ImageDraw.Draw(glow).line([(pad + rad, pad), (pad + cw - rad, pad)], fill=(239, 68, 68, 235), width=max(4, int(10 * s)))
+        glow = glow.filter(ImageFilter.GaussianBlur(radius=blurRad))
+        self._alphaCompositeClipped(canvas, glow, x1 - pad, y1 + 1 - pad)
 
         d = ImageDraw.Draw(canvas)
         d.line([(x1 + rad, y1 + 2), (x2 - rad, y1 + 2)], fill=(248, 70, 70, 255), width=max(2, int(4 * s)))
@@ -870,32 +1270,34 @@ class OverlayArtworkRenderer:
         )
         return canvas
 
-    def _drawEndExitBanner(
-        self, canvas: Image.Image, rect: Tuple[int, int, int, int], engineSnap: Dict[str, Any], s: float
+    def _drawStaticEndBannerBar(
+        self, canvas: Image.Image, rect: Tuple[int, int, int, int], s: float
     ) -> Image.Image:
+        """Draws the exit instruction banner container & diagonal ribbon clipped inside bar bounds."""
         x1, y1, x2, y2 = rect
+        bw, bh = max(1, x2 - x1), max(1, y2 - y1)
         rad = max(6, int(14 * s))
-        layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-        ld = ImageDraw.Draw(layer)
-        ld.rounded_rectangle(rect, radius=rad, fill=(14, 21, 33, 200), outline=(148, 163, 184, 115), width=max(1, int(2 * s)))
 
-        # Angled red/white left accent ribbon (alpha-composited, never overwriting banner fill)
-        stripe = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        layer = Image.new("RGBA", (bw + 2, bh + 2), (0, 0, 0, 0))
+        ImageDraw.Draw(layer).rounded_rectangle(
+            (0, 0, bw, bh), radius=rad, fill=(14, 21, 33, 200), outline=(148, 163, 184, 115), width=max(1, int(2 * s))
+        )
+
+        stripe = Image.new("RGBA", (bw + 2, bh + 2), (0, 0, 0, 0))
         sd = ImageDraw.Draw(stripe)
-        sd.polygon([(x1, y1), (x1 + 22 * s, y1), (x1 + 14 * s, y2), (x1, y2)], fill=(220, 38, 38, 255))
-        sd.polygon([(x1 + 18 * s, y1), (x1 + 32 * s, y1), (x1 + 22 * s, y2), (x1 + 10 * s, y2)], fill=(248, 250, 252, 245))
-        mask = Image.new("L", canvas.size, 0)
-        ImageDraw.Draw(mask).rounded_rectangle(rect, radius=rad, fill=255)
-        clippedStripe = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        sd.polygon([(0, 0), (22 * s, 0), (14 * s, bh), (0, bh)], fill=(220, 38, 38, 255))
+        sd.polygon([(18 * s, 0), (32 * s, 0), (22 * s, bh), (10 * s, bh)], fill=(248, 250, 252, 245))
+        mask = Image.new("L", (bw + 2, bh + 2), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, bw, bh), radius=rad, fill=255)
+        clippedStripe = Image.new("RGBA", (bw + 2, bh + 2), (0, 0, 0, 0))
         clippedStripe.paste(stripe, (0, 0), mask)
-        layer = Image.alpha_composite(layer, clippedStripe)
-        canvas = Image.alpha_composite(canvas, layer)
+        layer.alpha_composite(clippedStripe)
+        canvas.alpha_composite(layer, (x1, y1))
 
-        cy = (y1 + y2) * 0.5
         self._drawFooterSegments(
             canvas,
             (x1 + x2) * 0.5,
-            cy,
+            (y1 + y2) * 0.5,
             [
                 ("BITTE ", (226, 232, 240)),
                 ("VORSICHTIG AUSSTEIGEN", (255, 255, 255)),
@@ -904,14 +1306,16 @@ class OverlayArtworkRenderer:
             ],
             fontSize=26 * s,
         )
+        return canvas
 
+    def _drawEndExitBanner(
+        self, canvas: Image.Image, rect: Tuple[int, int, int, int], engineSnap: Dict[str, Any], s: float
+    ) -> Image.Image:
+        canvas = self._drawStaticEndBannerBar(canvas, rect, s)
+        _, y1, x2, y2 = rect
         remSec = max(0, int(math.ceil(float(engineSnap.get("endScreenRemainingSec", 0.0)))))
         autoCycle = bool(engineSnap.get("autoCycleEnabled", True))
-        note = (
-            f"Nächster Fahrer in {remSec}s"
-            if autoCycle
-            else "Auto-Zyklus pausiert"
-        )
+        note = f"Nächster Fahrer in {remSec}s" if autoCycle else "Auto-Zyklus pausiert"
         ImageDraw.Draw(canvas).text(
             (x2 - 12 * s, y2 + 34 * s),
             note,
@@ -981,23 +1385,38 @@ class OverlayArtworkRenderer:
     # RACING 5-ZONE HUD PODS (Racing_Screen.jpg)
     # =========================================================================
 
+    def _getHudTemplate(self, key: Tuple[Any, ...], pw: int, ph: int, builderFn: Any) -> Image.Image:
+        """Caches static HUD pod plates (glass containers, dividers, static labels) across frames."""
+        if key in self._hudTemplateCache:
+            return self._hudTemplateCache[key].copy()
+        plate = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
+        plate = builderFn(plate)
+        self._cacheSet(self._hudTemplateCache, key, plate, maxEntries=16)
+        return plate.copy()
+
     def renderHudPods(
         self, w: int, h: int, publicState: Dict[str, Any], engineSnap: Dict[str, Any]
     ) -> List[Tuple[int, int, Image.Image]]:
-        """Renders the 5 transparent HUD pods sized & positioned 1:1 like Racing_Screen.jpg."""
+        """Renders enabled transparent HUD pods sized & positioned 1:1 like Racing_Screen.jpg."""
         s, ox, oy = self._getScaleAndOrigin(w, h)
-        tel    = engineSnap.get("telemetry") or {}
-        hw     = publicState.get("hardware", {})
-        board  = publicState.get("leaderboard") or []
-        driver = engineSnap.get("driver")
-        phase  = str(engineSnap.get("phase") or "IDLE")
+        tel      = engineSnap.get("telemetry") or {}
+        hw       = publicState.get("hardware", {})
+        board    = publicState.get("leaderboard") or []
+        settings = publicState.get("settings") or {}
+        driver   = engineSnap.get("driver")
+        phase    = str(engineSnap.get("phase") or "IDLE")
 
         pods: List[Tuple[int, int, Image.Image]] = []
-        pods.append((int(ox + 72 * s), int(oy + 72 * s), self._renderPodTopLeftBest(s, engineSnap, board)))
-        pods.append((int(ox + 402 * s), int(oy + 84 * s), self._renderPodTopCenterTiming(s, engineSnap, tel, driver, phase)))
-        pods.append((int(ox + 1602 * s), int(oy + 72 * s), self._renderPodTopRightHexa(s, engineSnap, tel, hw)))
-        pods.append((int(ox + 72 * s), int(oy + 236 * s), self._renderPodLeftSectorsAndG(s, tel)))
-        pods.append((int(ox + 1510 * s), int(oy + 226 * s), self._renderPodRightTelemetryCluster(s, tel)))
+        if bool(settings.get("hudShowBestRecord", True)):
+            pods.append((int(ox + 72 * s), int(oy + 72 * s), self._renderPodTopLeftBest(s, engineSnap, board)))
+        if bool(settings.get("hudShowCenterTiming", True)):
+            pods.append((int(ox + 402 * s), int(oy + 84 * s), self._renderPodTopCenterTiming(s, engineSnap, tel, driver, phase, settings)))
+        if bool(settings.get("hudShowHexaStatus", True)):
+            pods.append((int(ox + 1602 * s), int(oy + 72 * s), self._renderPodTopRightHexa(s, engineSnap, tel, hw)))
+        if bool(settings.get("hudShowLeftSectorsG", True)):
+            pods.append((int(ox + 72 * s), int(oy + 236 * s), self._renderPodLeftSectorsAndG(s, tel)))
+        if bool(settings.get("hudShowRightTelemetry", True)):
+            pods.append((int(ox + 1510 * s), int(oy + 226 * s), self._renderPodRightTelemetryCluster(s, tel)))
         return pods
 
     def renderFullScreenFrame(
@@ -1017,25 +1436,34 @@ class OverlayArtworkRenderer:
 
         bg = self._getBackdrop(w, h, darknessAlpha=25)
         for px, py, podRgba in self.renderHudPods(w, h, publicState, engineSnap):
-            bg.alpha_composite(podRgba, (max(0, px), max(0, py)))
+            self._alphaCompositeClipped(bg, podRgba, px, py)
         return bg
 
     def _renderPodTopLeftBest(
         self, s: float, engineSnap: Dict[str, Any], board: List[Dict[str, Any]]
     ) -> Image.Image:
         pw, ph = max(80, int(224 * s)), max(36, int(88 * s))
-        img = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
-        d = ImageDraw.Draw(img)
-        d.rounded_rectangle([4, 4, pw - 5, ph - 5], radius=max(6, int(18 * s)), fill=(15, 20, 30, 224), outline=(92, 106, 128, 195), width=max(1, int(2 * s)))
-
-        bestStr = str(engineSnap.get("bestValidLapFormatted") or "--:--.---")
-        recStr  = str(board[0].get("lapTimeFormatted") or "--:--.---") if board else "--:--.---"
         lblFont = loadOverlayFont(18 * s, "Regular")
         valFont = loadOverlayFont(22 * s, "Bold")
 
-        d.text((20 * s, ph * 0.34), "BEST", font=lblFont, fill=(176, 188, 206, 235), anchor="lm")
+        def _buildPlate(plate: Image.Image) -> Image.Image:
+            pd = ImageDraw.Draw(plate)
+            pd.rounded_rectangle(
+                [4, 4, pw - 5, ph - 5],
+                radius=max(6, int(18 * s)),
+                fill=(12, 17, 26, 188),
+                outline=(92, 106, 128, 195),
+                width=max(1, int(2 * s)),
+            )
+            pd.text((20 * s, ph * 0.34), "BEST", font=lblFont, fill=(176, 188, 206, 235), anchor="lm")
+            pd.text((20 * s, ph * 0.69), "RECORD", font=lblFont, fill=(176, 188, 206, 235), anchor="lm")
+            return plate
+
+        img = self._getHudTemplate(("top_left", pw, ph), pw, ph, _buildPlate)
+        bestStr = str(engineSnap.get("bestValidLapFormatted") or "--:--.---")
+        recStr  = str(board[0].get("lapTimeFormatted") or "--:--.---") if board else "--:--.---"
+        d = ImageDraw.Draw(img)
         d.text((pw - 20 * s, ph * 0.34), bestStr, font=valFont, fill=(255, 255, 255, 255), anchor="rm")
-        d.text((20 * s, ph * 0.69), "RECORD", font=lblFont, fill=(176, 188, 206, 235), anchor="lm")
         d.text((pw - 20 * s, ph * 0.69), recStr, font=valFont, fill=(255, 255, 255, 255), anchor="rm")
         return img
 
@@ -1046,55 +1474,88 @@ class OverlayArtworkRenderer:
         tel: Dict[str, Any],
         driver: Optional[Dict[str, Any]],
         phase: str,
+        settings: Optional[Dict[str, Any]] = None,
     ) -> Image.Image:
         pw, ph = max(320, int(1116 * s)), max(48, int(124 * s))
         pad = int(10 * s)
         box = (pad, pad, pw - pad, ph - pad)
         rad = max(8, int(18 * s))
+        div1X = box[0] + 332 * s
+        div2X = box[0] + 942 * s
 
-        img = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
-        # Red top glow line matching Racing_Screen.jpg
-        glow = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
-        ImageDraw.Draw(glow).line([(box[0] + rad, box[1]), (box[2] - rad, box[1])], fill=(239, 68, 68, 235), width=max(4, int(10 * s)))
-        glow = glow.filter(ImageFilter.GaussianBlur(radius=max(2, int(7 * s))))
-        img = Image.alpha_composite(img, glow)
+        def _buildPlate(plate: Image.Image) -> Image.Image:
+            glowBlur = max(2, int(7 * s))
+            glowH = min(ph, pad + glowBlur * 4 + 8)
+            glow = Image.new("RGBA", (pw, glowH), (0, 0, 0, 0))
+            ImageDraw.Draw(glow).line(
+                [(box[0] + rad, pad), (box[2] - rad, pad)], fill=(239, 68, 68, 235), width=max(4, int(10 * s))
+            )
+            glow = glow.filter(ImageFilter.GaussianBlur(radius=glowBlur))
+            plate.alpha_composite(glow, (0, 0))
 
+            pd = ImageDraw.Draw(plate)
+            pd.rounded_rectangle(
+                box, radius=rad, fill=(12, 17, 26, 192), outline=(100, 114, 136, 190), width=max(1, int(2 * s))
+            )
+            pd.line([(box[0] + rad, box[1] + 1), (box[2] - rad, box[1] + 1)], fill=(248, 68, 68, 255), width=max(2, int(3 * s)))
+            pd.line([(div1X, box[1] + 14 * s), (div1X, box[3] - 14 * s)], fill=(92, 106, 128, 175), width=max(1, int(2 * s)))
+            pd.line([(div2X, box[1] + 14 * s), (div2X, box[3] - 14 * s)], fill=(92, 106, 128, 175), width=max(1, int(2 * s)))
+            pd.text((div1X + 46 * s, box[1] + 30 * s), "LAP", font=loadOverlayFont(22 * s, "Regular"), fill=(203, 213, 225, 235), anchor="mm")
+            return plate
+
+        img = self._getHudTemplate(("top_center", pw, ph), pw, ph, _buildPlate)
         d = ImageDraw.Draw(img)
-        d.rounded_rectangle(box, radius=rad, fill=(14, 19, 28, 228), outline=(100, 114, 136, 190), width=max(1, int(2 * s)))
-        d.line([(box[0] + rad, box[1] + 1), (box[2] - rad, box[1] + 1)], fill=(248, 68, 68, 255), width=max(2, int(3 * s)))
 
-        # Red-white-red Austrian/motorsport flag badge
-        fx, fy = box[0] + 24 * s, ph * 0.5 - 12 * s
-        fw, fh = 38 * s, 25 * s
-        d.rounded_rectangle([fx, fy, fx + fw, fy + fh], radius=max(2, int(4 * s)), fill=(220, 38, 38, 255))
-        d.rectangle([fx + 2, fy + fh * 0.33, fx + fw - 2, fy + fh * 0.67], fill=(248, 250, 252, 255))
-        d.rectangle([fx + 2, fy + fh * 0.67, fx + fw - 2, fy + fh - 1], fill=(37, 99, 235, 255))
-
+        # Clean driver name + mode tag without any country flag badge.
         nick = str(driver.get("nickname") or "STANDBY").upper()[:10] if driver else "STANDBY"
         presetKey = str(engineSnap.get("selectedPreset") or "Standard")
         hudTag    = _PRESET_LOOKUP.get(presetKey, {}).get("hudTag", "STD")
-        d.text((fx + fw + 16 * s, ph * 0.5), f"{nick} | {hudTag}", font=loadOverlayFont(31 * s, "Bold"), fill=(255, 255, 255, 255), anchor="lm")
-
-        # Vertical separators
-        div1X = box[0] + 332 * s
-        div2X = box[0] + 942 * s
-        d.line([(div1X, box[1] + 14 * s), (div1X, box[3] - 14 * s)], fill=(92, 106, 128, 175), width=max(1, int(2 * s)))
-        d.line([(div2X, box[1] + 14 * s), (div2X, box[3] - 14 * s)], fill=(92, 106, 128, 175), width=max(1, int(2 * s)))
+        d.text(
+            (box[0] + 28 * s, ph * 0.5),
+            f"{nick} | {hudTag}",
+            font=loadOverlayFont(31 * s, "Bold"),
+            fill=(255, 255, 255, 255),
+            anchor="lm",
+        )
 
         # Lap column
         isOutLap   = bool(engineSnap.get("isOutLap", False))
         doneLaps   = int(engineSnap.get("completedFlyingLaps", 0))
         targetLaps = int(engineSnap.get("targetLaps", 3))
         lapValTxt  = "OUT" if (phase == "RACING" and isOutLap) else f"{min(targetLaps, doneLaps + 1)}/{targetLaps}"
-        d.text((div1X + 46 * s, box[1] + 30 * s), "LAP", font=loadOverlayFont(22 * s, "Regular"), fill=(203, 213, 225, 235), anchor="mm")
-        d.text((div1X + 46 * s, box[1] + 68 * s), lapValTxt, font=loadOverlayFont(34 * s, "Bold"), fill=(251, 191, 36, 255) if lapValTxt == "OUT" else (255, 255, 255, 255), anchor="mm")
+        d.text(
+            (div1X + 46 * s, box[1] + 68 * s),
+            lapValTxt,
+            font=loadOverlayFont(34 * s, "Bold"),
+            fill=(251, 191, 36, 255) if lapValTxt == "OUT" else (255, 255, 255, 255),
+            anchor="mm",
+        )
 
-        # Delta value + horizontal bar
-        deltaMs  = int(tel.get("deltaToBestMs") or 0)
+        # Live delta against selected reference (personal session best vs #1 daily record).
+        deltaRef = str((settings or {}).get("hudDeltaReference") or tel.get("deltaReference") or "session_best")
+        if deltaRef == "daily_record":
+            rawDelta = tel.get("deltaToRecordMs")
+            if rawDelta is None:
+                rawDelta = tel.get("deltaToBestMs")
+        else:
+            rawDelta = tel.get("deltaToSessionBestMs")
+            if rawDelta is None:
+                rawDelta = tel.get("deltaToBestMs")
+        deltaMs  = int(rawDelta or 0)
         deltaStr = f"{'+' if deltaMs > 0 else ('-' if deltaMs < 0 else '')}{abs(deltaMs) / 1000.0:.3f}"
         deltaCol = (52, 240, 96) if deltaMs < 0 else ((248, 82, 82) if deltaMs > 0 else (180, 192, 210))
         deltaCx  = div1X + 242 * s
-        img = self._drawTextGlow(img, (deltaCx, box[1] + 42 * s), deltaStr, loadOverlayFont(50 * s, "Bold"), deltaCol + (255,), deltaCol, anchor="mm", blurRadius=max(2, int(6 * s)), glowAlpha=95)
+        img = self._drawTextGlow(
+            img,
+            (deltaCx, box[1] + 42 * s),
+            deltaStr,
+            loadOverlayFont(50 * s, "Bold"),
+            deltaCol + (255,),
+            deltaCol,
+            anchor="mm",
+            blurRadius=max(2, int(6 * s)),
+            glowAlpha=95,
+        )
         d = ImageDraw.Draw(img)
 
         barW = 220 * s
@@ -1124,39 +1585,77 @@ class OverlayArtworkRenderer:
         self, s: float, engineSnap: Dict[str, Any], tel: Dict[str, Any], hw: Dict[str, Any]
     ) -> Image.Image:
         pw, ph = max(90, int(248 * s)), max(36, int(88 * s))
-        img = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
-        d = ImageDraw.Draw(img)
-        d.rounded_rectangle([4, 4, pw - 5, ph - 5], radius=max(6, int(18 * s)), fill=(15, 20, 30, 224), outline=(92, 106, 128, 195), width=max(1, int(2 * s)))
 
+        def _buildPlate(plate: Image.Image) -> Image.Image:
+            pd = ImageDraw.Draw(plate)
+            pd.rounded_rectangle(
+                [4, 4, pw - 5, ph - 5],
+                radius=max(6, int(18 * s)),
+                fill=(12, 17, 26, 188),
+                outline=(92, 106, 128, 195),
+                width=max(1, int(2 * s)),
+            )
+            pd.text((22 * s, ph * 0.34), "HEXADRIVE", font=loadOverlayFont(20 * s, "SemiBold"), fill=(255, 255, 255, 255), anchor="lm")
+            return plate
+
+        img = self._getHudTemplate(("top_right", pw, ph), pw, ph, _buildPlate)
         presetName = str(engineSnap.get("selectedPreset") or "Standard")
         gainPct = int(hw.get("motionGainPct") or _PRESET_LOOKUP.get(presetName, {}).get("gainPct", 70))
 
-        d.text((22 * s, ph * 0.34), "HEXADRIVE", font=loadOverlayFont(20 * s, "SemiBold"), fill=(255, 255, 255, 255), anchor="lm")
+        d = ImageDraw.Draw(img)
         d.text((22 * s, ph * 0.69), f"6DoF | {gainPct}%", font=loadOverlayFont(21 * s, "SemiBold"), fill=(203, 213, 225, 240), anchor="lm")
 
         isLive = bool(hw.get("connected")) or int(tel.get("packetRateHz") or 0) > 0
         ledCol = (46, 235, 92) if isLive else (245, 158, 11)
         lcx, lcy, lr = pw - 34 * s, ph * 0.5, 10 * s
-        glow = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
-        ImageDraw.Draw(glow).ellipse([lcx - lr * 1.6, lcy - lr * 1.6, lcx + lr * 1.6, lcy + lr * 1.6], fill=ledCol + (165,))
-        glow = glow.filter(ImageFilter.GaussianBlur(radius=max(2, int(6 * s))))
-        img = Image.alpha_composite(img, glow)
+        glowPad = max(8, int(lr * 3.0))
+        glowPatch = Image.new("RGBA", (glowPad * 2, glowPad * 2), (0, 0, 0, 0))
+        ImageDraw.Draw(glowPatch).ellipse(
+            [glowPad - lr * 1.6, glowPad - lr * 1.6, glowPad + lr * 1.6, glowPad + lr * 1.6], fill=ledCol + (165,)
+        )
+        glowPatch = glowPatch.filter(ImageFilter.GaussianBlur(radius=max(2, int(6 * s))))
+        self._alphaCompositeClipped(img, glowPatch, int(round(lcx - glowPad)), int(round(lcy - glowPad)))
         ImageDraw.Draw(img).ellipse([lcx - lr, lcy - lr, lcx + lr, lcy + lr], fill=ledCol + (255,), outline=(220, 255, 225, 210))
         return img
 
     def _renderPodLeftSectorsAndG(self, s: float, tel: Dict[str, Any]) -> Image.Image:
         pw, ph = max(140, int(330 * s)), max(180, int(414 * s))
         box = (4, 4, pw - 5, ph - 5)
-        img = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
-        d = ImageDraw.Draw(img)
-        d.rounded_rectangle(box, radius=max(6, int(18 * s)), fill=(16, 22, 32, 224), outline=(108, 122, 146, 195), width=max(1, int(2 * s)))
+        rcx, rcy, rad = 110 * s, 324 * s, 72 * s
 
-        d.text((26 * s, 30 * s), "SECTOR SPLITS", font=loadOverlayFont(23 * s, "Regular"), fill=(226, 232, 240, 245), anchor="lm")
+        def _buildPlate(plate: Image.Image) -> Image.Image:
+            pd = ImageDraw.Draw(plate)
+            pd.rounded_rectangle(
+                box,
+                radius=max(6, int(18 * s)),
+                fill=(12, 17, 26, 188),
+                outline=(108, 122, 146, 195),
+                width=max(1, int(2 * s)),
+            )
+            pd.text((26 * s, 30 * s), "SECTOR SPLITS", font=loadOverlayFont(23 * s, "Regular"), fill=(226, 232, 240, 245), anchor="lm")
+            pd.line([(20 * s, 204 * s), (pw - 20 * s, 204 * s)], fill=(92, 106, 128, 160), width=max(1, int(2 * s)))
+            pd.text((24 * s, 234 * s), "G-FORCE", font=loadOverlayFont(24 * s, "Regular"), fill=(226, 232, 240, 245), anchor="lm")
+
+            for frac in (1.0, 0.67, 0.34):
+                rr = rad * frac
+                pd.ellipse([rcx - rr, rcy - rr, rcx + rr, rcy + rr], outline=(100, 114, 136, 185), width=max(1, int(1.5 * s)))
+            pd.line([(rcx - rad, rcy), (rcx + rad, rcy)], fill=(86, 100, 120, 165), width=1)
+            pd.line([(rcx, rcy - rad), (rcx, rcy + rad)], fill=(86, 100, 120, 165), width=1)
+            diag = rad * 0.707
+            pd.line([(rcx - diag, rcy - diag), (rcx + diag, rcy + diag)], fill=(86, 100, 120, 130), width=1)
+            pd.line([(rcx - diag, rcy + diag), (rcx + diag, rcy - diag)], fill=(86, 100, 120, 130), width=1)
+            return plate
+
+        img = self._getHudTemplate(("left_sectors", pw, ph), pw, ph, _buildPlate)
+        d = ImageDraw.Draw(img)
+
         sectors = [
             ("S1:", int(tel.get("sector1Ms") or 0), int(tel.get("bestSector1Ms") or 0)),
             ("S2:", int(tel.get("sector2Ms") or 0), int(tel.get("bestSector2Ms") or 0)),
             ("S3:", int(tel.get("sector3Ms") or 0), int(tel.get("bestSector3Ms") or 0)),
         ]
+        lblFont = loadOverlayFont(30 * s, "SemiBold")
+        valFont = loadOverlayFont(32 * s, "Bold")
         for idx, (lbl, curMs, bestMs) in enumerate(sectors):
             ry = (76 + idx * 44) * s
             if curMs <= 0:
@@ -1165,31 +1664,18 @@ class OverlayArtworkRenderer:
             else:
                 valStr = f"{curMs / 1000.0:.3f}" if curMs < 60000 else formatMsToLapTime(curMs)
                 col = (232, 121, 249) if (bestMs > 0 and curMs <= bestMs) else (74, 238, 108)
-            d.text((28 * s, ry), lbl, font=loadOverlayFont(30 * s, "SemiBold"), fill=(226, 232, 240, 245), anchor="lm")
-            d.text((92 * s, ry), valStr, font=loadOverlayFont(32 * s, "Bold"), fill=col + (255,), anchor="lm")
+            d.text((28 * s, ry), lbl, font=lblFont, fill=(226, 232, 240, 245), anchor="lm")
+            d.text((92 * s, ry), valStr, font=valFont, fill=col + (255,), anchor="lm")
             dcx, dr = pw - 34 * s, 8 * s
             d.ellipse([dcx - dr, ry - dr, dcx + dr, ry + dr], fill=col + (255,))
-
-        # Divider + G-FORCE header + lime DRS
-        d.line([(20 * s, 204 * s), (pw - 20 * s, 204 * s)], fill=(92, 106, 128, 160), width=max(1, int(2 * s)))
-        d.text((24 * s, 234 * s), "G-FORCE", font=loadOverlayFont(24 * s, "Regular"), fill=(226, 232, 240, 245), anchor="lm")
 
         drsActive  = bool(tel.get("drsActive", False))
         drsAllowed = bool(tel.get("drsAllowed", False))
         drsCol = (190, 242, 48) if drsActive else ((250, 204, 21) if drsAllowed else (71, 85, 105))
-        img = self._drawTextGlow(img, (pw - 24 * s, 244 * s), "DRS", loadOverlayFont(42 * s, "Bold"), drsCol + (255,), drsCol, anchor="rm", blurRadius=max(2, int(6 * s)), glowAlpha=120 if drsActive else 25)
+        img = self._drawTextGlow(
+            img, (pw - 24 * s, 244 * s), "DRS", loadOverlayFont(42 * s, "Bold"), drsCol + (255,), drsCol, anchor="rm", blurRadius=max(2, int(6 * s)), glowAlpha=120 if drsActive else 25
+        )
         d = ImageDraw.Draw(img)
-
-        # 3 concentric G-force radar rings + crosshairs + red G-ball
-        rcx, rcy, rad = 110 * s, 324 * s, 72 * s
-        for frac in (1.0, 0.67, 0.34):
-            rr = rad * frac
-            d.ellipse([rcx - rr, rcy - rr, rcx + rr, rcy + rr], outline=(100, 114, 136, 185), width=max(1, int(1.5 * s)))
-        d.line([(rcx - rad, rcy), (rcx + rad, rcy)], fill=(86, 100, 120, 165), width=1)
-        d.line([(rcx, rcy - rad), (rcx, rcy + rad)], fill=(86, 100, 120, 165), width=1)
-        diag = rad * 0.707
-        d.line([(rcx - diag, rcy - diag), (rcx + diag, rcy + diag)], fill=(86, 100, 120, 130), width=1)
-        d.line([(rcx - diag, rcy + diag), (rcx + diag, rcy - diag)], fill=(86, 100, 120, 130), width=1)
 
         gLat  = max(-3.0, min(3.0, float(tel.get("gLat") or 0.0)))
         gLong = max(-3.0, min(3.0, float(tel.get("gLong") or 0.0)))
@@ -1202,36 +1688,45 @@ class OverlayArtworkRenderer:
     def _renderPodRightTelemetryCluster(self, s: float, tel: Dict[str, Any]) -> Image.Image:
         """Draws the exact L-shaped shift-lights, gear/speed, THR/BRK, and ERS cluster."""
         pw, ph = max(160, int(336 * s)), max(200, int(452 * s))
-        img = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
-        d = ImageDraw.Draw(img)
-
         notchX = int(112 * s)
         topH   = int(174 * s)
         rad    = max(6, int(16 * s))
-        # Unified L-shaped container silhouette + clean perimeter border
-        d.rounded_rectangle([4, 4, pw - 5, topH], radius=rad, fill=(16, 22, 32, 228))
-        d.rounded_rectangle([notchX, topH - 22 * s, pw - 5, ph - 5], radius=rad, fill=(16, 22, 32, 228))
-        borderPts = [
-            (4 + rad, 4),
-            (pw - 5 - rad, 4),
-            (pw - 5, 4 + rad),
-            (pw - 5, ph - 5 - rad),
-            (pw - 5 - rad, ph - 5),
-            (notchX + rad, ph - 5),
-            (notchX, ph - 5 - rad),
-            (notchX, topH),
-            (4 + rad, topH),
-            (4, topH - rad),
-            (4, 4 + rad),
-            (4 + rad, 4),
-        ]
-        d.line(borderPts, fill=(108, 122, 146, 200), width=max(1, int(2 * s)))
-
-        # 15-LED Shift Light Bar + 0 2 4 12 legend
-        revPct  = max(0, min(100, int(tel.get("revLightsPercent") or 0)))
-        litLeds = int(round((revPct / 100.0) * 15))
         ledW, ledGap = 13 * s, 5.2 * s
         lxStart = 28 * s
+
+        def _buildPlate(plate: Image.Image) -> Image.Image:
+            pd = ImageDraw.Draw(plate)
+            pd.rounded_rectangle([4, 4, pw - 5, topH], radius=rad, fill=(12, 17, 26, 192))
+            pd.rounded_rectangle([notchX, topH - 22 * s, pw - 5, ph - 5], radius=rad, fill=(12, 17, 26, 192))
+            borderPts = [
+                (4 + rad, 4),
+                (pw - 5 - rad, 4),
+                (pw - 5, 4 + rad),
+                (pw - 5, ph - 5 - rad),
+                (pw - 5 - rad, ph - 5),
+                (notchX + rad, ph - 5),
+                (notchX, ph - 5 - rad),
+                (notchX, topH),
+                (4 + rad, topH),
+                (4, topH - rad),
+                (4, 4 + rad),
+                (4 + rad, 4),
+            ]
+            pd.line(borderPts, fill=(108, 122, 146, 200), width=max(1, int(2 * s)))
+            lblFont = loadOverlayFont(15 * s, "Regular")
+            for idxPos, numTxt in ((0, "0"), (4, "2"), (9, "4"), (14, "12")):
+                pd.text((lxStart + idxPos * (ledW + ledGap) + ledW * 0.5, 49 * s), numTxt, font=lblFont, fill=(176, 188, 206, 230), anchor="mm")
+            pd.text((224 * s, 142 * s), "KM/H", font=loadOverlayFont(24 * s, "Regular"), fill=(203, 213, 225, 235), anchor="mm")
+            pd.text((notchX + 26 * s + 29 * s, 194 * s), "THR", font=loadOverlayFont(19 * s, "Bold"), fill=(74, 222, 128, 255), anchor="mm")
+            pd.text((notchX + 114 * s + 29 * s, 194 * s), "BRK", font=loadOverlayFont(19 * s, "Bold"), fill=(248, 113, 113, 255), anchor="mm")
+            return plate
+
+        img = self._getHudTemplate(("right_telemetry", pw, ph), pw, ph, _buildPlate)
+        d = ImageDraw.Draw(img)
+
+        # 15-LED Shift Light Bar
+        revPct  = max(0, min(100, int(tel.get("revLightsPercent") or 0)))
+        litLeds = int(round((revPct / 100.0) * 15))
         for i in range(15):
             lx = lxStart + i * (ledW + ledGap)
             if i < 4:
@@ -1245,33 +1740,28 @@ class OverlayArtworkRenderer:
             fill = onCol + (255,) if i < litLeds else (42, 52, 68, 220)
             d.rounded_rectangle([lx, 18 * s, lx + ledW, 38 * s], radius=max(2, int(4 * s)), fill=fill)
 
-        lblFont = loadOverlayFont(15 * s, "Regular")
-        for idxPos, numTxt in ((0, "0"), (4, "2"), (9, "4"), (14, "12")):
-            d.text((lxStart + idxPos * (ledW + ledGap) + ledW * 0.5, 49 * s), numTxt, font=lblFont, fill=(176, 188, 206, 230), anchor="mm")
-
         # Gear + Speed
         gear    = int(tel.get("gear") or 0)
         gearTxt = "R" if gear < 0 else ("N" if gear == 0 else str(gear))
         speed   = int(tel.get("speedKmh") or 0)
         d.text((68 * s, 114 * s), gearTxt, font=loadOverlayFont(92 * s, "Bold"), fill=(255, 255, 255, 255), anchor="mm")
         d.text((224 * s, 96 * s), f"{speed}", font=loadOverlayFont(62 * s, "Bold"), fill=(255, 255, 255, 255), anchor="mm")
-        d.text((224 * s, 142 * s), "KM/H", font=loadOverlayFont(24 * s, "Regular"), fill=(203, 213, 225, 235), anchor="mm")
 
         # Vertical THR (green) + BRK (red) bars inside lower right wing
         thr = max(0.0, min(1.0, float(tel.get("throttle") or 0.0)))
         brk = max(0.0, min(1.0, float(tel.get("brake") or 0.0)))
         barW, barTop, barBot = 58 * s, 212 * s, 354 * s
         colsSpec = [
-            ("THR", thr, notchX + 26 * s, (34, 211, 78), (74, 222, 128), (16, 48, 28, 220)),
-            ("BRK", brk, notchX + 114 * s, (239, 58, 58), (248, 113, 113), (58, 20, 24, 220)),
+            (thr, notchX + 26 * s, (34, 211, 78), (74, 222, 128), (16, 48, 28, 220)),
+            (brk, notchX + 114 * s, (239, 58, 58), (248, 113, 113), (58, 20, 24, 220)),
         ]
-        for lbl, val, bx, fillRgb, txtRgb, trackBg in colsSpec:
-            d.text((bx + barW * 0.5, 194 * s), lbl, font=loadOverlayFont(19 * s, "Bold"), fill=txtRgb + (255,), anchor="mm")
+        pctFont = loadOverlayFont(20 * s, "SemiBold")
+        for val, bx, fillRgb, txtRgb, trackBg in colsSpec:
             d.rounded_rectangle([bx, barTop, bx + barW, barBot], radius=max(3, int(6 * s)), fill=trackBg, outline=(92, 106, 128, 175), width=max(1, int(2 * s)))
             if val > 0.01:
                 ft = barBot - (barBot - barTop - 4) * val
                 d.rounded_rectangle([bx + 3, ft, bx + barW - 3, barBot - 2], radius=max(2, int(4 * s)), fill=fillRgb + (245,))
-            d.text((bx + barW * 0.5, 372 * s), f"{int(round(val * 100))}%", font=loadOverlayFont(20 * s, "SemiBold"), fill=txtRgb + (255,), anchor="mm")
+            d.text((bx + barW * 0.5, 372 * s), f"{int(round(val * 100))}%", font=pctFont, fill=txtRgb + (255,), anchor="mm")
 
         # Bottom ERS Yellow/Lime Energy Bar
         ersPct = max(0, min(100, int(tel.get("ersPercent") or 92)))
@@ -1280,8 +1770,8 @@ class OverlayArtworkRenderer:
         fillW = max(8 * s, (ex2 - ex1 - 8) * (ersPct / 100.0))
         d.rounded_rectangle([ex1 + 4, ey1 + 4, ex1 + 4 + fillW, ey2 - 4], radius=max(2, int(4 * s)), fill=(224, 202, 48, 235))
         ersFont = loadOverlayFont(15 * s, "Bold")
-        d.text((ex1 + 10 * s, (ey1 + ey2) * 0.5), "ERS", font=ersFont, fill=(20, 22, 14, 255), anchor="lm")
-        d.text((ex2 - 10 * s, (ey1 + ey2) * 0.5), f"{ersPct}%", font=ersFont, fill=(248, 250, 252, 255) if ersPct < 75 else (20, 22, 14, 255), anchor="rm")
+        d.text((ex1 + 10 * s, (ey1 + ey2) * 0.5), "ERS", font=ersFont, fill=(20, 22, 14, 255) if ersPct >= 18 else (248, 250, 252, 255), anchor="lm")
+        d.text((ex2 - 10 * s, (ey1 + ey2) * 0.5), f"{ersPct}%", font=ersFont, fill=(248, 250, 252, 255) if ersPct < 92 else (20, 22, 14, 255), anchor="rm")
         return img
 
     # =========================================================================
@@ -1373,7 +1863,7 @@ class OverlayArtworkRenderer:
 
 
 class InGameMiniOverlay:
-    """Fullscreen Swiss-Motorsport phase overlay and transparent click-through F1 24 HUD."""
+    """Fullscreen Swiss-Motorsport phase overlay and true per-pixel alpha F1 24 HUD."""
 
     def __init__(self, parentRoot: tk.Tk, webServer: Any, sessionEngine: Optional[AutomatedSessionEngine] = None):
         self._parentRoot    = parentRoot
@@ -1382,6 +1872,8 @@ class InGameMiniOverlay:
 
         self._window: Optional[tk.Toplevel] = None
         self._canvas: Optional[tk.Canvas] = None
+        self._layeredSurface: Optional[_Win32LayeredSurface] = None
+        self._wrapperHwnd: Optional[int] = None
         self._latestState: Dict[str, Any] = {}
         self._currentModeKey: str = ""
         self._clickThroughActive: Optional[bool] = None
@@ -1390,6 +1882,10 @@ class InGameMiniOverlay:
         self._renderer       = OverlayArtworkRenderer()
         self._photoRefs: List[ImageTk.PhotoImage] = []
         self._modalRenderKey: Optional[tuple] = None
+        self._activeHotspots: List[Tuple[Tuple[int, int, int, int], Any]] = []
+        self._mouseWasDown: bool = False
+        self._lastMouseTriggerAt: float = 0.0
+        self._lastOrigin: Tuple[int, int] = (0, 0)
         self._lastSize: Tuple[int, int] = (REF_WIDTH, REF_HEIGHT)
 
     @property
@@ -1405,13 +1901,14 @@ class InGameMiniOverlay:
         return True
 
     def show(self) -> None:
-        """Creates the fullscreen Always-on-Top canvas window matching the primary monitor."""
+        """Creates the fullscreen Always-on-Top layered overlay matching the primary monitor."""
         if self.isVisible:
             self._window.lift()
             return
 
         enablePerMonitorDpiAwareness()
         x, y, w, h = getPrimaryMonitorBounds(self._parentRoot)
+        self._lastOrigin = (x, y)
         self._lastSize = (w, h)
 
         win = tk.Toplevel(self._parentRoot)
@@ -1429,19 +1926,56 @@ class InGameMiniOverlay:
         self._currentModeKey     = ""
         self._clickThroughActive = None
         self._modalRenderKey     = None
+        self._activeHotspots.clear()
+        self._initLayeredSurface(win)
 
         self._bindEvents(win)
         self.refreshFromState(self._fetchPublicState())
         self._schedulePoll()
 
+    def _initLayeredSurface(self, win: tk.Toplevel) -> None:
+        """Attaches Win32 ULW_ALPHA layered surface to the overrideredirect wrapper HWND."""
+        self._layeredSurface = None
+        self._wrapperHwnd = None
+        if not sys.platform.startswith("win"):
+            return
+
+        try:
+            win.update_idletasks()
+            user32 = ctypes.windll.user32
+            parentHwnd = user32.GetParent(win.winfo_id())
+            hwnd = int(parentHwnd if parentHwnd else win.winfo_id())
+            if hwnd:
+                surface = _Win32LayeredSurface(hwnd)
+                style = user32.GetWindowLongW(wt.HWND(hwnd), GWL_EXSTYLE)
+                user32.SetWindowLongW(
+                    wt.HWND(hwnd),
+                    GWL_EXSTYLE,
+                    style | WS_EX_LAYERED | WS_EX_TOPMOST,
+                )
+                self._wrapperHwnd = hwnd
+                self._layeredSurface = surface
+        except Exception:
+            self._layeredSurface = None
+            self._wrapperHwnd = None
+
     def hide(self) -> None:
-        """Closes the overlay and cancels background timers cleanly."""
+        """Closes the overlay and releases GDI/timer resources cleanly."""
         if self._pollJobId is not None and self._parentRoot is not None:
             try:
                 self._parentRoot.after_cancel(self._pollJobId)
             except tk.TclError:
                 pass
             self._pollJobId = None
+
+        if self._layeredSurface is not None:
+            try:
+                self._layeredSurface.destroy()
+            except Exception:
+                pass
+            self._layeredSurface = None
+        self._wrapperHwnd = None
+        self._activeHotspots.clear()
 
         if self._window is not None:
             try:
@@ -1470,6 +2004,59 @@ class InGameMiniOverlay:
         win.bind("3", lambda _e: self._handleSelectByIndex(2))
         win.bind("4", lambda _e: self._handleSelectByIndex(3))
         win.bind("<F12>", lambda _e: self.hide())
+        win.bind("<Button-1>", self._onTkClick)
+        if self._canvas is not None:
+            self._canvas.bind("<Button-1>", self._onTkClick)
+
+    def _onTkClick(self, event: Any) -> None:
+        """Dispatches standard Tk mouse clicks onto active hotspots if layered surface wasn't intercepting."""
+        if self._clickThroughActive or event is None:
+            return
+        self._triggerHotspotAt(int(getattr(event, "x", -1)), int(getattr(event, "y", -1)))
+
+    def _triggerHotspotAt(self, lx: int, ly: int) -> bool:
+        """Invokes the first modal hotspot enclosing local pixel coordinates."""
+        now = time.monotonic()
+        if (now - self._lastMouseTriggerAt) < 0.16:
+            return False
+        for rect, callback in list(self._activeHotspots):
+            if rect[0] <= lx <= rect[2] and rect[1] <= ly <= rect[3]:
+                self._lastMouseTriggerAt = now
+                try:
+                    callback(None)
+                except Exception:
+                    pass
+                return True
+        return False
+
+    def _pollModalMouseClick(self) -> None:
+        """Handles mouse clicks on UpdateLayeredWindow surfaces via rising-edge cursor hit-testing."""
+        if not sys.platform.startswith("win") or self._layeredSurface is None:
+            return
+        if self._clickThroughActive or not self._activeHotspots or self._wrapperHwnd is None:
+            self._mouseWasDown = False
+            return
+
+        try:
+            user32 = ctypes.windll.user32
+            isDown = bool(user32.GetAsyncKeyState(VK_LBUTTON) & 0x8000)
+            risingEdge = isDown and not self._mouseWasDown
+            self._mouseWasDown = isDown
+            if not risingEdge:
+                return
+
+            fg = int(user32.GetForegroundWindow() or 0)
+            winId = int(self._window.winfo_id()) if self._window is not None else 0
+            if fg not in (self._wrapperHwnd, winId):
+                return
+
+            pt = _Point()
+            if not user32.GetCursorPos(ctypes.byref(pt)):
+                return
+            ox, oy = self._lastOrigin
+            self._triggerHotspotAt(int(pt.x - ox), int(pt.y - oy))
+        except Exception:
+            pass
 
     def _resolveEngine(self) -> Optional[AutomatedSessionEngine]:
         if self._sessionEngine is None:
@@ -1477,7 +2064,7 @@ class InGameMiniOverlay:
         return self._sessionEngine
 
     def _fetchPublicState(self) -> Dict[str, Any]:
-        """Retrieves latest public state safely across live web server or mock objects."""
+        """Retrieves latest cached public state without blocking 40 Hz HUD frames on SQLite."""
         if self._webServer is None:
             return {}
         if hasattr(self._webServer, "getPublicStateSnapshot"):
@@ -1491,12 +2078,14 @@ class InGameMiniOverlay:
             self._pollJobId = self._parentRoot.after(25, self._pollLoop)
 
     def _pollLoop(self) -> None:
-        """Reads wheel buttons and refreshes live HUD telemetry at 40 Hz."""
+        """Polls fallback wheel/mouse events and refreshes HUD at 40 Hz."""
         if not self.isVisible:
             return
 
         engine = self._resolveEngine()
-        if engine is not None and engine.phase.value in ("WELCOME_PREP", "HOMING_WAIT"):
+        # Avoid double-reading joystick events when SessionEngine's own loop actively owns the hardware wheel.
+        engineOwnsWheel = (engine is not None and bool(getattr(engine, "_running", False)))
+        if not engineOwnsWheel and engine is not None and engine.phase.value in ("WELCOME_PREP", "HOMING_WAIT"):
             for evt in self._joystickReader.readEvents():
                 if evt == "left":
                     self._handlePresetNav("prev")
@@ -1505,6 +2094,8 @@ class InGameMiniOverlay:
                 elif evt == "confirm":
                     self._handleConfirmOrStart()
 
+        self._pollModalMouseClick()
+
         try:
             self.refreshFromState(self._fetchPublicState())
         except Exception:
@@ -1512,45 +2103,70 @@ class InGameMiniOverlay:
         self._schedulePoll()
 
     def _setClickThroughMode(self, clickThrough: bool) -> None:
-        """Switches between interactive solid-screen mode and transparent click-through HUD mode."""
+        """Switches extended window styles between interactive modal and click-through NOACTIVATE HUD."""
         if self._window is None or self._canvas is None:
             return
         if self._clickThroughActive == clickThrough:
             return
 
         self._clickThroughActive = clickThrough
-        bgCol = CHROMA_BG if clickThrough else MODAL_BG
-        self._window.configure(bg=bgCol)
-        self._canvas.configure(bg=bgCol)
         self._modalRenderKey = None
+
+        if self._layeredSurface is None:
+            bgCol = CHROMA_BG if clickThrough else MODAL_BG
+            self._window.configure(bg=bgCol)
+            self._canvas.configure(bg=bgCol)
 
         if not sys.platform.startswith("win"):
             return
 
         try:
-            self._window.attributes("-transparentcolor", CHROMA_BG if clickThrough else "")
-            self._window.update_idletasks()
-            hwnd = ctypes.windll.user32.GetParent(self._window.winfo_id())
+            user32 = ctypes.windll.user32
+            hwnd = self._wrapperHwnd
             if not hwnd:
-                hwnd = self._window.winfo_id()
-            style = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-            newStyle = (
-                (style | WS_EX_LAYERED | WS_EX_TRANSPARENT)
-                if clickThrough
-                else ((style | WS_EX_LAYERED) & ~WS_EX_TRANSPARENT)
+                self._window.update_idletasks()
+                hwnd = int(user32.GetParent(self._window.winfo_id()) or self._window.winfo_id())
+
+            if self._layeredSurface is None:
+                self._window.attributes("-transparentcolor", CHROMA_BG if clickThrough else "")
+                style = user32.GetWindowLongW(wt.HWND(hwnd), GWL_EXSTYLE)
+                newStyle = (
+                    (style | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOPMOST)
+                    if clickThrough
+                    else ((style | WS_EX_LAYERED | WS_EX_TOPMOST) & ~(WS_EX_TRANSPARENT | WS_EX_NOACTIVATE))
+                )
+            else:
+                # Never mix -transparentcolor with UpdateLayeredWindow (Windows rejects ULW_ALPHA if set).
+                style = user32.GetWindowLongW(wt.HWND(hwnd), GWL_EXSTYLE)
+                newStyle = (
+                    (style | WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)
+                    if clickThrough
+                    else ((style | WS_EX_LAYERED | WS_EX_TOPMOST) & ~(WS_EX_TRANSPARENT | WS_EX_NOACTIVATE))
+                )
+
+            user32.SetWindowLongW(wt.HWND(hwnd), GWL_EXSTYLE, newStyle)
+            ox, oy = self._lastOrigin
+            w, h = self._lastSize
+            user32.SetWindowPos(
+                wt.HWND(hwnd),
+                wt.HWND(-1),
+                int(ox),
+                int(oy),
+                int(w),
+                int(h),
+                SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
             )
-            ctypes.windll.user32.SetWindowLongW(hwnd, GWL_EXSTYLE, newStyle)
-            self._window.update_idletasks()
         except Exception:
             pass
 
     def _syncWindowMode(self, modeKey: str, clickThrough: bool) -> None:
-        """Ensures monitor bounds, transparency, and focus match the active session phase."""
+        """Ensures monitor bounds, transparency, and Z-order/focus match the active session phase."""
         if self._window is None:
             return
 
         x, y, w, h = getPrimaryMonitorBounds(self._parentRoot)
-        if (w, h) != self._lastSize or self._currentModeKey != modeKey:
+        if (x, y) != self._lastOrigin or (w, h) != self._lastSize or self._currentModeKey != modeKey:
+            self._lastOrigin = (x, y)
             self._lastSize = (w, h)
             self._window.geometry(f"{w}x{h}+{x}+{y}")
             if self._canvas is not None:
@@ -1558,7 +2174,7 @@ class InGameMiniOverlay:
             self._modalRenderKey = None
 
         self._setClickThroughMode(clickThrough)
-        if not clickThrough and self._currentModeKey != modeKey:
+        if not clickThrough and self._currentModeKey != modeKey and modeKey != "SESSION_END":
             try:
                 self._window.lift()
                 self._window.focus_force()
@@ -1573,13 +2189,21 @@ class InGameMiniOverlay:
             return
 
         engine = self._resolveEngine()
-        engineSnap = (
-            engine.getEngineSnapshot()
-            if engine is not None
-            else (publicState.get("session") or {})
-        )
-        phase = str(engineSnap.get("phase") or "IDLE")
+        board = publicState.get("leaderboard") or []
+        topRecordMs = int(board[0].get("lapTimeMs")) if board and board[0].get("lapTimeMs") else None
+        settings = publicState.get("settings")
 
+        if engine is not None and hasattr(engine, "getFastOverlayState"):
+            engineSnap = engine.getFastOverlayState(
+                leaderboardRecordMs=topRecordMs,
+                settingsOverride=settings,
+            )
+        elif engine is not None:
+            engineSnap = engine.getEngineSnapshot()
+        else:
+            engineSnap = publicState.get("session") or {}
+
+        phase = str(engineSnap.get("phase") or "IDLE")
         if phase in ("WELCOME_PREP", "HOMING_WAIT", "SESSION_END", "EMERGENCY_STOP"):
             self._syncWindowMode(phase, clickThrough=False)
             self._drawModalPhase(phase, publicState, engineSnap)
@@ -1588,11 +2212,12 @@ class InGameMiniOverlay:
             self._drawDrivingHud(publicState, engineSnap)
 
     def _drawModalPhase(self, phase: str, publicState: Dict[str, Any], engineSnap: Dict[str, Any]) -> None:
-        """Composites & caches modal screens, then attaches clickable Tkinter canvas hotspots."""
+        """Composites modal screens via true Win32 alpha (or Tk fallback) and sets hotspots."""
         c = self._canvas
         if c is None:
             return
         w, h = self._lastSize
+        ox, oy = self._lastOrigin
         hw = publicState.get("hardware", {})
         driver = engineSnap.get("driver") or {}
         summary = engineSnap.get("lastSummary") or {}
@@ -1626,24 +2251,34 @@ class InGameMiniOverlay:
         else:
             frame = self._renderer.renderEndScreen(w, h, engineSnap)
 
-        c.delete("all")
-        self._photoRefs.clear()
-        photo = ImageTk.PhotoImage(frame.convert("RGB"))
-        self._photoRefs.append(photo)
-        c.create_image(0, 0, anchor="nw", image=photo)
-
+        hotspots: List[Tuple[Tuple[int, int, int, int], str, Any]] = []
         if phase == "WELCOME_PREP":
             showFerner = (str(engineSnap.get("selectedPreset")) == "Ferner Modus")
             cards, fernerRect, confirmRect = self._renderer.computeWelcomeCardRects(w, h, showFerner)
             for idx, (spec, rect) in enumerate(cards):
-                self._bindHotspot(c, rect, f"card_{idx}", lambda _e, name=spec["name"]: self._handleSelectPreset(name))
+                hotspots.append((rect, f"card_{idx}", lambda _e=None, name=spec["name"]: self._handleSelectPreset(name)))
             if fernerRect is not None:
-                self._bindHotspot(c, fernerRect, "card_ferner", lambda _e: self._handleSelectPreset("Ferner Modus"))
-            self._bindHotspot(c, confirmRect, "btn_confirm_welcome", lambda _e: self._handleConfirmOrStart())
+                hotspots.append((fernerRect, "card_ferner", lambda _e=None: self._handleSelectPreset("Ferner Modus")))
+            hotspots.append((confirmRect, "btn_confirm_welcome", lambda _e=None: self._handleConfirmOrStart()))
         elif phase == "HOMING_WAIT":
-            self._bindHotspot(c, (0, int(h * 0.85), w, h), "btn_confirm_briefing", lambda _e: self._handleConfirmOrStart())
+            hotspots.append(((0, int(h * 0.85), w, h), "btn_confirm_briefing", lambda _e=None: self._handleConfirmOrStart()))
         elif phase == "EMERGENCY_STOP" and btnResetRect is not None:
-            self._bindHotspot(c, btnResetRect, "btn_estop_clear", lambda _e: self._onClearEmergency())
+            hotspots.append((btnResetRect, "btn_estop_clear", lambda _e=None: self._onClearEmergency()))
+
+        self._activeHotspots = [(rect, cb) for rect, _tag, cb in hotspots]
+
+        presented = False
+        if self._layeredSurface is not None:
+            presented = self._layeredSurface.presentFullFrame(ox, oy, w, h, frame)
+
+        if not presented:
+            c.delete("all")
+            self._photoRefs.clear()
+            photo = ImageTk.PhotoImage(frame.convert("RGB"))
+            self._photoRefs.append(photo)
+            c.create_image(0, 0, anchor="nw", image=photo)
+            for rect, tag, cb in hotspots:
+                self._bindHotspot(c, rect, tag, cb)
 
     @staticmethod
     def _bindHotspot(
@@ -1656,16 +2291,22 @@ class InGameMiniOverlay:
         c.tag_bind(tag, "<Button-1>", callback)
 
     def _drawDrivingHud(self, publicState: Dict[str, Any], engineSnap: Dict[str, Any]) -> None:
-        """Draws the 5 chroma-keyed Pillow HUD pods onto the click-through canvas."""
+        """Blits the enabled transparent HUD pods cleanly over borderless-windowed F1 24."""
         c = self._canvas
         if c is None:
             return
         w, h = self._lastSize
+        ox, oy = self._lastOrigin
+        self._activeHotspots.clear()
+        pods = self._renderer.renderHudPods(w, h, publicState, engineSnap)
+
+        if self._layeredSurface is not None and self._layeredSurface.presentHudPods(ox, oy, w, h, pods):
+            return
+
         c.delete("all")
         self._photoRefs.clear()
         c.create_rectangle(0, 0, w, h, fill=CHROMA_BG, outline="")
-
-        for px, py, podRgba in self._renderer.renderHudPods(w, h, publicState, engineSnap):
+        for px, py, podRgba in pods:
             photo = ImageTk.PhotoImage(rgbaToChromaRgb(podRgba))
             self._photoRefs.append(photo)
             c.create_image(px, py, anchor="nw", image=photo)

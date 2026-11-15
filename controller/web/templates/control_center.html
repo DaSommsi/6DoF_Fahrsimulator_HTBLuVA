@@ -515,6 +515,47 @@
           </div>
         </div>
 
+        <!-- Racing HUD Pods & Live Delta Configuration -->
+        <div class="card">
+          <div class="card-title">In-Game Racing HUD &amp; Delta-Anzeige (5 Felder einzeln schaltbar)</div>
+          <div class="grid-2" style="gap: 12px; align-items: start;">
+            <div>
+              <div class="form-group">
+                <label class="form-label">Live-Delta Referenz (Timing-Leiste oben)</label>
+                <select id="setHudDeltaRef" class="select">
+                  <option value="session_best">Persönliche Session-Bestzeit (Fallback: Tagesrekord)</option>
+                  <option value="daily_record">Immer gegen Nr. 1 Tagesrekord vom Leaderboard</option>
+                </select>
+              </div>
+              <button type="button" class="btn btn-primary btn-block" onclick="saveSettings()">
+                HUD &amp; Einstellungen sofort speichern
+              </button>
+            </div>
+            <div>
+              <label class="checkbox-row">
+                <input id="setHudBestRecord" type="checkbox" />
+                <span><strong>Oben Links:</strong> BEST / RECORD Box anzeigen</span>
+              </label>
+              <label class="checkbox-row">
+                <input id="setHudCenterTiming" type="checkbox" />
+                <span><strong>Oben Mitte:</strong> Haupt-Timing-Leiste (Name, Runde, Delta, Zeit, Restzeit) anzeigen</span>
+              </label>
+              <label class="checkbox-row">
+                <input id="setHudHexaStatus" type="checkbox" />
+                <span><strong>Oben Rechts:</strong> HEXADRIVE 6DoF Status-Box anzeigen</span>
+              </label>
+              <label class="checkbox-row">
+                <input id="setHudLeftSectorsG" type="checkbox" />
+                <span><strong>Links Mitte:</strong> SECTOR SPLITS, G-FORCE Radar &amp; DRS anzeigen</span>
+              </label>
+              <label class="checkbox-row">
+                <input id="setHudRightTelemetry" type="checkbox" />
+                <span><strong>Rechts Mitte:</strong> Telemetrie-Cluster (Shift-LEDs, Gang, KM/H, THR/BRK, ERS) anzeigen</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
         <div class="grid-2">
           <!-- PIN Security -->
           <div class="card">
@@ -933,6 +974,12 @@
       document.getElementById("setEndScreenSec").value   = s.endScreenDurationSec || 15;
       document.getElementById("setGraceSec").value       = s.lapGracePeriodSec !== undefined ? s.lapGracePeriodSec : 20;
       document.getElementById("setPublicUrl").value      = s.publicBaseUrl;
+      document.getElementById("setHudDeltaRef").value    = s.hudDeltaReference || "session_best";
+      document.getElementById("setHudBestRecord").checked     = Boolean(s.hudShowBestRecord !== false);
+      document.getElementById("setHudCenterTiming").checked   = Boolean(s.hudShowCenterTiming !== false);
+      document.getElementById("setHudHexaStatus").checked     = Boolean(s.hudShowHexaStatus !== false);
+      document.getElementById("setHudLeftSectorsG").checked   = Boolean(s.hudShowLeftSectorsG !== false);
+      document.getElementById("setHudRightTelemetry").checked = Boolean(s.hudShowRightTelemetry !== false);
 
       const trackSelect = document.getElementById("setTrack");
       const tracks      = s.availableTracks || [];
@@ -1055,6 +1102,12 @@
         endScreenDurationSec: Number(document.getElementById("setEndScreenSec").value),
         lapGracePeriodSec: Number(document.getElementById("setGraceSec").value),
         publicBaseUrl: document.getElementById("setPublicUrl").value.trim(),
+        hudDeltaReference: document.getElementById("setHudDeltaRef").value,
+        hudShowBestRecord: document.getElementById("setHudBestRecord").checked,
+        hudShowCenterTiming: document.getElementById("setHudCenterTiming").checked,
+        hudShowHexaStatus: document.getElementById("setHudHexaStatus").checked,
+        hudShowLeftSectorsG: document.getElementById("setHudLeftSectorsG").checked,
+        hudShowRightTelemetry: document.getElementById("setHudRightTelemetry").checked,
       };
       const res = await adminFetch("/api/admin/settings", {
         method: "PUT",

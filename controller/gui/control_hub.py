@@ -1067,7 +1067,11 @@ class HexaDriveControlHubApp:
             return
         self._lastQueueRefresh = now
 
-        publicState = self._webServer.db.getPublicState(self._webServer.getHardwareSnapshot())
+        publicState = (
+            self._webServer.getPublicStateSnapshot()
+            if hasattr(self._webServer, "getPublicStateSnapshot")
+            else self._webServer.db.getPublicState(self._webServer.getHardwareSnapshot())
+        )
         self._applyQueueStateToTiles(publicState)
 
         if self._miniOverlay is not None and self._miniOverlay.isVisible:

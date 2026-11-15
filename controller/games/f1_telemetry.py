@@ -6,7 +6,7 @@ import socket
 import struct
 import threading
 import time
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from controller.config import (
     DEFAULT_F1_UDP_PORT,
@@ -112,6 +112,10 @@ class F1TelemetryModule(IGameTelemetrySource):
         self._lastLapTimeMs: int      = 0
         self._currentLapTimeMs: int   = 0
         self._bestSessionLapMs: int   = 0
+        self._lapDistance: float      = 0.0
+        self._trackLengthMeters: float = 4318.0
+        self._currentLapDistMap: Dict[int, int] = {}
+        self._bestLapDistMap: Dict[int, int]    = {}
         self._currentLapInvalid: bool = False
         self._driverStatus: int       = 0
         self._resultStatus: int       = 0
@@ -195,6 +199,7 @@ class F1TelemetryModule(IGameTelemetrySource):
                 lastLapTimeMs=self._lastLapTimeMs,
                 currentLapTimeMs=self._currentLapTimeMs,
                 bestSessionLapMs=self._bestSessionLapMs,
+                lapDistance=self._lapDistance,
                 currentLapInvalid=self._currentLapInvalid,
                 driverStatus=self._driverStatus,
                 resultStatus=self._resultStatus,
@@ -225,6 +230,26 @@ class F1TelemetryModule(IGameTelemetrySource):
                 deltaToBestMs=self._deltaToBestMs,
             )
 
+    def _computeLiveDeltaLocked(self, refLapMs: Optional[int]) -> int:
+        """Computes smooth live delta (ms) against refLapMs using distance buckets or track progress."""
+        if refLapMs is not None and refLapMs > 0 and self._currentLapTimeMs > 0:
+            bucket = int(max(0.0, self._lapDistance) // 25.0)
+            if bucket in self._bestLapDistMap and self._bestSessionLapMs > 0:
+                expectedMs = int(self._bestLapDistMap[bucket] * (float(refLapMs) / float(self._bestSessionLapMs)))
+                return max(-9999, min(9999, int(self._currentLapTimeMs) - expectedMs))
+
+            if self._lapDistance > 25.0 and self._trackLengthMeters > 500.0:
+                progress = max(0.02, min(0.995, self._lapDistance / self._trackLengthMeters))
+                expectedMs = int(progress * float(refLapMs))
+                return max(-9999, min(9999, int(self._currentLapTimeMs) - expectedMs))
+
+        return int(self._deltaToBestMs)
+
+    def computeLiveDeltaMs(self, refLapMs: Optional[int]) -> int:
+        """Thread-safe computation of live timing delta in ms against any reference lap time."""
+        with self._snapshotLock:
+            return self._computeLiveDeltaLocked(refLapMs)
+
     def resetSessionCounters(self) -> None:
         """Clears cached lap metrics at the beginning of a fresh driver run."""
         with self._snapshotLock:
@@ -232,6 +257,9 @@ class F1TelemetryModule(IGameTelemetrySource):
             self._lastLapTimeMs     = 0
             self._currentLapTimeMs  = 0
             self._bestSessionLapMs  = 0
+            self._lapDistance       = 0.0
+            self._currentLapDistMap = {}
+            self._bestLapDistMap    = {}
             self._currentLapInvalid = False
             self._resultStatus      = 0
             self._sector1Ms         = 0
@@ -363,24 +391,27 @@ class F1TelemetryModule(IGameTelemetrySource):
         return struct.unpack_from(self.MOTION_FORMAT, packetData, carOffset + self.MOTION_OFFSET)
 
     def _parseSessionPacket(self, packetData: bytes) -> None:
-        """Extracts session type, track ID, and m_gamePaused flag from Packet 1."""
+        """Extracts track length, session type, track ID, and m_gamePaused flag from Packet 1."""
         if len(packetData) < self.HEADER_SIZE + self.SESSION_PREFIX_SIZE:
             return
 
-        fields = struct.unpack_from(self.SESSION_PREFIX_FORMAT, packetData, self.HEADER_SIZE)
+        fields      = struct.unpack_from(self.SESSION_PREFIX_FORMAT, packetData, self.HEADER_SIZE)
+        trackLength = int(fields[4])
         sessionType = int(fields[5])
         trackId     = int(fields[6])
         gamePaused  = bool(fields[11])
         trackName   = F1_TRACK_ID_MAP.get(trackId, "")
 
         with self._snapshotLock:
+            if trackLength > 200:
+                self._trackLengthMeters = float(trackLength)
             self._sessionType = sessionType
             self._trackId     = trackId
             self._trackName   = trackName
             self._gamePaused  = gamePaused
 
     def _parseLapDataPacket(self, packetData: bytes, playerCarIndex: int, packetFormat: int) -> None:
-        """Extracts lap count, lap times, track-limit flag, and DNF status from Packet 2."""
+        """Extracts lap count, lap distance, lap times, track-limit flag, and DNF status from Packet 2."""
         isF123 = packetFormat == 2023 or len(packetData) < (self.HEADER_SIZE + 22 * self.LAP_CAR_SIZE_24)
         carSize = self.LAP_CAR_SIZE_23 if isF123 else self.LAP_CAR_SIZE_24
         carOffset = self.HEADER_SIZE + (playerCarIndex * carSize)
@@ -393,29 +424,37 @@ class F1TelemetryModule(IGameTelemetrySource):
         s2Ms = int(s2Min) * 60000 + int(s2MsPart)
 
         if isF123:
+            rawDist           = float(struct.unpack_from("<f", packetData, carOffset + 18)[0])
             lapNum, pitStatus = struct.unpack_from("<BB", packetData, carOffset + 31)
             lapInvalid        = bool(struct.unpack_from("<B", packetData, carOffset + 35)[0])
             driverStatus, resultStatus = struct.unpack_from("<BB", packetData, carOffset + 42)
         else:
+            rawDist           = float(struct.unpack_from("<f", packetData, carOffset + 20)[0])
             lapNum, pitStatus = struct.unpack_from("<BB", packetData, carOffset + 33)
             lapInvalid        = bool(struct.unpack_from("<B", packetData, carOffset + 37)[0])
             driverStatus, resultStatus = struct.unpack_from("<BB", packetData, carOffset + 44)
 
+        lapDistance = max(0.0, rawDist) if math.isfinite(rawDist) else 0.0
+
         with self._snapshotLock:
-            prevLapNum = self._currentLapNum
+            prevLapNum  = self._currentLapNum
             prevBestLap = self._bestSessionLapMs
-            prevS1 = self._sector1Ms
-            prevS2 = self._sector2Ms
+            prevDist    = self._lapDistance
+            prevS1      = self._sector1Ms
+            prevS2      = self._sector2Ms
 
             self._lastLapTimeMs     = int(lastLapMs)
             self._currentLapTimeMs  = int(currentLapMs)
             self._currentLapNum     = int(lapNum)
             self._pitStatus         = int(pitStatus)
+            self._lapDistance       = lapDistance
             self._currentLapInvalid = lapInvalid
             self._driverStatus      = int(driverStatus)
             self._resultStatus      = int(resultStatus)
 
             if int(lapNum) > prevLapNum and prevLapNum > 0:
+                if prevDist > 1000.0 and prevDist > self._trackLengthMeters:
+                    self._trackLengthMeters = prevDist
                 if prevS1 > 0 and prevS2 > 0 and int(lastLapMs) > (prevS1 + prevS2):
                     s3Ms = int(lastLapMs) - prevS1 - prevS2
                     self._sector3Ms = s3Ms
@@ -423,10 +462,17 @@ class F1TelemetryModule(IGameTelemetrySource):
                         self._bestSector3Ms = s3Ms
                 if prevBestLap > 0 and int(lastLapMs) > 0:
                     self._deltaToBestMs = max(-9999, min(9999, int(lastLapMs) - prevBestLap))
+                if int(lastLapMs) > 0 and not lapInvalid and (prevBestLap == 0 or int(lastLapMs) < prevBestLap):
+                    if self._currentLapDistMap:
+                        self._bestLapDistMap = dict(self._currentLapDistMap)
+                self._currentLapDistMap = {}
                 if s1Ms == 0:
                     self._sector1Ms = 0
                 if s2Ms == 0:
                     self._sector2Ms = 0
+
+            if int(currentLapMs) > 0 and lapDistance > 0.0 and not lapInvalid:
+                self._currentLapDistMap[int(lapDistance // 25.0)] = int(currentLapMs)
 
             if s1Ms > 0:
                 self._sector1Ms = s1Ms
@@ -448,6 +494,9 @@ class F1TelemetryModule(IGameTelemetrySource):
 
             if lastLapMs > 0 and (self._bestSessionLapMs == 0 or lastLapMs < self._bestSessionLapMs):
                 self._bestSessionLapMs = int(lastLapMs)
+
+            if self._bestSessionLapMs > 0 and (lapDistance > 25.0 or int(lapDistance // 25.0) in self._bestLapDistMap):
+                self._deltaToBestMs = self._computeLiveDeltaLocked(self._bestSessionLapMs)
 
     def _parseCarTelemetryPacket(self, packetData: bytes, playerCarIndex: int) -> None:
         """Extracts speed, pedals, gear, RPM LEDs, and active DRS from Packet 6."""

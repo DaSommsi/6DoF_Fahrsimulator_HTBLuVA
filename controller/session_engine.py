@@ -101,9 +101,42 @@ class AutomatedSessionEngine:
 
         self._lastUdpButtons: int = 0
         self._lastBroadcastTs: float = 0.0
+        self._cachedSettings: Dict[str, Any] = self.db.getAllSettings()
+        self._lastSettingsSyncTs: float = 0.0
+        self._cachedLeaderBestMs: Optional[int] = None
+        self._lastLeaderSyncTs: float = 0.0
 
         if self.f1Module is not None:
             self.f1Module.registerButtonCallback(self._onUdpButtonBitmask)
+
+    def invalidateCaches(self) -> None:
+        """Forces immediate refresh of cached DB settings and leaderboard record on next access."""
+        self._lastSettingsSyncTs = 0.0
+        self._lastLeaderSyncTs   = 0.0
+
+    def _getCachedSettings(self, forceRefresh: bool = False) -> Dict[str, Any]:
+        """Returns booth settings with a 0.5s monotonic cache to keep 60 Hz HUD polling lock-free."""
+        nowMono = time.monotonic()
+        if forceRefresh or (nowMono - self._lastSettingsSyncTs) >= 0.5:
+            self._cachedSettings     = self.db.getAllSettings()
+            self._lastSettingsSyncTs = nowMono
+        return self._cachedSettings
+
+    def _getCachedLeaderboardRecordMs(self, settings: Dict[str, Any]) -> Optional[int]:
+        """Returns the #1 leaderboard lap time in ms using a 1.0s monotonic cache."""
+        nowMono = time.monotonic()
+        if (nowMono - self._lastLeaderSyncTs) >= 1.0:
+            try:
+                board = self.db.getLeaderboard(
+                    trackName=settings.get("activeTrack"),
+                    scope=settings.get("leaderboardScope", "today"),
+                    limit=1,
+                )
+                self._cachedLeaderBestMs = int(board[0]["lapTimeMs"]) if board else None
+            except Exception:
+                self._cachedLeaderBestMs = None
+            self._lastLeaderSyncTs = nowMono
+        return self._cachedLeaderBestMs
 
     def start(self) -> None:
         """Starts the 20 Hz background session supervision thread."""
@@ -169,7 +202,7 @@ class AutomatedSessionEngine:
             if self.phase == SessionPhase.EMERGENCY_STOP:
                 raise QueueError("Not-Stopp ist aktiv. Bitte zuerst Not-Stopp quittieren.", 409)
 
-            settings = self.db.getAllSettings()
+            settings = self._getCachedSettings(forceRefresh=True)
             if entryId is None:
                 called = self.db.getPublicState().get("calledDrivers") or []
                 if called:
@@ -248,7 +281,7 @@ class AutomatedSessionEngine:
             if fromFallback and not self._userTouchedPreset:
                 self.selectedPreset = "Standard"
 
-            settings = self.db.getAllSettings()
+            settings = self._getCachedSettings(forceRefresh=True)
             self.profileMgr.selectPreset(self.selectedPreset)
             self.wheelbaseMgr.applyPreset(self.selectedPreset)
 
@@ -430,7 +463,8 @@ class AutomatedSessionEngine:
                 pass
 
         if self.phase in (SessionPhase.WELCOME_PREP, SessionPhase.HOMING_WAIT, SessionPhase.RACING, SessionPhase.SESSION_END):
-            if (now - self._lastBroadcastTs) >= 1.0:
+            minInterval = 0.20 if self.phase == SessionPhase.RACING else 1.0
+            if (now - self._lastBroadcastTs) >= minInterval:
                 self._lastBroadcastTs = now
                 self._notifyChanged()
 
@@ -513,7 +547,7 @@ class AutomatedSessionEngine:
             self.phase = SessionPhase.IDLE
             return
 
-        settings   = self.db.getAllSettings()
+        settings   = self._getCachedSettings()
         snap       = self.f1Module.getSnapshot() if self.f1Module is not None else None
         targetLaps = int(settings.get("targetLaps", 3))
         countOut   = bool(settings.get("countOutLap", False))
@@ -523,7 +557,9 @@ class AutomatedSessionEngine:
         # 1. Live track synchronization with F1 24 UDP trackId
         if snap and snap.trackName and settings.get("autoTrackSync", True):
             if snap.trackName != settings.get("activeTrack"):
-                self.db.updateSettings({"activeTrack": snap.trackName})
+                self._cachedSettings = self.db.updateSettings({"activeTrack": snap.trackName})
+                self._lastSettingsSyncTs = time.monotonic()
+                self._lastLeaderSyncTs   = 0.0
 
         # 2. Terminal Crash / DNF check
         if snap and snap.resultStatus in (4, 5, 7):
@@ -574,7 +610,8 @@ class AutomatedSessionEngine:
     def _finishRaceSession(self, now: float, reason: str) -> None:
         """Auto-pauses F1 24, soft-parks ESP32, stores best lap, and opens End-Screen."""
         with self._lock:
-            settings = self.db.getAllSettings()
+            settings = self._getCachedSettings(forceRefresh=True)
+            self._lastLeaderSyncTs = 0.0
             if self.f1Module is not None:
                 self.f1Module.setMotionStreaming(False)
 
@@ -643,11 +680,15 @@ class AutomatedSessionEngine:
             self.phase = SessionPhase.IDLE
         self._notifyChanged()
 
-    def getEngineSnapshot(self) -> Dict[str, Any]:
-        """Returns complete SessionEngine + Telemetry state for Web UI, Overlay, and API."""
+    def getFastOverlayState(
+        self,
+        leaderboardRecordMs: Optional[int] = None,
+        settingsOverride: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Returns 60 Hz SessionEngine + Telemetry state using cached settings for zero-lag overlay updates."""
         with self._lock:
             snap     = self.f1Module.getSnapshot() if self.f1Module is not None else None
-            settings = self.db.getAllSettings()
+            settings = settingsOverride if settingsOverride is not None else self._getCachedSettings()
             targetLaps = int(settings.get("targetLaps", 3))
             countOut   = bool(settings.get("countOutLap", False))
             slotSec    = int(settings.get("slotDurationSec", 180))
@@ -663,6 +704,27 @@ class AutomatedSessionEngine:
                 and snap.currentLapNum <= max(1, self._initialLapNum)
                 and self.completedFlyingLaps == 0
             )
+
+            recordMs = (
+                int(leaderboardRecordMs)
+                if leaderboardRecordMs is not None and leaderboardRecordMs > 0
+                else self._getCachedLeaderboardRecordMs(settings)
+            )
+            sessionBestRefMs = (
+                self.bestValidLapMs
+                or (snap.bestSessionLapMs if snap and snap.bestSessionLapMs > 0 else None)
+                or recordMs
+            )
+            recordRefMs = (
+                recordMs
+                or self.bestValidLapMs
+                or (snap.bestSessionLapMs if snap and snap.bestSessionLapMs > 0 else None)
+            )
+
+            deltaSessionMs = self.f1Module.computeLiveDeltaMs(sessionBestRefMs) if self.f1Module is not None else 0
+            deltaRecordMs  = self.f1Module.computeLiveDeltaMs(recordRefMs) if self.f1Module is not None else 0
+            deltaMode      = str(settings.get("hudDeltaReference", "session_best"))
+            activeDeltaMs  = deltaRecordMs if deltaMode == "daily_record" else deltaSessionMs
 
             return {
                 "phase": self.phase.value,
@@ -688,6 +750,7 @@ class AutomatedSessionEngine:
                 "mockF1Running": bool(self.mockSender and self.mockSender.isRunning),
                 "lastSummary": self.lastSummary,
                 "emergencyReason": self.emergencyReason,
+                "hudDeltaReference": deltaMode,
                 "telemetry": {
                     "isConnected": snap.isConnected if snap else False,
                     "packetRateHz": round(snap.packetRateHz, 1) if snap else 0.0,
@@ -698,6 +761,7 @@ class AutomatedSessionEngine:
                     "currentLapTimeMs": snap.currentLapTimeMs if snap else 0,
                     "currentLapFormatted": formatMsToLapTime(snap.currentLapTimeMs if snap else None),
                     "lastLapTimeMs": snap.lastLapTimeMs if snap else 0,
+                    "lapDistance": round(snap.lapDistance, 1) if snap else 0.0,
                     "currentLapInvalid": snap.currentLapInvalid if snap else False,
                     "resultStatus": snap.resultStatus if snap else 0,
                     "gamePaused": snap.gamePaused if snap else False,
@@ -718,6 +782,12 @@ class AutomatedSessionEngine:
                     "bestSector1Ms": snap.bestSector1Ms if snap else 0,
                     "bestSector2Ms": snap.bestSector2Ms if snap else 0,
                     "bestSector3Ms": snap.bestSector3Ms if snap else 0,
-                    "deltaToBestMs": snap.deltaToBestMs if snap else 0,
+                    "deltaToSessionBestMs": deltaSessionMs,
+                    "deltaToRecordMs": deltaRecordMs,
+                    "deltaToBestMs": activeDeltaMs,
                 },
             }
+
+    def getEngineSnapshot(self) -> Dict[str, Any]:
+        """Returns complete SessionEngine + Telemetry state for Web UI, Overlay, and API."""
+        return self.getFastOverlayState()

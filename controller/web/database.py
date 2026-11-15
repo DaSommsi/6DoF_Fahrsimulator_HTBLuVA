@@ -57,6 +57,12 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "autoTrackSync": True,
     "homingTimeoutSec": 8,
     "activeGame": "F1 24",
+    "hudDeltaReference": "session_best",
+    "hudShowBestRecord": True,
+    "hudShowCenterTiming": True,
+    "hudShowHexaStatus": True,
+    "hudShowLeftSectorsG": True,
+    "hudShowRightTelemetry": True,
 }
 
 _BLOCKED_NICKNAME_TERMS = (
@@ -1231,6 +1237,12 @@ class QueueDatabaseManager:
                     "overlayCountdownSec": settings["overlayCountdownSec"],
                     "endScreenDurationSec": settings["endScreenDurationSec"],
                     "activeGame": settings["activeGame"],
+                    "hudDeltaReference": settings["hudDeltaReference"],
+                    "hudShowBestRecord": bool(settings["hudShowBestRecord"]),
+                    "hudShowCenterTiming": bool(settings["hudShowCenterTiming"]),
+                    "hudShowHexaStatus": bool(settings["hudShowHexaStatus"]),
+                    "hudShowLeftSectorsG": bool(settings["hudShowLeftSectorsG"]),
+                    "hudShowRightTelemetry": bool(settings["hudShowRightTelemetry"]),
                 },
                 "activeDriver": self._stripSensitiveFields(activeDict) if activeDict else None,
                 "calledDrivers": [self._stripSensitiveFields(c) for c in calledRows],

@@ -629,3 +629,217 @@ def test_overlayRendersAllPhasesAndHudPods(tmp_path):
             chromaImg = rgbaToChromaRgb(podImg)
             assert chromaImg.mode == "RGB"
             assert chromaImg.getpixel((0, 0)) == CHROMA_RGB
+
+
+def test_overlayFlagRemovalAndEndCheckeredPreserved():
+    """Ensures no country flag renders in top-center HUD pod while Session End keeps checkered flag."""
+    from controller.gui.ingame_overlay import OverlayArtworkRenderer
+
+    renderer = OverlayArtworkRenderer()
+    centerPod = renderer._renderPodTopCenterTiming(
+        1.0,
+        {"selectedPreset": "Standard", "completedFlyingLaps": 1, "targetLaps": 3, "raceRemainingSec": 120},
+        {"deltaToBestMs": -150, "currentLapFormatted": "1:12.345"},
+        {"nickname": "MAX"},
+        "RACING",
+        settings={"hudDeltaReference": "session_best"},
+    )
+    # Inspect the left badge band where the 3-stripe flag previously existed: no saturated flag blue allowed.
+    for px in range(34, 72):
+        for py in range(48, 76):
+            r, g, b, _a = centerPod.getpixel((px, py))
+            assert not (b > 200 and r < 80), f"Unexpected flag blue pixel at ({px},{py}): {(r, g, b)}"
+
+    endFrame = renderer.renderEndScreen(
+        1920,
+        1080,
+        {
+            "driver": {"nickname": "MAX"},
+            "selectedPreset": "Standard",
+            "endScreenRemainingSec": 15.0,
+            "autoCycleEnabled": True,
+            "lastSummary": {
+                "nickname": "MAX",
+                "dailyRank": 2,
+                "dailyTotal": 12,
+                "bestLapFormatted": "1:12.405",
+                "preset": "Standard",
+            },
+        },
+    )
+    # Verify tilted checkered flag light square remains visible in top-left of Session End screen.
+    lightCells = sum(
+        1
+        for px in range(132, 185, 3)
+        for py in range(154, 188, 3)
+        if endFrame.getpixel((px, py))[0] >= 135 and endFrame.getpixel((px, py))[2] >= 160
+    )
+    assert lightCells > 0
+
+
+def test_hudPodTogglesAndSettingsPersistence(tmp_path):
+    """Verifies DB persistence and individual toggling of all 5 Racing HUD pod switches."""
+    from controller.gui.ingame_overlay import OverlayArtworkRenderer
+
+    db, _pm, _spy, _f1, _me, _wb, _ms, _eng = _createTestRig(tmp_path)
+    try:
+        toggleKeys = [
+            "hudShowBestRecord",
+            "hudShowCenterTiming",
+            "hudShowHexaStatus",
+            "hudShowLeftSectorsG",
+            "hudShowRightTelemetry",
+        ]
+        defaults = db.getAllSettings()
+        assert defaults["hudDeltaReference"] == "session_best"
+        for k in toggleKeys:
+            assert defaults[k] is True
+
+        renderer = OverlayArtworkRenderer()
+        snap = {"phase": "RACING", "driver": {"nickname": "MAX"}, "selectedPreset": "Standard", "telemetry": {}}
+
+        allOnState = db.getPublicState()
+        assert len(renderer.renderHudPods(1920, 1080, allOnState, snap)) == 5
+
+        for k in toggleKeys:
+            db.updateSettings({k: False})
+            state = db.getPublicState()
+            assert state["settings"][k] is False
+            assert len(renderer.renderHudPods(1920, 1080, state, snap)) == 4
+            db.updateSettings({k: True})
+
+        db.updateSettings(
+            {
+                "hudDeltaReference": "daily_record",
+                "hudShowBestRecord": False,
+                "hudShowCenterTiming": False,
+                "hudShowHexaStatus": False,
+                "hudShowLeftSectorsG": False,
+                "hudShowRightTelemetry": False,
+            }
+        )
+        allOffState = db.getPublicState()
+        assert allOffState["settings"]["hudDeltaReference"] == "daily_record"
+        assert len(renderer.renderHudPods(1920, 1080, allOffState, snap)) == 0
+    finally:
+        db.close()
+
+
+def test_liveDistanceDeltaAndReferenceSelection(tmp_path):
+    """Checks distance-bucket live delta computation and session_best vs daily_record selection."""
+    db, _pm, _spy, f1Mod, _me, _wb, _ms, engine = _createTestRig(tmp_path)
+    try:
+        # Lap 1 sample at 1500m -> 32_000 ms, then finish lap 1 in 75_000 ms to lock distance map.
+        f1Mod.injectPacket(buildF1SessionPacket(trackId=19, gamePaused=False))
+        f1Mod.injectPacket(buildF1LapDataPacket(currentLapNum=1, currentLapTimeMs=32_000, lapDistance=1500.0))
+        f1Mod.injectPacket(
+            buildF1LapDataPacket(
+                currentLapNum=2,
+                lastLapTimeMs=75_000,
+                currentLapTimeMs=500,
+                lapDistance=25.0,
+                currentLapInvalid=False,
+            )
+        )
+        engine.completedFlyingLaps = 1
+        engine.bestValidLapMs = 75_000
+
+        # On lap 2 at 1500m with 31_200 ms -> -800 ms vs 75s session best; vs 70s record gives positive delta.
+        f1Mod.injectPacket(
+            buildF1LapDataPacket(
+                currentLapNum=2,
+                lastLapTimeMs=75_000,
+                currentLapTimeMs=31_200,
+                lapDistance=1500.0,
+            )
+        )
+
+        deltaSession = f1Mod.computeLiveDeltaMs(75_000)
+        deltaRecord  = f1Mod.computeLiveDeltaMs(70_000)
+        assert deltaSession == -800
+        assert deltaRecord > 0
+
+        snapSession = engine.getFastOverlayState(
+            leaderboardRecordMs=70_000,
+            settingsOverride={"hudDeltaReference": "session_best"},
+        )
+        assert snapSession["telemetry"]["deltaToSessionBestMs"] == deltaSession
+        assert snapSession["telemetry"]["deltaToRecordMs"] == deltaRecord
+        assert snapSession["telemetry"]["deltaToBestMs"] == deltaSession
+
+        snapRecord = engine.getFastOverlayState(
+            leaderboardRecordMs=70_000,
+            settingsOverride={"hudDeltaReference": "daily_record"},
+        )
+        assert snapRecord["telemetry"]["deltaToBestMs"] == deltaRecord
+    finally:
+        db.close()
+
+
+def test_overlayCachedRenderPerformance():
+    """Verifies cached Welcome switches, Briefing/End ticks, and 5-zone HUD render well below frame budget."""
+    from controller.gui.ingame_overlay import OverlayArtworkRenderer
+
+    renderer = OverlayArtworkRenderer()
+    publicState = {
+        "hardware": {"connected": True, "stateId": 5, "motionGainPct": 70},
+        "leaderboard": [{"lapTimeFormatted": "1:11.900"}],
+        "settings": {
+            "hudDeltaReference": "session_best",
+            "hudShowBestRecord": True,
+            "hudShowCenterTiming": True,
+            "hudShowHexaStatus": True,
+            "hudShowLeftSectorsG": True,
+            "hudShowRightTelemetry": True,
+        },
+    }
+    wSanft = {"phase": "WELCOME_PREP", "driver": {"nickname": "Max"}, "selectedPreset": "Sanft / Besucher"}
+    wStd   = {"phase": "WELCOME_PREP", "driver": {"nickname": "Max"}, "selectedPreset": "Standard"}
+    brief  = {"phase": "HOMING_WAIT", "driver": {"nickname": "Max"}, "selectedPreset": "Standard", "briefingRemainingSec": 6.2, "briefingTotalSec": 8.0}
+    endS   = {"phase": "SESSION_END", "driver": None, "selectedPreset": "Standard", "endScreenRemainingSec": 12.0, "autoCycleEnabled": True, "lastSummary": {"nickname": "Max", "dailyRank": 1, "dailyTotal": 8, "bestLapFormatted": "1:12.100", "preset": "Standard"}}
+    raceS  = {"phase": "RACING", "driver": {"nickname": "Max"}, "selectedPreset": "Standard", "completedFlyingLaps": 1, "targetLaps": 3, "bestValidLapFormatted": "1:12.500", "raceRemainingSec": 95, "telemetry": {"deltaToSessionBestMs": -120, "currentLapFormatted": "0:41.200", "gear": 5, "speedKmh": 238, "throttle": 0.9, "brake": 0.0, "revLightsPercent": 72, "ersPercent": 88}}
+
+    # Warm caches first.
+    renderer.renderWelcomeScreen(1920, 1080, publicState, wSanft)
+    renderer.renderWelcomeScreen(1920, 1080, publicState, wStd)
+    renderer.renderBriefingScreen(1920, 1080, publicState, brief)
+    renderer.renderEndScreen(1920, 1080, endS)
+    renderer.renderHudPods(1920, 1080, publicState, raceS)
+
+    t0 = time.perf_counter()
+    renderer.renderWelcomeScreen(1920, 1080, publicState, wSanft)
+    welcomeMs = (time.perf_counter() - t0) * 1000.0
+
+    t0 = time.perf_counter()
+    renderer.renderBriefingScreen(1920, 1080, publicState, {**brief, "briefingRemainingSec": 5.1})
+    briefMs = (time.perf_counter() - t0) * 1000.0
+
+    t0 = time.perf_counter()
+    renderer.renderEndScreen(1920, 1080, {**endS, "endScreenRemainingSec": 11.0})
+    endMs = (time.perf_counter() - t0) * 1000.0
+
+    t0 = time.perf_counter()
+    pods = renderer.renderHudPods(1920, 1080, publicState, raceS)
+    hudMs = (time.perf_counter() - t0) * 1000.0
+
+    assert len(pods) == 5
+    assert welcomeMs < 80.0
+    assert briefMs < 80.0
+    assert endMs < 80.0
+    assert hudMs < 80.0
+
+
+def test_macroFocusRecoveryAndWindowTitleMatching():
+    """Checks game window title matching filters and FOCUS -> MOUSE -> ENTER restart order."""
+    assert GameMacroExecutor._isMatchingGameWindow("F1® 24", "F1 24") is True
+    assert GameMacroExecutor._isMatchingGameWindow("F1 24 (DX12)", "F1 24") is True
+    assert GameMacroExecutor._isMatchingGameWindow("HEXADRIVE Cockpit Overlay", "F1 24") is False
+    assert GameMacroExecutor._isMatchingGameWindow("HEXADRIVE Control Hub — Google Chrome", "F1 24") is False
+
+    macro = GameMacroExecutor(dryRun=True)
+    macro.triggerSessionRestart(gameName="F1 24", mode="TIME_TRIAL")
+
+    focusIdx = macro.executedMacros.index("FOCUS:F1 24")
+    clickIdx = macro.executedMacros.index("MOUSE:LEFT_CLICK")
+    enterIdx = macro.executedMacros.index("KEY:ENTER")
+    assert focusIdx < clickIdx < enterIdx

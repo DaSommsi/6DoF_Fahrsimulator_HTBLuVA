@@ -85,6 +85,8 @@ class HexaDriveWebServer:
         self._server: Optional[uvicorn.Server] = None
         self._thread: Optional[threading.Thread] = None
         self.onStateChanged: Optional[Callable[[], None]] = None
+        self._publicCache: Optional[Dict[str, Any]] = None
+        self._publicCacheTs: float = 0.0
 
         webRoot          = os.path.dirname(os.path.abspath(__file__))
         self._staticDir  = os.path.join(webRoot, "static")
@@ -282,8 +284,20 @@ class HexaDriveWebServer:
             except Exception:
                 pass
 
+    def getPublicStateSnapshot(self, maxAgeSec: float = 0.4) -> Dict[str, Any]:
+        """Returns a cached DB public snapshot paired with live hardware status for fast overlay polls."""
+        nowMono = time.monotonic()
+        hwSnap  = self.getHardwareSnapshot()
+        if self._publicCache is None or (nowMono - self._publicCacheTs) >= maxAgeSec:
+            self._publicCache   = self.db.getPublicState(hardwareStatus=hwSnap)
+            self._publicCacheTs = nowMono
+        else:
+            self._publicCache["hardware"] = hwSnap
+        return self._publicCache
+
     async def _broadcastChange(self) -> None:
         """Broadcasts updated queue/settings state via WebSockets and notifies local UI callback."""
+        self._publicCacheTs = 0.0
         await self.wsHub.broadcastAll(self.db, self.getHardwareSnapshot())
         self._invokeLocalStateCallback()
 
@@ -307,6 +321,7 @@ class HexaDriveWebServer:
 
     def _broadcastFromSyncThread(self) -> None:
         """Schedules WebSocket broadcast from synchronous UI threads and triggers local listener."""
+        self._publicCacheTs = 0.0
         self.wsHub.scheduleBroadcast(self.db, self.getHardwareSnapshot())
         self._invokeLocalStateCallback()
 
@@ -551,6 +566,9 @@ class HexaDriveWebServer:
             requireAdmin(authorization, admin_token, hexadrive_admin)
             updates = body.model_dump(exclude_none=True)
             updated = self.db.updateSettings(updates)
+            self._publicCacheTs = 0.0
+            if self.sessionEngine is not None:
+                self.sessionEngine.invalidateCaches()
             await self._broadcastChange()
             return updated
 

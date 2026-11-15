@@ -156,6 +156,12 @@ class SettingsUpdateRequest(BaseModel):
     autoTrackSync: Optional[bool] = None
     homingTimeoutSec: Optional[int] = Field(default=None, ge=2, le=30)
     activeGame: Optional[str] = None
+    hudDeltaReference: Optional[str] = Field(default=None, pattern="^(session_best|daily_record)$")
+    hudShowBestRecord: Optional[bool] = None
+    hudShowCenterTiming: Optional[bool] = None
+    hudShowHexaStatus: Optional[bool] = None
+    hudShowLeftSectorsG: Optional[bool] = None
+    hudShowRightTelemetry: Optional[bool] = None
 
 
 def parseLapTimeToMs(rawInput: Optional[str]) -> Optional[int]:

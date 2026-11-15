@@ -68,6 +68,7 @@ class TelemetrySnapshot:
     lastLapTimeMs: int     = 0
     currentLapTimeMs: int  = 0
     bestSessionLapMs: int  = 0
+    lapDistance: float     = 0.0
     currentLapInvalid: bool = False
     driverStatus: int      = 0
     resultStatus: int      = 0
