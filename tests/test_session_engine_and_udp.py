@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from controller.games.f1_mock_sender import (
     F1MockUdpSender,
     buildF1ButtonEventPacket,
+    buildF1CarTelemetryPacket,
     buildF1LapDataPacket,
     buildF1MotionPacket,
     buildF1SessionPacket,
@@ -151,6 +152,25 @@ def test_udpBinaryParsingF123AndF124(tmp_path):
         # Button event packet notifies registered callbacks
         f1Mod.injectPacket(buildF1ButtonEventPacket(buttonBitmask=0x0040))
         assert receivedButtons == [0x0040]
+
+        # CarTelemetry Packet 6 populates speed, gear, rev lights, and DRS for Driving HUD
+        f1Mod.injectPacket(
+            buildF1CarTelemetryPacket(
+                speedKmh=284,
+                gear=7,
+                throttle=0.95,
+                brake=0.0,
+                engineRpm=11450,
+                revLightsPercent=80,
+                drs=1,
+                packetFormat=2024,
+            )
+        )
+        hudSnap = f1Mod.getSnapshot()
+        assert hudSnap.speedKmh == 284
+        assert hudSnap.gear == 7
+        assert hudSnap.revLightsPercent == 80
+        assert hudSnap.drsActive is True
     finally:
         db.close()
 
@@ -201,17 +221,21 @@ def test_sessionEngineFullCycleOutLapAndLeaderboard(tmp_path):
             experiencePreset="Sanft / Besucher",
         )
 
-        # Step 1: Prepare next driver -> WELCOME_PREP + CSTARTX homing started in parallel
+        # Step 1: Prepare next driver -> WELCOME_PREP while platform stays safely parked
         engine.prepareNextDriver(visitor["id"])
         assert engine.phase == SessionPhase.WELCOME_PREP
-        assert serialSpy.startCalls == 1
+        assert serialSpy.startCalls == 0
         assert f1Mod.motionStreamingEnabled is False
 
-        # Step 2: Navigate to next preset resets countdown; untouched countdown defaults to Standard
+        # Step 2: Navigate right (clamps at hidden Ferner Modus), select Standard, then start homing
         now = time.time()
-        chosen = engine.navigateOverlayPreset("next")
-        assert chosen == "Standard"
+        assert engine.navigateOverlayPreset("next") == "Standard"
+        assert engine.navigateOverlayPreset("next") == "Intensiv / Racer"
+        assert engine.navigateOverlayPreset("next") == "Ferner Modus"
+        assert engine.navigateOverlayPreset("next") == "Ferner Modus"
+        engine.selectOverlayPresetByName("Standard")
         assert engine.confirmDriverReady(fromFallback=False, nowTs=now)
+        assert serialSpy.startCalls == 1
 
         # Wait in HOMING_WAIT until ESP32 reports stateId == 5 (RUNNING)
         assert engine.phase == SessionPhase.HOMING_WAIT
@@ -263,8 +287,8 @@ def test_sessionEngineFullCycleOutLapAndLeaderboard(tmp_path):
         assert len(board) == 1
         assert board[0]["lapTimeMs"] == 77500
 
-        # After 10s end-screen duration -> automatically returns to IDLE
-        engine.tickOnce(nowTs=now + 16.0)
+        # After 15s end-screen duration -> automatically returns to IDLE
+        engine.tickOnce(nowTs=now + 21.0)
         assert engine.phase == SessionPhase.IDLE
     finally:
         db.close()
@@ -293,20 +317,20 @@ def test_sessionEngineInvalidLapLeaderboardFlagAndDnfCrash(tmp_path):
         assert engine.lastSummary["isValidLap"] is False
         assert db.getLeaderboard() == []
 
-        engine.tickOnce(nowTs=now + 15.0)
+        engine.tickOnce(nowTs=now + 17.0)
         assert engine.phase == SessionPhase.IDLE
 
         # Subcase B: allowInvalidLapsInLeaderboard=True includes an invalid lap upon completion
         db.updateSettings({"allowInvalidLapsInLeaderboard": True})
         d1b = db.createCheckinEntry(nickname="CutterAllowed", consentAccepted=True)
         engine.prepareNextDriver(d1b["id"])
-        engine.confirmDriverReady(nowTs=now + 16.0)
-        engine.tickOnce(nowTs=now + 16.1)
+        engine.confirmDriverReady(nowTs=now + 18.0)
+        engine.tickOnce(nowTs=now + 18.1)
         f1Mod.injectPacket(buildF1LapDataPacket(currentLapNum=1, currentLapInvalid=True))
-        engine.tickOnce(nowTs=now + 16.5)
+        engine.tickOnce(nowTs=now + 18.5)
         f1Mod.injectPacket(buildF1LapDataPacket(currentLapNum=2, lastLapTimeMs=71200, currentLapInvalid=False))
-        engine.tickOnce(nowTs=now + 17.0)
-        engine.tickOnce(nowTs=now + 30.0)
+        engine.tickOnce(nowTs=now + 19.0)
+        engine.tickOnce(nowTs=now + 35.0)
 
         boardNow = db.getLeaderboard()
         assert len(boardNow) == 1
@@ -315,12 +339,12 @@ def test_sessionEngineInvalidLapLeaderboardFlagAndDnfCrash(tmp_path):
         # Subcase C: DNF / Terminal crash (resultStatus=5) ends session immediately
         d2 = db.createCheckinEntry(nickname="CrashTest", consentAccepted=True)
         engine.prepareNextDriver(d2["id"])
-        engine.confirmDriverReady(nowTs=now + 35.0)
-        engine.tickOnce(nowTs=now + 35.1)
+        engine.confirmDriverReady(nowTs=now + 37.0)
+        engine.tickOnce(nowTs=now + 37.1)
         assert engine.phase == SessionPhase.RACING
 
         f1Mod.injectPacket(buildF1LapDataPacket(currentLapNum=1, resultStatus=5))
-        engine.tickOnce(nowTs=now + 35.5)
+        engine.tickOnce(nowTs=now + 37.5)
         assert engine.phase == SessionPhase.SESSION_END
         assert "DNF" in engine.lastSummary["reason"]
     finally:
@@ -415,6 +439,19 @@ def test_webApiAutomationLiveMotionRegularQueueAndCsv(tmp_path):
             assert ovRes.status_code == 200
             assert ovRes.json()["selectedPreset"] == "Ferner Modus"
             assert ovRes.json()["phase"] == "HOMING_WAIT"
+
+            # Confirming again during HOMING_WAIT acknowledges Screen 2 Safety Briefing
+            ovBriefRes = client.post("/api/session/overlay/select", json={"confirm": True})
+            assert ovBriefRes.status_code == 200
+
+            # Toggle Auto-Cycle via Admin API
+            acOff = client.post("/api/admin/session/auto-cycle?enabled=false", headers=headers)
+            assert acOff.status_code == 200
+            assert acOff.json()["autoCycleEnabled"] is False
+
+            acOn = client.post("/api/admin/session/auto-cycle?enabled=true", headers=headers)
+            assert acOn.status_code == 200
+            assert acOn.json()["autoCycleEnabled"] is True
 
             # Advance engine manually into RACING
             serialSpy.hardwareStatus.stateId = 5
