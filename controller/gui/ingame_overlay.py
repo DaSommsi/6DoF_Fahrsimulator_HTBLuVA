@@ -280,7 +280,7 @@ class InGameMiniOverlay:
 
     def _schedulePoll(self) -> None:
         if self.isVisible:
-            self._pollJobId = self._parentRoot.after(40, self._pollLoop)
+            self._pollJobId = self._parentRoot.after(25, self._pollLoop)
 
     def _pollLoop(self) -> None:
         """Reads wheel buttons and refreshes live HUD telemetry at 25 Hz."""
@@ -330,6 +330,7 @@ class InGameMiniOverlay:
             else:
                 newStyle = (style | WS_EX_LAYERED) & ~WS_EX_TRANSPARENT
             ctypes.windll.user32.SetWindowLongW(hwnd, GWL_EXSTYLE, newStyle)
+            self._window.update_idletasks()
         except Exception:
             pass
 

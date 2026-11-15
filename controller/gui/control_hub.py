@@ -305,7 +305,8 @@ class HexaDriveControlHubApp:
             strip,
             text=(
                 "⚡ SCHNELLSTART:  1. F1 24 'Fenster ohne Rahmen' + UDP 4123   |   "
-                "2. '1-KLICK MESSE-START'   |   3. Admin-Leitstand: 1× Fahrer laden (danach 15s Auto-Zyklus)"
+                "2. '1-KLICK MESSE-START' (lädt 1. Fahrer automatisch)   |   "
+                "3. Danach automatischer 15s-Zyklus"
             ),
             bg="#0c4a6e",
             fg="#e0f2fe",
@@ -747,16 +748,31 @@ class HexaDriveControlHubApp:
             self._flashHubFeedback("6DoF Motion Studio geöffnet", "#0284c7")
 
     def _runOneClickMesseStart(self) -> None:
-        """Readies the booth in 1 click: connects ESP32, starts F1 UDP, launches Ngrok & Overlay."""
+        """Readies the booth in 1 click: connects hardware/UDP/Ngrok, opens overlay, and calls 1st driver."""
         if not self._serial.isConnected:
             self._attemptInitialConnection()
         if not self._f1Module.isRunning:
             self._f1Module.startBackground(udpPort=self._profileMgr.hardware.f1UdpPort)
         self._autoStartNgrokTunnel()
 
+        startedEntry = None
+        if self._sessionEngine is not None:
+            startedEntry = self._sessionEngine.enableAutoStartFromIdle()
+
         if self._webServer is not None and (self._miniOverlay is None or not self._miniOverlay.isVisible):
             self._toggleMiniOverlay()
-        self._flashHubFeedback("✓ MESSE-START AKTIV: UDP + Overlay + Ngrok!")
+        elif self._miniOverlay is not None and self._miniOverlay.isVisible and self._webServer is not None:
+            self._miniOverlay.refreshFromState(
+                self._webServer.db.getPublicState(self._webServer.getHardwareSnapshot())
+            )
+
+        self._refreshQueueAndTunnelTiles(force=True)
+        if startedEntry is not None:
+            self._flashHubFeedback(
+                f"✓ MESSE-START AKTIV · Fahrer #{startedEntry['ticketNumber']} {startedEntry['nickname']} bereit!"
+            )
+        else:
+            self._flashHubFeedback("✓ MESSE-START AKTIV · Erster Check-in startet automatisch!")
 
     @staticmethod
     def _findNgrokExecutable() -> Optional[str]:

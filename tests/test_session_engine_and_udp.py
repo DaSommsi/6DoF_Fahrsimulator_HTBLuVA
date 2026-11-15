@@ -243,12 +243,14 @@ def test_sessionEngineFullCycleOutLapAndLeaderboard(tmp_path):
         assert engine.phase == SessionPhase.HOMING_WAIT
         assert len(macroExec.executedMacros) == 0
 
-        # ESP32 reaches RUNNING -> enters RACING and runs F1 restart macro
+        # ESP32 reaches RUNNING -> enters RACING, left-clicks to focus F1 24, then sends ENTER
         serialSpy.hardwareStatus.stateId = 5
         engine.tickOnce(nowTs=now + 1.0)
         assert engine.phase == SessionPhase.RACING
         assert f1Mod.motionStreamingEnabled is True
-        assert any("DOWN" in key or "ENTER" in key for key in macroExec.executedMacros)
+        assert "MOUSE:LEFT_CLICK" in macroExec.executedMacros
+        assert "KEY:ENTER" in macroExec.executedMacros
+        assert macroExec.executedMacros.index("MOUSE:LEFT_CLICK") < macroExec.executedMacros.index("KEY:ENTER")
 
         # Lap 1 (Out-Lap) transitions to Lap 2 -> completedFlyingLaps MUST stay 0!
         f1Mod.injectPacket(buildF1LapDataPacket(currentLapNum=1, lastLapTimeMs=0, currentLapTimeMs=5000))
@@ -274,10 +276,11 @@ def test_sessionEngineFullCycleOutLapAndLeaderboard(tmp_path):
         )
         engine.tickOnce(nowTs=now + 5.0)
 
-        # Target 2 flying laps reached -> stops motion, pauses F1, parks ESP, saves valid 77500 ms!
+        # Target 2 flying laps reached -> stops motion, pauses F1 once (1x ESC), parks ESP, saves valid 77500 ms!
         assert engine.phase == SessionPhase.SESSION_END
         assert f1Mod.motionStreamingEnabled is False
-        assert "PAUSE:ESC" in macroExec.executedMacros
+        assert macroExec.executedMacros.count("PAUSE:ESC") == 1
+        assert macroExec.executedMacros.count("KEY:ESC") == 1
         assert serialSpy.neutralCalls >= 1
         assert serialSpy.stopCalls >= 1
         assert engine.lastSummary["bestLapMs"] == 77500
@@ -502,5 +505,55 @@ def test_webApiAutomationLiveMotionRegularQueueAndCsv(tmp_path):
             csvRes = client.get("/api/admin/export.csv", headers=headers)
             assert csvRes.status_code == 200
             assert "WalkInEnd" in csvRes.text
+    finally:
+        db.close()
+
+
+def test_autoStartFirstQueueDriverAndSingleEscPause(tmp_path):
+    """Confirms 1-click auto-start calls 1st driver immediately and triggerAutoPause sends 1x ESC."""
+    db, profileMgr, serialSpy, f1Mod, _me, _wb, mockSender, engine = _createTestRig(tmp_path)
+    try:
+        # Subcase A: Queue already contains a waiting driver -> immediately CALLED into WELCOME_PREP
+        first = db.createCheckinEntry(nickname="QueueFirst", consentAccepted=True)
+        loaded = engine.enableAutoStartFromIdle()
+        assert loaded is not None
+        assert loaded["id"] == first["id"]
+        assert loaded["status"] == "CALLED"
+        assert engine.phase == SessionPhase.WELCOME_PREP
+
+        # Abort cleanly back to IDLE and drain queue
+        engine.abortActiveSession()
+        db.markNoShow(first["id"])
+
+        # Subcase B: Empty queue armed with 1-click auto-start -> next check-in loads immediately
+        server = HexaDriveWebServer(
+            dbManager=db,
+            profileManager=profileMgr,
+            serialClient=serialSpy,
+            host="127.0.0.1",
+            port=0,
+            sessionEngine=engine,
+            f1Module=f1Mod,
+            mockSender=mockSender,
+        )
+        assert engine.enableAutoStartFromIdle() is None
+        assert engine.phase == SessionPhase.IDLE
+
+        with TestClient(server.app) as client:
+            checkinRes = client.post(
+                "/api/checkin",
+                json={"nickname": "FreshCheckin", "consentAccepted": True},
+            )
+            assert checkinRes.status_code == 200
+            assert checkinRes.json()["status"] == "CALLED"
+            assert engine.phase == SessionPhase.WELCOME_PREP
+            assert engine.driverEntry["nickname"] == "FreshCheckin"
+
+        # Subcase C: Even when live telemetry reports unpaused, triggerAutoPause presses ESC only once
+        macroNonDry = GameMacroExecutor(dryRun=False)
+        macroNonDry._isWindows = False
+        f1Mod.injectPacket(buildF1SessionPacket(gamePaused=False))
+        macroNonDry.triggerAutoPause(getTelemetryFn=f1Mod.getSnapshot)
+        assert macroNonDry.executedMacros.count("KEY:ESC") == 1
     finally:
         db.close()

@@ -286,15 +286,42 @@ class AutomatedSessionEngine:
             self.db.updateSettings({"autoCycleEnabled": self.autoCycleEnabled})
             if not self.autoCycleEnabled:
                 self._waitingForNextAutoDriver = False
-            elif self.phase == SessionPhase.IDLE:
-                try:
-                    self.prepareNextDriver()
-                    return self.autoCycleEnabled
-                except QueueError:
-                    self._waitingForNextAutoDriver = True
+            else:
+                self._waitingForNextAutoDriver = True
+                if self.phase == SessionPhase.IDLE:
+                    try:
+                        self.prepareNextDriver()
+                        return self.autoCycleEnabled
+                    except QueueError:
+                        pass
 
         self._notifyChanged()
         return self.autoCycleEnabled
+
+    def enableAutoStartFromIdle(self) -> Optional[Dict[str, Any]]:
+        """Enables auto-cycle and immediately loads the first waiting driver if currently IDLE."""
+        with self._lock:
+            self.autoCycleEnabled = True
+            self._waitingForNextAutoDriver = True
+            self.db.updateSettings({"autoCycleEnabled": True})
+            if self.phase == SessionPhase.IDLE:
+                try:
+                    return self.prepareNextDriver()
+                except QueueError:
+                    pass
+
+        self._notifyChanged()
+        return None
+
+    def tryAutoStartIfIdle(self) -> Optional[Dict[str, Any]]:
+        """Automatically loads a newly checked-in driver when idle and armed for auto-start."""
+        with self._lock:
+            if self.phase == SessionPhase.IDLE and self.autoCycleEnabled and self._waitingForNextAutoDriver:
+                try:
+                    return self.prepareNextDriver()
+                except QueueError:
+                    return None
+        return None
 
     def abortActiveSession(self) -> Optional[Dict[str, Any]]:
         """Performs an ordered soft-stop without logging a leaderboard lap time."""
@@ -422,6 +449,7 @@ class AutomatedSessionEngine:
         if wheelAction == "confirm" and (now - self._homingStartTs) >= 0.8:
             self.confirmBriefingReady(nowTs=now)
 
+        settingsCopy: Optional[Dict[str, Any]] = None
         with self._lock:
             settings    = self.db.getAllSettings()
             isConnected = bool(self.serialClient and self.serialClient.isConnected)
@@ -436,43 +464,48 @@ class AutomatedSessionEngine:
             else:
                 ready = (self.briefingRemainingSec <= 0.0) or self._briefingConfirmed
 
-            if not ready:
-                return
+            if ready:
+                settingsCopy = dict(settings)
 
-            self._enterRacingPhase(now, settings)
+        if settingsCopy is not None:
+            self._enterRacingPhase(now, settingsCopy)
 
     def _enterRacingPhase(self, now: float, settings: Dict[str, Any]) -> None:
-        """Starts DB active state, resets counters, enables motion, and fires F1 restart macro."""
-        if self.driverEntry is None:
-            self.phase = SessionPhase.IDLE
-            return
+        """Starts DB active state, switches overlay to click-through, then focuses & restarts F1."""
+        with self._lock:
+            if self.driverEntry is None:
+                self.phase = SessionPhase.IDLE
+                return
+            if self.phase == SessionPhase.RACING:
+                return
 
-        self.driverEntry = self.db.startDriverSession(self.driverEntry["id"])
+            self.driverEntry = self.db.startDriverSession(self.driverEntry["id"])
 
-        if self.f1Module is not None:
-            self.f1Module.resetSessionCounters()
-            self.f1Module.setMotionStreaming(True)
+            if self.f1Module is not None:
+                self.f1Module.resetSessionCounters()
+                self.f1Module.setMotionStreaming(True)
 
-        if self.mockSender is not None and self.mockSender.isRunning:
-            self.mockSender.resetSession()
+            if self.mockSender is not None and self.mockSender.isRunning:
+                self.mockSender.resetSession()
 
-        getSnap = self.f1Module.getSnapshot if self.f1Module is not None else None
+            getSnap = self.f1Module.getSnapshot if self.f1Module is not None else None
+            initialLap = getSnap().currentLapNum if getSnap is not None else 0
+            self._raceStartTs        = now
+            self._initialLapNum      = initialLap
+            self._lastObservedLapNum = initialLap
+            self._prevLapInvalid     = False
+            self.completedFlyingLaps = 0
+            self.bestValidLapMs      = None
+            self.bestAnyLapMs        = None
+            self.phase               = SessionPhase.RACING
+
+        # Notify overlay before left-click + ENTER so WS_EX_TRANSPARENT lets F1 24 take focus
+        self._notifyChanged()
         self.macroExecutor.triggerSessionRestart(
             gameName=settings.get("activeGame", "F1 24"),
             mode="TIME_TRIAL",
             getTelemetryFn=getSnap,
         )
-
-        initialLap = getSnap().currentLapNum if getSnap is not None else 0
-        self._raceStartTs        = now
-        self._initialLapNum      = initialLap
-        self._lastObservedLapNum = initialLap
-        self._prevLapInvalid     = False
-        self.completedFlyingLaps = 0
-        self.bestValidLapMs      = None
-        self.bestAnyLapMs        = None
-        self.phase               = SessionPhase.RACING
-        self._notifyChanged()
 
     def _tickRacing(self, now: float) -> None:
         """Tracks Out-Lap vs Flying Laps, invalidation, DNF, track sync, and time limits."""

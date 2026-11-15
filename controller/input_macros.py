@@ -12,7 +12,10 @@ from controller.games.base_game import GAME_MACRO_PROFILES, TelemetrySnapshot
 KEYEVENTF_EXTENDEDKEY = 0x0001
 KEYEVENTF_KEYUP       = 0x0002
 KEYEVENTF_SCANCODE    = 0x0008
+INPUT_MOUSE           = 0
 INPUT_KEYBOARD        = 1
+MOUSEEVENTF_LEFTDOWN  = 0x0002
+MOUSEEVENTF_LEFTUP    = 0x0004
 
 SCAN_CODES: Dict[str, int] = {
     "ESC":   0x01,
@@ -130,15 +133,36 @@ class GameMacroExecutor:
         user32.SendInput(1, ctypes.byref(upInput), ctypes.sizeof(_INPUT))
         return True
 
+    def _emitMouseEvent(self, dwFlags: int) -> bool:
+        """Dispatches a single mouse flag event via Win32 SendInput."""
+        if self.dryRun or not self._isWindows:
+            return True
+
+        evt = _INPUT(type=INPUT_MOUSE)
+        evt.ii.mi = _MOUSEINPUT(dx=0, dy=0, mouseData=0, dwFlags=dwFlags, time=0, dwExtraInfo=0)
+        ctypes.windll.user32.SendInput(1, ctypes.byref(evt), ctypes.sizeof(_INPUT))
+        return True
+
+    def sendMouseLeftClick(self, holdSec: float = 0.035) -> bool:
+        """Performs a left mouse button click to restore foreground focus to the game window."""
+        self.executedMacros.append("MOUSE:LEFT_CLICK")
+        if self.dryRun or not self._isWindows:
+            return True
+
+        self._emitMouseEvent(MOUSEEVENTF_LEFTDOWN)
+        time.sleep(max(0.01, float(holdSec)))
+        self._emitMouseEvent(MOUSEEVENTF_LEFTUP)
+        return True
+
     def triggerAutoPause(
         self,
         getTelemetryFn: Optional[Callable[[], TelemetrySnapshot]] = None,
-        maxRetries: int = 2,
+        maxRetries: int = 1,
         retryDelaySec: float = 0.35,
     ) -> bool:
         """
-        Presses ESC if the game is currently unpaused and verifies pause via telemetry.
-        Avoids blindly unpausing an already paused game.
+        Presses ESC once if the game is currently unpaused.
+        Never sends a second retry ESC because F1 24 UDP pauses at 2 Hz and a retry would unpause.
         """
         if getTelemetryFn is not None:
             snap = getTelemetryFn()
@@ -146,18 +170,20 @@ class GameMacroExecutor:
                 self.executedMacros.append("PAUSE:ALREADY_PAUSED")
                 return True
 
-        for _ in range(max(1, int(maxRetries))):
+        attempts = max(1, int(maxRetries))
+        for attemptIdx in range(attempts):
             self.executedMacros.append("PAUSE:ESC")
             self.sendScanCode("ESC")
-            if getTelemetryFn is None or self.dryRun:
+            if attempts == 1 or getTelemetryFn is None or self.dryRun:
                 return True
 
-            time.sleep(retryDelaySec)
-            snap = getTelemetryFn()
-            if not snap.isConnected or snap.gamePaused:
-                return True
+            if attemptIdx + 1 < attempts:
+                time.sleep(retryDelaySec)
+                snap = getTelemetryFn()
+                if not snap.isConnected or snap.gamePaused:
+                    return True
 
-        return False
+        return True
 
     def triggerSessionRestart(
         self,
@@ -165,13 +191,22 @@ class GameMacroExecutor:
         mode: str = "TIME_TRIAL",
         getTelemetryFn: Optional[Callable[[], TelemetrySnapshot]] = None,
     ) -> List[str]:
-        """Executes the pause menu restart key sequence (F1 24 is already paused on Restart)."""
+        """Clicks to focus the game after overlay fade-out, then fires the restart key sequence."""
         profile = GAME_MACRO_PROFILES.get(gameName, GAME_MACRO_PROFILES["F1 24"])
         seqKey  = "timeTrialRestartSequence" if mode == "TIME_TRIAL" else "raceRestartSequence"
         steps   = profile.get(seqKey, [])
         ranKeys: List[str] = []
 
         self.executedMacros.append(f"RESTART:{gameName}:{mode}")
+
+        # Wait briefly so WS_EX_TRANSPARENT click-through is active, then click into F1 24 to restore focus
+        if not self.dryRun:
+            time.sleep(0.12)
+        self.sendMouseLeftClick()
+        ranKeys.append("MOUSE:LEFT_CLICK")
+        if not self.dryRun:
+            time.sleep(0.08)
+
         for step in steps:
             keyName  = str(step.get("key", "ENTER"))
             delaySec = float(step.get("delaySec", 0.2))

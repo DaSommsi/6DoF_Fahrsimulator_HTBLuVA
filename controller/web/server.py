@@ -441,6 +441,10 @@ class HexaDriveWebServer:
                 consentLiability=body.consentLiability,
                 clientIp=self._extractClientIp(request),
             )
+            if self.sessionEngine is not None:
+                autoLoaded = self.sessionEngine.tryAutoStartIfIdle()
+                if autoLoaded and autoLoaded.get("id") == payload.get("id"):
+                    payload = autoLoaded
             await self._broadcastChange()
             return payload
 
@@ -697,6 +701,10 @@ class HexaDriveWebServer:
                 phone=body.phone,
                 email=body.email,
             )
+            if self.sessionEngine is not None:
+                autoLoaded = self.sessionEngine.tryAutoStartIfIdle()
+                if autoLoaded and autoLoaded.get("id") == payload.get("id"):
+                    payload = autoLoaded
             await self._broadcastChange()
             return payload
 
@@ -947,6 +955,10 @@ class HexaDriveWebServer:
                 phone=body.phone,
                 email=body.email,
             )
+            if self.sessionEngine is not None:
+                autoLoaded = self.sessionEngine.tryAutoStartIfIdle()
+                if autoLoaded and autoLoaded.get("id") == payload.get("id"):
+                    payload = autoLoaded
             await self._broadcastChange()
             return payload
 
