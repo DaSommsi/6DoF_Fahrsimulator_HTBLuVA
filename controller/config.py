@@ -1,12 +1,20 @@
 """Configuration constants, hardware settings, and tunable motion parameters for the 6DoF Simulator."""
 
-DEFAULT_SERIAL_PORT = "COM6"
-DEFAULT_BAUD_RATE   = 115200
-DEFAULT_UDP_IP      = "0.0.0.0"
-DEFAULT_F1_UDP_PORT = 4123
-UPDATE_RATE_HZ      = 60
+DEFAULT_SERIAL_PORT    = "COM6"
+DEFAULT_BAUD_RATE      = 115200
+DEFAULT_UDP_IP         = "0.0.0.0"
+DEFAULT_F1_UDP_PORT    = 4123
+DEFAULT_MIRROR_UDP_PORT = 4124
+UPDATE_RATE_HZ         = 60
 
 DEFAULT_CONFIG_PATH = "simulator_config.json"
+
+PRESET_RUNNING_INTERVAL_US = {
+    "Sanft / Besucher": 3800,
+    "Standard": 3200,
+    "Intensiv / Racer": 2800,
+    "Ferner Modus": 2200,
+}
 
 # ============================================================================
 # ESP32 DEFAULT HARDWARE SPEED & POSITION PARAMETERS
@@ -267,5 +275,29 @@ BUILTIN_PRESETS = {
         "verticalHeaveCmPerG": 8.0,
         "yawDegPerRadSec": 11.5,
         "smoothingAlpha": 0.65,
+    },
+    "Ferner Modus": {
+        "masterIntensity": 1.75,
+        "surgeIntensity": 1.85,
+        "swayIntensity": 1.85,
+        "heaveIntensity": 1.80,
+        "rollIntensity": 1.95,
+        "pitchIntensity": 2.00,
+        "yawIntensity": 1.70,
+        "surgeDirection": 1.0,
+        "swayDirection": 1.0,
+        "heaveDirection": 1.0,
+        "rollDirection": 1.0,
+        "pitchDirection": 1.0,
+        "yawDirection": 1.0,
+        "brakePitchDegPerG": 20.0,
+        "accelPitchDegPerG": 16.5,
+        "longitudinalSurgeCmG": 9.0,
+        "brakeDiveHeaveCmPerG": 4.0,
+        "cornerRollDegPerG": 18.0,
+        "lateralSwayCmPerG": 8.5,
+        "verticalHeaveCmPerG": 9.5,
+        "yawDegPerRadSec": 14.0,
+        "smoothingAlpha": 0.85,
     },
 }

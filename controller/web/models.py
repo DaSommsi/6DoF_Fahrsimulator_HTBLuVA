@@ -22,6 +22,7 @@ EXPERIENCE_PRESETS = [
     "Sanft / Besucher",
     "Standard",
     "Intensiv / Racer",
+    "Ferner Modus",
     "Testing",
 ]
 
@@ -79,6 +80,7 @@ class CompleteSessionRequest(BaseModel):
     bestLapStr: Optional[str] = None
     lapCount: int = 0
     validLaps: int = 0
+    isValidLap: bool = True
 
 
 class VipInsertRequest(BaseModel):
@@ -88,6 +90,33 @@ class VipInsertRequest(BaseModel):
     experiencePreset: str = "Standard"
     phone: str = ""
     email: str = ""
+
+
+class RegularQueueInsertRequest(BaseModel):
+    """Admin request to add a walk-in visitor to the end of the waiting list."""
+
+    nickname: str = Field(default="", max_length=200)
+    experiencePreset: str = "Standard"
+    phone: str = ""
+    email: str = ""
+
+
+class OverlaySelectRequest(BaseModel):
+    """Selection payload from Cockpit Overlay or Web Admin to pick/confirm preset."""
+
+    presetName: Optional[str] = None
+    direction: Optional[str] = Field(default=None, pattern="^(prev|next)$")
+    confirm: bool = False
+
+
+class LiveMotionUpdateRequest(BaseModel):
+    """Temporary live 6DoF motion adjustment sent from tablet/operator controls."""
+
+    presetName: Optional[str] = None
+    masterIntensity: Optional[float] = Field(default=None, ge=0.0, le=2.5)
+    smoothingAlpha: Optional[float] = Field(default=None, ge=0.05, le=1.0)
+    axisScale: Optional[float] = Field(default=None, ge=0.0, le=2.0)
+    runningIntervalUs: Optional[int] = Field(default=None, ge=1200, le=10000)
 
 
 class MoveEntryRequest(BaseModel):
@@ -116,6 +145,15 @@ class SettingsUpdateRequest(BaseModel):
     publicBaseUrl: Optional[str] = None
     autoEspStopOnComplete: Optional[bool] = None
     leaderboardScope: Optional[str] = Field(default=None, pattern="^(today|alltime)$")
+    allowInvalidLapsInLeaderboard: Optional[bool] = None
+    countOutLap: Optional[bool] = None
+    lapGracePeriodSec: Optional[int] = Field(default=None, ge=0, le=120)
+    overlayCountdownSec: Optional[int] = Field(default=None, ge=5, le=60)
+    endScreenDurationSec: Optional[int] = Field(default=None, ge=3, le=60)
+    autoStartAfterConfirm: Optional[bool] = None
+    autoTrackSync: Optional[bool] = None
+    homingTimeoutSec: Optional[int] = Field(default=None, ge=2, le=30)
+    activeGame: Optional[str] = None
 
 
 def parseLapTimeToMs(rawInput: Optional[str]) -> Optional[int]:

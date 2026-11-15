@@ -7,8 +7,10 @@ import os
 from controller.config import (
     BUILTIN_PRESETS,
     DEFAULT_CONFIG_PATH,
+    DEFAULT_RUNNING_INTERVAL_US,
     HardwareConfig,
     MotionTuningConfig,
+    PRESET_RUNNING_INTERVAL_US,
 )
 
 
@@ -53,8 +55,44 @@ class ProfileManager:
 
         self.activePreset = presetName
         self.tuning.fromDict(gamePresets[presetName])
+        self.hardware.runningIntervalUs = PRESET_RUNNING_INTERVAL_US.get(
+            presetName,
+            DEFAULT_RUNNING_INTERVAL_US,
+        )
         self.saveConfig()
         return True
+
+    def applyLiveOverride(
+        self,
+        masterIntensity=None,
+        smoothingAlpha=None,
+        axisScale=None,
+        runningIntervalUs=None,
+    ):
+        """Applies temporary live motion overrides in memory without mutating saved presets."""
+        if masterIntensity is not None:
+            self.tuning.masterIntensity = max(0.0, min(2.5, float(masterIntensity)))
+
+        if smoothingAlpha is not None:
+            self.tuning.smoothingAlpha = max(0.05, min(1.0, float(smoothingAlpha)))
+
+        if axisScale is not None:
+            scale = max(0.0, min(2.0, float(axisScale)))
+            gamePresets = self._presetsByGame.get(self.selectedGame, BUILTIN_PRESETS)
+            basePreset  = gamePresets.get(self.activePreset, BUILTIN_PRESETS["Standard"])
+            for axisAttr in (
+                "surgeIntensity",
+                "swayIntensity",
+                "heaveIntensity",
+                "rollIntensity",
+                "pitchIntensity",
+                "yawIntensity",
+            ):
+                baseVal = float(basePreset.get(axisAttr, 1.0))
+                setattr(self.tuning, axisAttr, round(baseVal * scale, 3))
+
+        if runningIntervalUs is not None:
+            self.hardware.runningIntervalUs = max(1200, min(10000, int(runningIntervalUs)))
 
     def saveCurrentToActivePreset(self):
         """Stores the current live tuning values into the currently active preset and saves JSON."""

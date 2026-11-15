@@ -46,6 +46,15 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "publicBaseUrl": "http://127.0.0.1:8000",
     "autoEspStopOnComplete": True,
     "leaderboardScope": "today",
+    "allowInvalidLapsInLeaderboard": False,
+    "countOutLap": False,
+    "lapGracePeriodSec": 20,
+    "overlayCountdownSec": 15,
+    "endScreenDurationSec": 10,
+    "autoStartAfterConfirm": True,
+    "autoTrackSync": True,
+    "homingTimeoutSec": 8,
+    "activeGame": "F1 24",
 }
 
 _BLOCKED_NICKNAME_TERMS = (
@@ -613,6 +622,95 @@ class QueueDatabaseManager:
             self._conn.commit()
             return self.getTicketStatusPayload(token)
 
+    def insertRegularEntry(
+        self,
+        nickname: str,
+        experiencePreset: str = "Standard",
+        phone: str = "",
+        email: str = "",
+    ) -> Dict[str, Any]:
+        """Appends a walk-in visitor without a smartphone to the end of the waiting queue."""
+        baseNick = self._sanitizeNickname(nickname)
+        preset   = experiencePreset if experiencePreset in EXPERIENCE_PRESETS else "Standard"
+
+        with self._lock:
+            settings     = self.getAllSettings()
+            uniqueNick   = self._makeUniqueActiveNickname(baseNick)
+            ticketNumber = self._getNextTicketNumber()
+            token        = uuid.uuid4().hex[:12]
+
+            cur = self._conn.cursor()
+            cur.execute("SELECT COALESCE(MAX(positionOrder), 0) AS maxPos FROM queue_entries WHERE status = 'WAITING'")
+            nextPos = int(cur.fetchone()["maxPos"]) + 1
+
+            cur.execute(
+                """
+                INSERT INTO queue_entries (
+                    ticketNumber, token, nickname, email, phone, status, isVip,
+                    positionOrder, snoozeCount, experiencePreset, trackName,
+                    consentGdpr, consentSafety, clientIp, createdAt
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    ticketNumber,
+                    token,
+                    uniqueNick,
+                    email.strip()[:120],
+                    phone.strip()[:40],
+                    QueueStatus.WAITING.value,
+                    0,
+                    nextPos,
+                    0,
+                    preset,
+                    settings["activeTrack"],
+                    1,
+                    1,
+                    "walkin-admin",
+                    time.time(),
+                ),
+            )
+            self._compactWaitingPositions()
+            self._conn.commit()
+            return self.getTicketStatusPayload(token)
+
+    def requeueEntryToEnd(self, entryId: int) -> Dict[str, Any]:
+        """Moves a delayed or CALLED/WAITING visitor back to the end of the waiting list."""
+        with self._lock:
+            cur = self._conn.cursor()
+            cur.execute("SELECT * FROM queue_entries WHERE id = ?", (entryId,))
+            entry = cur.fetchone()
+            if entry is None:
+                raise QueueError("Eintrag nicht gefunden.", 404)
+
+            if entry["status"] not in (QueueStatus.WAITING.value, QueueStatus.CALLED.value):
+                raise QueueError("Nur wartende oder aufgerufene Gaeste koennen ans Ende geschoben werden.", 400)
+
+            cur.execute("SELECT COALESCE(MAX(positionOrder), 0) AS maxPos FROM queue_entries WHERE status = 'WAITING'")
+            nextPos = int(cur.fetchone()["maxPos"]) + 1
+            cur.execute(
+                "UPDATE queue_entries SET status = ?, calledAt = NULL, positionOrder = ? WHERE id = ?",
+                (QueueStatus.WAITING.value, nextPos, entryId),
+            )
+            self._compactWaitingPositions()
+            self._conn.commit()
+            return self.getTicketStatusPayload(entry["token"])
+
+    def updateEntryPreset(self, entryId: int, presetName: str) -> Dict[str, Any]:
+        """Updates the selected Experience Preset for a waiting, called, or active entry."""
+        if presetName not in EXPERIENCE_PRESETS:
+            raise QueueError("Unbekanntes Fahr-Preset.", 400)
+
+        with self._lock:
+            cur = self._conn.cursor()
+            cur.execute("SELECT token FROM queue_entries WHERE id = ?", (entryId,))
+            row = cur.fetchone()
+            if row is None:
+                raise QueueError("Eintrag nicht gefunden.", 404)
+
+            cur.execute("UPDATE queue_entries SET experiencePreset = ? WHERE id = ?", (presetName, entryId))
+            self._conn.commit()
+            return self.getTicketStatusPayload(row["token"])
+
     def snoozeTicketByToken(self, token: str) -> Dict[str, Any]:
         """Pushes a waiting visitor back by configured snoozePositions up to maxSnoozeCount."""
         with self._lock:
@@ -773,13 +871,15 @@ class QueueDatabaseManager:
         bestLapStr: Optional[str] = None,
         lapCount: int = 0,
         validLaps: int = 0,
+        isValidLap: bool = True,
     ) -> Dict[str, Any]:
-        """Completes the active session and optionally logs the best lap time for ranking."""
+        """Completes the active session and records valid (or configured invalid) lap times."""
         resolvedLapMs = bestLapMs
         if (resolvedLapMs is None or resolvedLapMs <= 0) and bestLapStr:
             resolvedLapMs = parseLapTimeToMs(bestLapStr)
 
         with self._lock:
+            settings = self.getAllSettings()
             cur = self._conn.cursor()
             if entryId is None:
                 cur.execute("SELECT * FROM queue_entries WHERE status = 'ACTIVE' ORDER BY id ASC LIMIT 1")
@@ -788,6 +888,15 @@ class QueueDatabaseManager:
             entry = cur.fetchone()
             if entry is None:
                 raise QueueError("Keine aktive Fahrt zum Beenden gefunden.", 404)
+
+            allowInvalid = bool(settings.get("allowInvalidLapsInLeaderboard", False))
+            hasTime      = resolvedLapMs is not None and resolvedLapMs > 0
+            leaderboardOk = hasTime and (bool(isValidLap) or allowInvalid)
+            storedValidLaps = (
+                int(validLaps if validLaps > 0 else (1 if leaderboardOk else 0))
+                if leaderboardOk
+                else 0
+            )
 
             now = time.time()
             cur.execute(
@@ -800,13 +909,13 @@ class QueueDatabaseManager:
                     QueueStatus.COMPLETED.value,
                     resolvedLapMs,
                     int(lapCount),
-                    int(validLaps if validLaps > 0 else (1 if resolvedLapMs else 0)),
+                    storedValidLaps,
                     now,
                     entry["id"],
                 ),
             )
 
-            if resolvedLapMs is not None and resolvedLapMs > 0:
+            if leaderboardOk:
                 cur.execute(
                     """
                     INSERT INTO lap_records (
@@ -894,13 +1003,14 @@ class QueueDatabaseManager:
     def _computeRanksForEntry(self, entryDict: dict) -> Dict[str, Any]:
         """Computes today's rank and all-time track rank for a completed session."""
         bestLapMs = entryDict.get("bestLapMs")
-        if not bestLapMs or bestLapMs <= 0:
+        validLaps = int(entryDict.get("validLaps") or 0)
+        if not bestLapMs or bestLapMs <= 0 or validLaps <= 0:
             return {
                 "dailyRank": None,
                 "dailyTotal": 0,
                 "allTimeRank": None,
                 "allTimeTotal": 0,
-                "bestLapFormatted": "--:--.---",
+                "bestLapFormatted": formatMsToLapTime(bestLapMs),
             }
 
         trackName = entryDict["trackName"]
@@ -1114,6 +1224,11 @@ class QueueDatabaseManager:
                     "targetLaps": settings["targetLaps"],
                     "publicBaseUrl": settings["publicBaseUrl"],
                     "leaderboardScope": scope,
+                    "allowInvalidLapsInLeaderboard": settings["allowInvalidLapsInLeaderboard"],
+                    "countOutLap": settings["countOutLap"],
+                    "overlayCountdownSec": settings["overlayCountdownSec"],
+                    "endScreenDurationSec": settings["endScreenDurationSec"],
+                    "activeGame": settings["activeGame"],
                 },
                 "activeDriver": self._stripSensitiveFields(activeDict) if activeDict else None,
                 "calledDrivers": [self._stripSensitiveFields(c) for c in calledRows],

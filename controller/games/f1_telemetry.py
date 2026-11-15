@@ -1,31 +1,73 @@
-"""F1 23 / F1 24 UDP Telemetry Module with Intensive Motion-Cueing and GUI Threading."""
+"""F1 23 / F1 24 Multi-Packet UDP Telemetry Module with Motion Cueing & Visualizer Mirror."""
 
+import json
 import math
 import socket
 import struct
 import threading
 import time
-from typing import List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
-from controller.config import DEFAULT_F1_UDP_PORT, DEFAULT_UDP_IP, NEUTRAL_ANGLE_RAD
-from controller.games.base_game import IGameTelemetrySource
+from controller.config import (
+    DEFAULT_F1_UDP_PORT,
+    DEFAULT_MIRROR_UDP_PORT,
+    DEFAULT_UDP_IP,
+    NEUTRAL_ANGLE_RAD,
+)
+from controller.games.base_game import IGameTelemetrySource, TelemetrySnapshot
 from controller.kinematics import PlatformPose, StewartKinematics
 from controller.serial_client import EspSerialClient
 
 
+F1_TRACK_ID_MAP = {
+    0:  "Melbourne – Albert Park",
+    2:  "Shanghai International",
+    3:  "Sakhir – Bahrain",
+    4:  "Catalunya – Barcelona",
+    5:  "Circuit de Monaco",
+    6:  "Montreal – Gilles Villeneuve",
+    7:  "Silverstone Circuit",
+    9:  "Hungaroring – Budapest",
+    10: "Spa-Francorchamps",
+    11: "Monza – Autodromo Nazionale",
+    12: "Marina Bay – Singapore",
+    13: "Suzuka International",
+    14: "Yas Marina – Abu Dhabi",
+    15: "COTA – Austin",
+    16: "Interlagos – Sao Paulo",
+    17: "Red Bull Ring – Spielberg",
+    19: "Mexico City",
+    20: "Baku City Circuit",
+    26: "Zandvoort",
+    27: "Imola – Enzo e Dino Ferrari",
+    29: "Jeddah Corniche",
+    30: "Miami International",
+    31: "Las Vegas Strip",
+    32: "Lusail – Qatar",
+}
+
+
 class F1TelemetryModule(IGameTelemetrySource):
     """
-    Receives F1 23 / F1 24 UDP motion packets, applies G-force Tilt-Coordination
-    (strong braking pitch, acceleration pitch, cornering roll, curb heave),
-    computes the 6 Stewart platform servo angles, and streams them to the ESP32.
-    Can run either blocking (CLI) or in a background daemon thread (GUI).
+    Receives EA Sports F1 23 / F1 24 UDP packets on port 4123 (configurable):
+      - Packet 0 (Motion): G-forces -> 6DoF Stewart kinematics -> ESP32 + 3D mirror UDP
+      - Packet 1 (Session): Active track ID, session type, and pause flag
+      - Packet 2 (LapData): Lap numbers, lap times, track-limits invalidation, DNF/retired
+      - Packet 3 (Event): UDP steering wheel button bitmask ('BUTN')
     """
 
     HEADER_FORMAT = "<HBBBBBQfIIBB"
     HEADER_SIZE   = 29
-    CAR_DATA_SIZE = 60
-    MOTION_OFFSET = 36
-    MOTION_FORMAT = "<ffffff"
+
+    MOTION_CAR_SIZE = 60
+    MOTION_OFFSET   = 36
+    MOTION_FORMAT   = "<ffffff"
+
+    SESSION_PREFIX_FORMAT = "<BbbBHBbBHHBB"
+    SESSION_PREFIX_SIZE   = 15
+
+    LAP_CAR_SIZE_24 = 57
+    LAP_CAR_SIZE_23 = 50
 
     def __init__(
         self,
@@ -33,27 +75,52 @@ class F1TelemetryModule(IGameTelemetrySource):
         serialClient: EspSerialClient,
         udpIp: str = DEFAULT_UDP_IP,
         udpPort: int = DEFAULT_F1_UDP_PORT,
+        mirrorPort: int = DEFAULT_MIRROR_UDP_PORT,
     ):
         super().__init__(kinematics, serialClient)
-        self._udpIp     = udpIp
-        self._udpPort   = udpPort
-        self._lastYaw   = 0.0
-        self._lastTime  = time.time()
-        self._lastPrint = time.time()
+        self._udpIp      = udpIp
+        self._udpPort    = udpPort
+        self._mirrorPort = mirrorPort
+        self._lastYaw    = 0.0
+        self._lastTime   = time.time()
+        self._lastPrint  = time.time()
         self._thread: Optional[threading.Thread] = None
+        self._mirrorSock: Optional[socket.socket] = None
+        self._lastMirrorSentTs: float = 0.0
 
-        self.lastGLong: float            = 0.0
-        self.lastGLat: float             = 0.0
-        self.lastGVert: float            = 0.0
-        self.lastYawRate: float          = 0.0
-        self.lastPose: PlatformPose      = PlatformPose()
-        self.lastAnglesRad: List[float]  = [NEUTRAL_ANGLE_RAD] * 6
-        self.packetRateHz: float         = 0.0
-        self.lastPacketTs: float         = 0.0
-        self.lastError: str              = ""
+        self._snapshotLock = threading.Lock()
+        self._buttonCallbacks: List[Callable[[int], None]] = []
 
-        self._packetCountWindow: int     = 0
-        self._rateWindowStartTs: float   = time.time()
+        # Allow SessionEngine to temporarily gate physical motion streaming during welcome/park
+        self.motionStreamingEnabled: bool = True
+
+        self.lastGLong: float           = 0.0
+        self.lastGLat: float            = 0.0
+        self.lastGVert: float           = 0.0
+        self.lastYawRate: float         = 0.0
+        self.lastPose: PlatformPose     = PlatformPose()
+        self.lastAnglesRad: List[float] = [NEUTRAL_ANGLE_RAD] * 6
+        self.packetRateHz: float        = 0.0
+        self.lastPacketTs: float        = 0.0
+        self.lastError: str             = ""
+
+        self._currentLapNum: int      = 0
+        self._lastLapTimeMs: int      = 0
+        self._currentLapTimeMs: int   = 0
+        self._bestSessionLapMs: int   = 0
+        self._currentLapInvalid: bool = False
+        self._driverStatus: int       = 0
+        self._resultStatus: int       = 0
+        self._pitStatus: int          = 0
+        self._gamePaused: bool        = False
+        self._sessionType: int        = 0
+        self._trackId: int            = -1
+        self._trackName: str          = ""
+        self._buttonBitmask: int      = 0
+        self._sessionTimeSec: float   = 0.0
+
+        self._packetCountWindow: int   = 0
+        self._rateWindowStartTs: float = time.time()
 
     @property
     def name(self) -> str:
@@ -76,8 +143,58 @@ class F1TelemetryModule(IGameTelemetrySource):
 
     @property
     def isReceivingPackets(self) -> bool:
-        """Returns True if a valid F1 motion packet arrived within the last 1.0 second."""
+        """Returns True if a valid F1 packet arrived within the last 1.0 second."""
         return self._isRunning and (time.time() - self.lastPacketTs) < 1.0
+
+    def registerButtonCallback(self, callback: Callable[[int], None]) -> None:
+        """Registers a listener invoked when UDP steering wheel buttons change."""
+        if callback not in self._buttonCallbacks:
+            self._buttonCallbacks.append(callback)
+
+    def setMotionStreaming(self, enabled: bool) -> None:
+        """Enables or pauses live angle transmission to the ESP32 platform."""
+        self.motionStreamingEnabled = bool(enabled)
+        if not self.motionStreamingEnabled:
+            self._kinematics.resetFilter()
+
+    def getSnapshot(self) -> TelemetrySnapshot:
+        """Returns a thread-safe snapshot of the latest parsed F1 telemetry."""
+        with self._snapshotLock:
+            connected = (time.time() - self.lastPacketTs) < 2.0
+            return TelemetrySnapshot(
+                gameName="F1 24",
+                isConnected=connected,
+                packetRateHz=self.packetRateHz,
+                gLong=self.lastGLong,
+                gLat=self.lastGLat,
+                gVert=self.lastGVert,
+                yawRate=self.lastYawRate,
+                currentLapNum=self._currentLapNum,
+                lastLapTimeMs=self._lastLapTimeMs,
+                currentLapTimeMs=self._currentLapTimeMs,
+                bestSessionLapMs=self._bestSessionLapMs,
+                currentLapInvalid=self._currentLapInvalid,
+                driverStatus=self._driverStatus,
+                resultStatus=self._resultStatus,
+                pitStatus=self._pitStatus,
+                gamePaused=self._gamePaused,
+                sessionType=self._sessionType,
+                trackId=self._trackId,
+                trackName=self._trackName,
+                buttonBitmask=self._buttonBitmask,
+                sessionTimeSec=self._sessionTimeSec,
+                lastUpdateTs=self.lastPacketTs,
+            )
+
+    def resetSessionCounters(self) -> None:
+        """Clears cached lap metrics at the beginning of a fresh driver run."""
+        with self._snapshotLock:
+            self._currentLapNum     = 0
+            self._lastLapTimeMs     = 0
+            self._currentLapTimeMs  = 0
+            self._bestSessionLapMs  = 0
+            self._currentLapInvalid = False
+            self._resultStatus      = 0
 
     def startBackground(self, udpPort: Optional[int] = None) -> bool:
         """Starts the F1 UDP listener in a non-blocking background thread for the GUI."""
@@ -105,8 +222,34 @@ class F1TelemetryModule(IGameTelemetrySource):
         self.lastYawRate  = 0.0
 
     def run(self) -> None:
-        """Binds the UDP socket and processes incoming F1 motion packets in CLI mode."""
+        """Binds the UDP socket and processes incoming F1 packets in CLI mode."""
         self._runLoop(cliPrint=True)
+
+    def injectPacket(self, packetData: bytes, cliPrint: bool = False) -> None:
+        """Decodes a raw F1 UDP packet directly (used by socket loop and unit tests)."""
+        if len(packetData) < self.HEADER_SIZE:
+            return
+
+        header         = struct.unpack_from(self.HEADER_FORMAT, packetData, 0)
+        packetFormat   = int(header[0])
+        packetId       = int(header[5])
+        sessionTime    = float(header[7])
+        playerCarIndex = int(header[10])
+
+        nowTime = time.time()
+        self.lastPacketTs = nowTime
+        self._sessionTimeSec = sessionTime
+
+        if packetId == 0:
+            motionValues = self._extractPlayerMotion(packetData, playerCarIndex)
+            if motionValues is not None:
+                self._processMotionFrame(*motionValues, cliPrint=cliPrint)
+        elif packetId == 1:
+            self._parseSessionPacket(packetData)
+        elif packetId == 2:
+            self._parseLapDataPacket(packetData, playerCarIndex, packetFormat)
+        elif packetId == 3:
+            self._parseEventPacket(packetData)
 
     def _runLoop(self, cliPrint: bool = False) -> None:
         """Internal UDP socket receive loop shared by CLI and GUI background modes."""
@@ -129,6 +272,7 @@ class F1TelemetryModule(IGameTelemetrySource):
                 raise RuntimeError(self.lastError) from exc
             return
 
+        self._mirrorSock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._isRunning          = True
         self._lastTime           = time.time()
         self._rateWindowStartTs  = time.time()
@@ -137,7 +281,7 @@ class F1TelemetryModule(IGameTelemetrySource):
         try:
             while self._isRunning:
                 try:
-                    data, _ = sock.recvfrom(2048)
+                    data, _ = sock.recvfrom(4096)
                 except socket.timeout:
                     if time.time() - self.lastPacketTs > 1.0:
                         self.packetRateHz = 0.0
@@ -145,11 +289,7 @@ class F1TelemetryModule(IGameTelemetrySource):
                 except OSError:
                     break
 
-                motionValues = self._extractPlayerMotion(data)
-                if motionValues is None:
-                    continue
-
-                self._processMotionFrame(*motionValues, cliPrint=cliPrint)
+                self.injectPacket(data, cliPrint=cliPrint)
         except KeyboardInterrupt:
             if cliPrint:
                 print("\n\n[INFO] F1-Telemetrie durch Benutzer beendet.")
@@ -157,27 +297,87 @@ class F1TelemetryModule(IGameTelemetrySource):
             self._isRunning   = False
             self.packetRateHz = 0.0
             sock.close()
+            if self._mirrorSock is not None:
+                self._mirrorSock.close()
+                self._mirrorSock = None
             self._serialClient.appendLog("UDP: F1 24 Listener gestoppt.")
 
     def _extractPlayerMotion(
-        self, packetData: bytes
+        self, packetData: bytes, playerCarIndex: int
     ) -> Optional[Tuple[float, float, float, float, float, float]]:
         """Unpacks gLat, gLong, gVert, yaw, pitch, roll for the player's car."""
-        if len(packetData) < self.HEADER_SIZE:
-            return None
-
-        header         = struct.unpack_from(self.HEADER_FORMAT, packetData, 0)
-        packetId       = header[5]
-        playerCarIndex = header[10]
-
-        if packetId != 0:
-            return None
-
-        carOffset = self.HEADER_SIZE + (playerCarIndex * self.CAR_DATA_SIZE)
+        carOffset = self.HEADER_SIZE + (playerCarIndex * self.MOTION_CAR_SIZE)
         if len(packetData) < carOffset + self.MOTION_OFFSET + 24:
             return None
 
         return struct.unpack_from(self.MOTION_FORMAT, packetData, carOffset + self.MOTION_OFFSET)
+
+    def _parseSessionPacket(self, packetData: bytes) -> None:
+        """Extracts session type, track ID, and m_gamePaused flag from Packet 1."""
+        if len(packetData) < self.HEADER_SIZE + self.SESSION_PREFIX_SIZE:
+            return
+
+        fields = struct.unpack_from(self.SESSION_PREFIX_FORMAT, packetData, self.HEADER_SIZE)
+        sessionType = int(fields[5])
+        trackId     = int(fields[6])
+        gamePaused  = bool(fields[11])
+        trackName   = F1_TRACK_ID_MAP.get(trackId, "")
+
+        with self._snapshotLock:
+            self._sessionType = sessionType
+            self._trackId     = trackId
+            self._trackName   = trackName
+            self._gamePaused  = gamePaused
+
+    def _parseLapDataPacket(self, packetData: bytes, playerCarIndex: int, packetFormat: int) -> None:
+        """Extracts lap count, lap times, track-limit flag, and DNF status from Packet 2."""
+        isF123 = packetFormat == 2023 or len(packetData) < (self.HEADER_SIZE + 22 * self.LAP_CAR_SIZE_24)
+        carSize = self.LAP_CAR_SIZE_23 if isF123 else self.LAP_CAR_SIZE_24
+        carOffset = self.HEADER_SIZE + (playerCarIndex * carSize)
+        if len(packetData) < carOffset + carSize:
+            return
+
+        lastLapMs, currentLapMs = struct.unpack_from("<II", packetData, carOffset)
+
+        if isF123:
+            lapNum, pitStatus = struct.unpack_from("<BB", packetData, carOffset + 31)
+            lapInvalid        = bool(struct.unpack_from("<B", packetData, carOffset + 35)[0])
+            driverStatus, resultStatus = struct.unpack_from("<BB", packetData, carOffset + 42)
+        else:
+            lapNum, pitStatus = struct.unpack_from("<BB", packetData, carOffset + 33)
+            lapInvalid        = bool(struct.unpack_from("<B", packetData, carOffset + 37)[0])
+            driverStatus, resultStatus = struct.unpack_from("<BB", packetData, carOffset + 44)
+
+        with self._snapshotLock:
+            self._lastLapTimeMs     = int(lastLapMs)
+            self._currentLapTimeMs  = int(currentLapMs)
+            self._currentLapNum     = int(lapNum)
+            self._pitStatus         = int(pitStatus)
+            self._currentLapInvalid = lapInvalid
+            self._driverStatus      = int(driverStatus)
+            self._resultStatus      = int(resultStatus)
+
+            if lastLapMs > 0 and (self._bestSessionLapMs == 0 or lastLapMs < self._bestSessionLapMs):
+                self._bestSessionLapMs = int(lastLapMs)
+
+    def _parseEventPacket(self, packetData: bytes) -> None:
+        """Extracts the button bitmask from F1 Event packets ('BUTN')."""
+        if len(packetData) < self.HEADER_SIZE + 8:
+            return
+
+        eventCode = packetData[self.HEADER_SIZE : self.HEADER_SIZE + 4]
+        if eventCode != b"BUTN":
+            return
+
+        bitmask = int(struct.unpack_from("<I", packetData, self.HEADER_SIZE + 4)[0])
+        with self._snapshotLock:
+            self._buttonBitmask = bitmask
+
+        for callback in list(self._buttonCallbacks):
+            try:
+                callback(bitmask)
+            except Exception:
+                pass
 
     def _processMotionFrame(
         self,
@@ -189,11 +389,10 @@ class F1TelemetryModule(IGameTelemetrySource):
         roll: float,
         cliPrint: bool = False,
     ) -> None:
-        """Calculates yaw rate, converts G-forces to servo angles, and sends to ESP32."""
+        """Calculates yaw rate, converts G-forces to servo angles, and streams to ESP32."""
         nowTime = time.time()
         dt      = max(0.002, min(0.1, nowTime - self._lastTime))
-        self._lastTime   = nowTime
-        self.lastPacketTs = nowTime
+        self._lastTime = nowTime
 
         self._packetCountWindow += 1
         elapsedWindow = nowTime - self._rateWindowStartTs
@@ -209,21 +408,25 @@ class F1TelemetryModule(IGameTelemetrySource):
             deltaYaw += 2.0 * math.pi
         self._lastYaw = yaw
 
-        yawRate = max(-4.0, min(4.0, deltaYaw / dt))
-
+        yawRate   = max(-4.0, min(4.0, deltaYaw / dt))
         pose      = self._kinematics.convertTelemetryToPose(gLong, gLat, gVert, roll, pitch, yawRate)
         anglesRad = self._kinematics.calculateServoAnglesRad(pose)
-        packetStr = self._serialClient.sendAnglesRad(anglesRad)
 
-        self.lastGLong     = gLong
-        self.lastGLat      = gLat
-        self.lastGVert     = gVert
-        self.lastYawRate   = yawRate
-        self.lastPose      = pose
-        self.lastAnglesRad = anglesRad
+        packetStr = ""
+        if self.motionStreamingEnabled:
+            packetStr = self._serialClient.sendAnglesRad(anglesRad)
+            if self._serialClient.isCsvRecording:
+                self._serialClient.logTelemetrySample(gLong, gLat, gVert, pose, anglesRad)
 
-        if self._serialClient.isCsvRecording:
-            self._serialClient.logTelemetrySample(gLong, gLat, gVert, pose, anglesRad)
+        with self._snapshotLock:
+            self.lastGLong     = gLong
+            self.lastGLat      = gLat
+            self.lastGVert     = gVert
+            self.lastYawRate   = yawRate
+            self.lastPose      = pose
+            self.lastAnglesRad = anglesRad
+
+        self._sendMirrorVisualizerPacket(pose, anglesRad, gLong, gLat, gVert, nowTime)
 
         if cliPrint and (nowTime - self._lastPrint > 0.15):
             print(
@@ -232,3 +435,37 @@ class F1TelemetryModule(IGameTelemetrySource):
                 end="\r",
             )
             self._lastPrint = nowTime
+
+    def _sendMirrorVisualizerPacket(
+        self,
+        pose: PlatformPose,
+        anglesRad: List[float],
+        gLong: float,
+        gLat: float,
+        gVert: float,
+        nowTime: float,
+    ) -> None:
+        """Broadcasts throttled JSON pose snapshots on UDP 4124 for Python/MATLAB 3D visualizers."""
+        if self._mirrorSock is None or (nowTime - self._lastMirrorSentTs) < 0.03:
+            return
+
+        self._lastMirrorSentTs = nowTime
+        payload = json.dumps({
+            "ts": nowTime,
+            "surgeCm": round(pose.surgeCm, 3),
+            "swayCm": round(pose.swayCm, 3),
+            "heaveCm": round(pose.heaveCm, 3),
+            "rollDeg": round(pose.rollDeg, 3),
+            "pitchDeg": round(pose.pitchDeg, 3),
+            "yawDeg": round(pose.yawDeg, 3),
+            "anglesRad": [round(a, 4) for a in anglesRad],
+            "gLong": round(gLong, 3),
+            "gLat": round(gLat, 3),
+            "gVert": round(gVert, 3),
+            "lapNum": self._currentLapNum,
+        }).encode("utf-8")
+
+        try:
+            self._mirrorSock.sendto(payload, ("127.0.0.1", self._mirrorPort))
+        except OSError:
+            pass

@@ -1,8 +1,86 @@
-"""Base interface for all game telemetry modules."""
+"""Base interfaces, telemetry snapshots, and multi-game macro profiles."""
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
+import time
+
 from controller.kinematics import StewartKinematics
 from controller.serial_client import EspSerialClient
+
+
+GAME_MACRO_PROFILES = {
+    "F1 24": {
+        "displayName": "EA Sports F1 24",
+        "defaultUdpPort": 4123,
+        "pauseKey": "ESC",
+        "timeTrialRestartSequence": [
+            {"key": "ENTER", "delaySec": 0.25},
+            {"key": "DOWN",  "delaySec": 0.12},
+            {"key": "ENTER", "delaySec": 0.20},
+        ],
+        "raceRestartSequence": [
+            {"key": "DOWN",  "delaySec": 0.12},
+            {"key": "ENTER", "delaySec": 0.25},
+            {"key": "LEFT",  "delaySec": 0.12},
+            {"key": "ENTER", "delaySec": 0.20},
+        ],
+    },
+    "Assetto Corsa Competizione": {
+        "displayName": "Assetto Corsa Competizione",
+        "defaultUdpPort": 9000,
+        "pauseKey": "ESC",
+        "timeTrialRestartSequence": [
+            {"key": "DOWN",  "delaySec": 0.12},
+            {"key": "ENTER", "delaySec": 0.20},
+        ],
+        "raceRestartSequence": [
+            {"key": "DOWN",  "delaySec": 0.12},
+            {"key": "ENTER", "delaySec": 0.20},
+        ],
+    },
+    "Forza Motorsport": {
+        "displayName": "Forza Motorsport",
+        "defaultUdpPort": 5300,
+        "pauseKey": "ESC",
+        "timeTrialRestartSequence": [
+            {"key": "DOWN",  "delaySec": 0.15},
+            {"key": "DOWN",  "delaySec": 0.15},
+            {"key": "ENTER", "delaySec": 0.25},
+        ],
+        "raceRestartSequence": [
+            {"key": "DOWN",  "delaySec": 0.15},
+            {"key": "ENTER", "delaySec": 0.25},
+        ],
+    },
+}
+
+
+@dataclass
+class TelemetrySnapshot:
+    """Normalized live race telemetry shared across F1 24 and future game adapters."""
+
+    gameName: str          = "F1 24"
+    isConnected: bool      = False
+    packetRateHz: float    = 0.0
+    gLong: float           = 0.0
+    gLat: float            = 0.0
+    gVert: float           = 0.0
+    yawRate: float         = 0.0
+    currentLapNum: int     = 0
+    lastLapTimeMs: int     = 0
+    currentLapTimeMs: int  = 0
+    bestSessionLapMs: int  = 0
+    currentLapInvalid: bool = False
+    driverStatus: int      = 0
+    resultStatus: int      = 0
+    pitStatus: int         = 0
+    gamePaused: bool       = False
+    sessionType: int       = 0
+    trackId: int           = -1
+    trackName: str         = ""
+    buttonBitmask: int     = 0
+    sessionTimeSec: float  = 0.0
+    lastUpdateTs: float    = 0.0
 
 
 class IGameTelemetrySource(ABC):
@@ -21,6 +99,10 @@ class IGameTelemetrySource(ABC):
     @abstractmethod
     def run(self) -> None:
         """Starts the main telemetry or interactive loop until stopped."""
+
+    def getSnapshot(self) -> TelemetrySnapshot:
+        """Returns a normalized TelemetrySnapshot for the active session engine."""
+        return TelemetrySnapshot(gameName=self.name, lastUpdateTs=time.time())
 
     def stop(self) -> None:
         """Signals the telemetry loop to stop and resets the platform to neutral."""
