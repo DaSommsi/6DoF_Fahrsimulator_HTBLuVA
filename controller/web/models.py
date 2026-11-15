@@ -1,0 +1,158 @@
+"""Domain models, constants, and Pydantic schemas for the HEXADRIVE queue system."""
+
+from enum import Enum
+import re
+from typing import Optional
+from pydantic import BaseModel, Field
+
+SYSTEM_NAME     = "HEXADRIVE"
+SYSTEM_SUBTITLE = "6DoF Stewart Motion System"
+ORG_NAME        = "HTBLuVA Salzburg"
+
+DEFAULT_TRACKS = [
+    "Red Bull Ring – Spielberg",
+    "Monza – Autodromo Nazionale",
+    "Silverstone Circuit",
+    "Spa-Francorchamps",
+    "Circuit de Monaco",
+    "Suzuka International",
+]
+
+EXPERIENCE_PRESETS = [
+    "Sanft / Besucher",
+    "Standard",
+    "Intensiv / Racer",
+    "Testing",
+]
+
+
+class QueueStatus(str, Enum):
+    """Lifecycle states for a visitor queue ticket."""
+
+    WAITING   = "WAITING"
+    CALLED    = "CALLED"
+    ACTIVE    = "ACTIVE"
+    COMPLETED = "COMPLETED"
+    CANCELLED = "CANCELLED"
+    NOSHOW    = "NOSHOW"
+
+
+class OperatingMode(str, Enum):
+    """Operational states of the simulator booth controlling check-in availability."""
+
+    MESSE     = "MESSE"
+    FREE_PLAY = "FREE_PLAY"
+    WARTUNG   = "WARTUNG"
+
+
+class CheckinRequest(BaseModel):
+    """Visitor check-in payload submitted from mobile QR check-in page."""
+
+    nickname: str = Field(..., min_length=2, max_length=24)
+    email: str = ""
+    phone: str = ""
+    experiencePreset: str = "Standard"
+    consentGdpr: bool = False
+    consentSafetyHealth: bool = False
+    consentHeightWeight: bool = False
+    consentLiability: bool = False
+
+
+class AdminLoginRequest(BaseModel):
+    """Admin PIN authentication payload."""
+
+    pin: str = Field(..., min_length=1, max_length=32)
+
+
+class AdminPinChangeRequest(BaseModel):
+    """Payload to update the stored admin PIN."""
+
+    currentPin: str = Field(..., min_length=1, max_length=32)
+    newPin: str = Field(..., min_length=4, max_length=32)
+
+
+class CompleteSessionRequest(BaseModel):
+    """Optional lap time and round telemetry when ending an active driver session."""
+
+    bestLapMs: Optional[int] = None
+    bestLapStr: Optional[str] = None
+    lapCount: int = 0
+    validLaps: int = 0
+
+
+class VipInsertRequest(BaseModel):
+    """Admin request to insert a VIP guest directly to the top of the waiting list."""
+
+    nickname: str = Field(..., min_length=2, max_length=24)
+    experiencePreset: str = "Standard"
+    phone: str = ""
+    email: str = ""
+
+
+class MoveEntryRequest(BaseModel):
+    """Admin request to shift a ticket's priority inside the waiting list."""
+
+    direction: str = Field(..., pattern="^(up|down|end|first)$")
+
+
+class SettingsUpdateRequest(BaseModel):
+    """Partial update payload for configurable booth and queue settings."""
+
+    operatingMode: Optional[str] = None
+    checkinEnabled: Optional[bool] = None
+    slotDurationSec: Optional[int] = Field(default=None, ge=30, le=1800)
+    changeoverSec: Optional[int] = Field(default=None, ge=0, le=600)
+    callThreshold: Optional[int] = Field(default=None, ge=1, le=10)
+    maxQueueSize: Optional[int] = Field(default=None, ge=1, le=200)
+    snoozePositions: Optional[int] = Field(default=None, ge=1, le=20)
+    maxSnoozeCount: Optional[int] = Field(default=None, ge=0, le=10)
+    ipRateLimitEnabled: Optional[bool] = None
+    ipCooldownSec: Optional[int] = Field(default=None, ge=5, le=3600)
+    minHeightCm: Optional[int] = Field(default=None, ge=100, le=200)
+    maxWeightKg: Optional[int] = Field(default=None, ge=50, le=200)
+    activeTrack: Optional[str] = None
+    targetLaps: Optional[int] = Field(default=None, ge=1, le=50)
+    publicBaseUrl: Optional[str] = None
+    autoEspStopOnComplete: Optional[bool] = None
+    leaderboardScope: Optional[str] = Field(default=None, pattern="^(today|alltime)$")
+
+
+def parseLapTimeToMs(rawInput: Optional[str]) -> Optional[int]:
+    """Parses lap time strings like '1:18.452', '78.452', or '78452' into milliseconds."""
+    if rawInput is None:
+        return None
+
+    cleaned = rawInput.strip().replace(",", ".")
+    if not cleaned:
+        return None
+
+    mmSsMsMatch = re.match(r"^(\d+):(\d{1,2})(?:\.(\d{1,3}))?$", cleaned)
+    if mmSsMsMatch:
+        minutes = int(mmSsMsMatch.group(1))
+        seconds = int(mmSsMsMatch.group(2))
+        fracStr = mmSsMsMatch.group(3) or "0"
+        millis  = int(fracStr.ljust(3, "0"))
+        if seconds >= 60:
+            return None
+        return (minutes * 60 + seconds) * 1000 + millis
+
+    secMsMatch = re.match(r"^(\d+)(?:\.(\d{1,3}))?$", cleaned)
+    if secMsMatch:
+        whole = int(secMsMatch.group(1))
+        frac  = secMsMatch.group(2)
+        if frac is None and whole >= 1000:
+            return whole
+        millis = int((frac or "0").ljust(3, "0"))
+        return whole * 1000 + millis
+
+    return None
+
+
+def formatMsToLapTime(lapMs: Optional[int]) -> str:
+    """Formats lap duration in milliseconds as 'M:SS.mmm' for UI display."""
+    if lapMs is None or lapMs <= 0:
+        return "--:--.---"
+
+    totalSec, millis = divmod(int(lapMs), 1000)
+    minutes, seconds = divmod(totalSec, 60)
+    return f"{minutes}:{seconds:02d}.{millis:03d}"
