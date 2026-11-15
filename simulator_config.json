@@ -7,10 +7,10 @@
     "autoReconnect": true,
     "f1UdpPort": 4123,
     "runningIntervalUs": 2750,
-    "transitIntervalUs": 3800,
-    "homeIntervalUs": 4500,
+    "transitIntervalUs": 3000,
+    "homeIntervalUs": 3250,
     "normalPositionRad": 0.1,
-    "basePositionRad": -0.85
+    "basePositionRad": -0.9
   },
   "activeTuning": {
     "masterIntensity": 1.35,
