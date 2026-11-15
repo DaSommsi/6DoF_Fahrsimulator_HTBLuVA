@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ systemName }} · {{ legalDoc.title }}</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">{{ systemName }}</span>
+      <span class="brand-sub">{{ systemSubtitle }} · {{ orgName }}</span>
+    </div>
+    <a href="/checkin" class="btn btn-outline btn-sm">Zurück zum Check-in</a>
+  </header>
+
+  <main class="mobile-container" style="max-width: 720px;">
+    <section class="card">
+      <div class="card-title">
+        <span>{{ legalDoc.title }}</span>
+        <span class="badge badge-accent">{{ orgName }}</span>
+      </div>
+      <p class="form-hint" style="margin-top: 0; margin-bottom: 14px;">{{ legalDoc.subtitle }}</p>
+
+      {% for sec in legalDoc.sections %}
+      <div class="legal-section">
+        <h3>{{ sec.heading }}</h3>
+        {% if sec.paragraphs %}
+          {% for p in sec.paragraphs %}
+          <p>{{ p }}</p>
+          {% endfor %}
+        {% endif %}
+        {% if sec.bullets %}
+        <ul>
+          {% for b in sec.bullets %}
+          <li>{{ b }}</li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+      </div>
+      {% endfor %}
+
+      <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border-color);">
+        <a href="/legal/teilnahme" class="btn btn-outline btn-sm">Teilnahmebedingungen</a>
+        <a href="/legal/haftung" class="btn btn-outline btn-sm">Haftungsausschluss</a>
+        <a href="/legal/dsgvo" class="btn btn-outline btn-sm">Datenschutz (DSGVO)</a>
+        <a href="/checkin" class="btn btn-primary btn-sm" style="margin-left: auto;">Zum Check-in</a>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

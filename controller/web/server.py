@@ -20,6 +20,7 @@ import uvicorn
 from controller.profile_manager import ProfileManager
 from controller.serial_client import EspSerialClient
 from controller.web.database import QueueDatabaseManager, QueueError
+from controller.web.legal_texts import getLegalDocuments
 from controller.web.models import (
     AdminLoginRequest,
     AdminPinChangeRequest,
@@ -284,8 +285,20 @@ class HexaDriveWebServer:
         @app.get("/checkin", response_class=HTMLResponse)
         async def viewCheckin(request: Request):
             ctx = baseContext(request)
-            ctx["settings"] = self.db.getAllSettings()
+            settings = self.db.getAllSettings()
+            ctx["settings"]  = settings
+            ctx["legalDocs"] = getLegalDocuments(settings)
             return self._templates.TemplateResponse(request, "checkin.html", ctx)
+
+        @app.get("/legal/{slug}", response_class=HTMLResponse)
+        async def viewLegalPage(request: Request, slug: str):
+            settings = self.db.getAllSettings()
+            docs     = getLegalDocuments(settings)
+            if slug not in docs:
+                raise HTTPException(status_code=404, detail="Rechtstext nicht gefunden.")
+            ctx = baseContext(request)
+            ctx["legalDoc"] = docs[slug]
+            return self._templates.TemplateResponse(request, "legal.html", ctx)
 
         @app.get("/ticket/{token}", response_class=HTMLResponse)
         async def viewTicketTicker(request: Request, token: str):
@@ -296,6 +309,10 @@ class HexaDriveWebServer:
         # ---------------------------------------------------------------------
         # PUBLIC VISITOR & LIVE-TICKER APIS
         # ---------------------------------------------------------------------
+
+        @app.get("/api/legal")
+        async def apiLegalDocuments():
+            return getLegalDocuments(self.db.getAllSettings())
 
         @app.get("/api/state")
         async def apiPublicState():
@@ -308,6 +325,7 @@ class HexaDriveWebServer:
                 email=body.email,
                 phone=body.phone,
                 experiencePreset=body.experiencePreset,
+                consentAccepted=body.consentAccepted,
                 consentGdpr=body.consentGdpr,
                 consentSafetyHealth=body.consentSafetyHealth,
                 consentHeightWeight=body.consentHeightWeight,

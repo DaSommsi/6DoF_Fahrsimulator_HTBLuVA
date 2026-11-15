@@ -52,6 +52,7 @@ class CheckinRequest(BaseModel):
     email: str = ""
     phone: str = ""
     experiencePreset: str = "Standard"
+    consentAccepted: bool = False
     consentGdpr: bool = False
     consentSafetyHealth: bool = False
     consentHeightWeight: bool = False

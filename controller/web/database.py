@@ -37,7 +37,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "maxSnoozeCount": 2,
     "ipRateLimitEnabled": False,
     "ipCooldownSec": 60,
-    "minHeightCm": 140,
+    "minHeightCm": 100,
     "maxWeightKg": 120,
     "activeTrack": DEFAULT_TRACKS[0],
     "availableTracks": list(DEFAULT_TRACKS),
@@ -189,6 +189,14 @@ class QueueDatabaseManager:
                 cur.execute(
                     "INSERT OR IGNORE INTO system_settings (key, valueJson) VALUES (?, ?)",
                     (key, json.dumps(defaultVal)),
+                )
+
+            cur.execute("SELECT valueJson FROM system_settings WHERE key = 'minHeightCm'")
+            heightRow = cur.fetchone()
+            if heightRow is not None and json.loads(heightRow["valueJson"]) == 140:
+                cur.execute(
+                    "UPDATE system_settings SET valueJson = ? WHERE key = 'minHeightCm'",
+                    (json.dumps(100),),
                 )
 
             cur.execute("SELECT valueJson FROM system_settings WHERE key = 'adminPinHash'")
@@ -455,19 +463,23 @@ class QueueDatabaseManager:
     def createCheckinEntry(
         self,
         nickname: str,
-        email: str,
-        phone: str,
-        experiencePreset: str,
-        consentGdpr: bool,
-        consentSafetyHealth: bool,
-        consentHeightWeight: bool,
-        consentLiability: bool,
+        email: str = "",
+        phone: str = "",
+        experiencePreset: str = "Standard",
+        consentAccepted: bool = False,
+        consentGdpr: bool = False,
+        consentSafetyHealth: bool = False,
+        consentHeightWeight: bool = False,
+        consentLiability: bool = False,
         clientIp: str = "",
     ) -> Dict[str, Any]:
         """Registers a new visitor in the virtual queue after verifying consent and capacity."""
-        if not (consentGdpr and consentSafetyHealth and consentHeightWeight and consentLiability):
+        legacyAllAccepted = bool(
+            consentGdpr and consentSafetyHealth and consentHeightWeight and consentLiability
+        )
+        if not (consentAccepted or legacyAllAccepted):
             raise QueueError(
-                "Bitte bestaetige alle Pflicht-Hinweise zu Sicherheit, Gesundheit, Haftung und DSGVO.",
+                "Bitte bestaetige die Datenschutzbestimmungen, den Haftungsausschluss und die Teilnahmebedingungen.",
                 400,
             )
 
