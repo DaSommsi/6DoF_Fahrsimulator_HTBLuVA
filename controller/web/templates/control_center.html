@@ -122,9 +122,21 @@
         <div class="grid-2">
           <div class="card" style="border-color: var(--accent-primary); border-width: 1px;">
             <div class="card-title">
-              <span>Automatisierte Session-Engine &amp; Live-Telemetrie</span>
-              <span id="engPhaseBadge" class="badge badge-accent mono">IDLE</span>
+              <span>Messe-Livebetrieb (Session-Automation)</span>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <span id="engAutoCycleBadge" class="badge badge-ok">Auto-Zyklus: AKTIV</span>
+                <span id="engPhaseBadge" class="badge badge-accent mono">IDLE</span>
+              </div>
             </div>
+
+            <div class="phase-stepper" aria-label="Session Ablauf">
+              <div id="stepIdle" class="phase-step active">1. Bereit</div>
+              <div id="stepWelcome" class="phase-step">2. Profil</div>
+              <div id="stepBriefing" class="phase-step">3. Einweisung</div>
+              <div id="stepRacing" class="phase-step">4. Rennen</div>
+              <div id="stepEnd" class="phase-step">5. Ergebnis (15s)</div>
+            </div>
+
             <div id="engSummaryLine" style="font-size: 13px; color: var(--text-secondary); margin-bottom: 10px;">
               Kein Fahrer im Cockpit-Zyklus aktiv.
             </div>
@@ -148,28 +160,25 @@
             </div>
 
             <div class="grid-2" style="gap: 8px; margin-bottom: 8px;">
-              <button type="button" class="btn btn-primary btn-block" onclick="adminPost('/api/admin/session/prepare-next')">
-                Nächsten ins Cockpit laden (Overlay + Homing)
+              <button type="button" class="btn btn-primary btn-block" onclick="adminPost('/api/admin/session/prepare-next', null, this)">
+                1. Nächsten ins Cockpit laden
               </button>
-              <button type="button" class="btn btn-ok btn-block" onclick="confirmOverlaySession()">
-                Jetzt Starten (Preset bestätigen + F1 Reset)
+              <button type="button" class="btn btn-ok btn-block" onclick="confirmOverlaySession(this)">
+                2. Weiter / Starten (Bestätigen)
               </button>
-              <button type="button" class="btn btn-warn btn-block" onclick="adminPost('/api/admin/session/abort')">
-                Session abbrechen (Soft-Park)
+              <button type="button" class="btn btn-warn btn-block" onclick="adminPost('/api/admin/session/abort', null, this)">
+                Session beenden (ESC + Soft-Park)
               </button>
-              <button type="button" class="btn btn-err btn-block" onclick="triggerEStop()">
-                NOT-STOPP
+              <button type="button" class="btn btn-err btn-block" onclick="triggerEStop(this)">
+                NOT-STOPP AUSLÖSEN
               </button>
             </div>
             <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
-              <button id="engClearEStopBtn" type="button" class="btn btn-ok btn-sm hidden" onclick="adminPost('/api/admin/session/emergency-stop?clear=true')">
+              <button id="engClearEStopBtn" type="button" class="btn btn-ok btn-sm hidden" onclick="adminPost('/api/admin/session/emergency-stop?clear=true', null, this)">
                 Not-Stopp quittieren &amp; freigeben
               </button>
-              <button id="engMockToggleBtn" type="button" class="btn btn-outline btn-sm" onclick="toggleMockF1()">
-                Mock-F1 Start/Stop
-              </button>
-              <button type="button" class="btn btn-outline btn-sm" onclick="adminPost('/api/admin/session/test-macro')">
-                F1-Reset-Makro testen
+              <button id="engAutoCycleBtn" type="button" class="btn btn-outline btn-sm" onclick="toggleAutoCycle(this)">
+                ⏸ Auto-Zyklus unterbrechen
               </button>
               <span id="engWheelBadge" class="badge" style="margin-left: auto;">Lenkrad: --</span>
             </div>
@@ -230,35 +239,47 @@
         </div>
 
         <div class="grid-2">
-          <!-- Session & Hardware Flow -->
+          <!-- Session & Hardware Flow (Live Queue + Collapsible Debug Drawer) -->
           <div class="card">
             <div class="card-title">
-              <span>1-Klick Session-Ablauf</span>
+              <span>Manuelle Queue-Steuerung</span>
               <button id="adminLogoutBtn" class="btn btn-outline btn-sm">Abmelden</button>
             </div>
-            <div class="grid-2" style="gap: 8px; margin-bottom: 10px;">
-              <button class="btn btn-warn btn-block" onclick="adminPost('/api/admin/queue/call-next')">
+            <div class="grid-2" style="gap: 8px; margin-bottom: 6px;">
+              <button class="btn btn-warn btn-block" onclick="adminPost('/api/admin/queue/call-next', null, this)">
                 Nächsten aufrufen (CALLED)
               </button>
-              <button class="btn btn-ok btn-block" onclick="adminPost('/api/admin/queue/start-next')">
-                Fahrt starten (+ Preset laden)
+              <button class="btn btn-ok btn-block" onclick="adminPost('/api/admin/queue/start-next', null, this)">
+                Direkt starten (ohne Overlay)
               </button>
             </div>
+            <div class="form-hint">Für den automatischen Messe-Betrieb oben die 2 Live-Tasten nutzen.</div>
 
-            <div class="card" style="background: var(--bg-muted); margin-bottom: 10px; padding: 12px;">
-              <div style="font-weight: 700; font-size: 13px; margin-bottom: 6px;">Aktive Fahrt beenden &amp; Bestzeit speichern:</div>
-              <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-                <input id="completeLapInput" class="input mono" style="flex: 1; min-width: 140px;" placeholder="Bestzeit z.B. 1:18.452" />
-                <button type="button" class="btn btn-outline" onclick="fillDemoLapTime()">Demo-Zeit</button>
-                <button type="button" class="btn btn-primary" onclick="completeCurrentSession()">Beenden &amp; Speichern</button>
+            <details class="debug-drawer">
+              <summary>🛠️ Debugging, Einzel-Hardware &amp; Home-Test (Ausklappen)</summary>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
+                <button id="engMockToggleBtn" type="button" class="btn btn-outline btn-sm" onclick="toggleMockF1(this)">
+                  Mock-F1 Start/Stop
+                </button>
+                <button type="button" class="btn btn-outline btn-sm" onclick="adminPost('/api/admin/session/test-macro', null, this)">
+                  F1-Reset-Makro testen
+                </button>
+                <button type="button" class="btn btn-ok btn-sm" onclick="adminPost('/api/admin/hardware/start', null, this)">
+                  ESP32: START (Nullen)
+                </button>
+                <button type="button" class="btn btn-err btn-sm" onclick="adminPost('/api/admin/hardware/stop', null, this)">
+                  ESP32: STOP (Einstieg)
+                </button>
               </div>
-              <div class="form-hint">Löst je nach Einstellung automatisch den sanften ESP32-Einstiegs-Stopp (CSTOPX) aus.</div>
-            </div>
-
-            <div style="display: flex; gap: 8px;">
-              <button class="btn btn-ok btn-sm" onclick="adminPost('/api/admin/hardware/start')">ESP32: START (Nullen)</button>
-              <button class="btn btn-err btn-sm" onclick="adminPost('/api/admin/hardware/stop')">ESP32: STOP (Einstieg)</button>
-            </div>
+              <div style="background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: var(--radius); padding: 10px;">
+                <div style="font-weight: 700; font-size: 12px; margin-bottom: 6px;">Manuelle Bestzeit eintragen &amp; abschließen:</div>
+                <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                  <input id="completeLapInput" class="input mono" style="flex: 1; min-width: 130px;" placeholder="z.B. 1:18.452" />
+                  <button type="button" class="btn btn-outline btn-sm" onclick="fillDemoLapTime()">Demo-Zeit</button>
+                  <button type="button" class="btn btn-primary btn-sm" onclick="completeCurrentSession(this)">Beenden &amp; Speichern</button>
+                </div>
+              </div>
+            </details>
           </div>
 
           <!-- VIP Insert & Quick Manual Walk-In Entry -->
@@ -351,10 +372,16 @@
             <div class="form-group">
               <label class="form-label">Betriebsmodus</label>
               <select id="setMode" class="select">
-                <option value="MESSE">MESSE (Regulärer Check-in &amp; Queue aktiv)</option>
-                <option value="FREE_PLAY">FREE_PLAY (Freies Fahren / Demo, Check-in geschlossen)</option>
-                <option value="WARTUNG">WARTUNG (Wartung &amp; Kalibrierung, Check-in geschlossen)</option>
+                <option value="MESSE">MESSE (Regulärer Besucher-Check-in &amp; Queue aktiv)</option>
+                <option value="FREE_PLAY">FREE_PLAY (VIP / Vorführung / Demo — Check-in zu)</option>
+                <option value="WARTUNG">WARTUNG (Pause / Wartung / Kalibrierung)</option>
               </select>
+              <div class="mode-help-box">
+                <strong>Was bedeuten die Modi?</strong><br />
+                • <strong>MESSE:</strong> Öffentlicher QR-Check-in ist offen, Queue und automatischer 15s-Fahrerwechsel laufen.<br />
+                • <strong>FREE_PLAY (VIP / Pause):</strong> Neuer QR-Check-in gesperrt, bestehende Warteschlange bleibt erhalten (z.B. Ehrengäste oder Vorführung).<br />
+                • <strong>WARTUNG:</strong> Kompletter Betriebsstopp für Service, Tests und Hardware-Kalibrierung.
+              </div>
             </div>
 
             <div class="grid-2" style="gap: 8px;">
@@ -407,7 +434,11 @@
             </label>
             <label class="checkbox-row">
               <input id="setAutoStartConfirm" type="checkbox" />
-              <span>F1 24 nach Profil-Bestätigung + Homing automatisch per Makro starten</span>
+              <span>F1 24 nach Einweisung + Homing automatisch per ENTER starten</span>
+            </label>
+            <label class="checkbox-row">
+              <input id="setAutoCycle" type="checkbox" />
+              <span>Auto-Zyklus: Nach 15s End-Screen automatisch nächsten Fahrer laden</span>
             </label>
             <label class="checkbox-row">
               <input id="setAutoTrackSync" type="checkbox" />
@@ -454,6 +485,10 @@
               <div class="form-group">
                 <label class="form-label">Overlay Countdown (Sekunden)</label>
                 <input id="setOverlaySec" class="input mono" type="number" min="5" max="60" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Einweisung / Homing-Screen (s)</label>
+                <input id="setBriefingSec" class="input mono" type="number" min="3" max="30" />
               </div>
               <div class="form-group">
                 <label class="form-label">End-Screen Dauer (Sekunden)</label>
@@ -504,6 +539,8 @@
       </div>
     </section>
   </main>
+
+  <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
   <script>
     const AUTO_ADMIN_TOKEN = "{{ autoAdminToken }}";
@@ -579,17 +616,49 @@
       return res;
     }
 
-    async function adminPost(url, bodyObj = null) {
+    function showToast(message, variant = "ok") {
+      const stack = document.getElementById("toastStack");
+      if (!stack) return;
+      const el = document.createElement("div");
+      el.className = `toast-msg toast-${variant}`;
+      el.textContent = message;
+      stack.appendChild(el);
+      setTimeout(() => {
+        el.remove();
+      }, 3200);
+    }
+
+    function flashButton(btn, isOk = true) {
+      if (!btn || !btn.classList) return;
+      const cls = isOk ? "btn-flash-ok" : "btn-flash-err";
+      btn.classList.add(cls);
+      setTimeout(() => btn.classList.remove(cls), 750);
+    }
+
+    async function adminPost(url, bodyObj = null, btnEl = null) {
+      const btn = btnEl || (window.event && window.event.currentTarget) || null;
+      if (btn && btn.classList) btn.classList.add("btn-busy");
       const opts = { method: "POST" };
       if (bodyObj !== null) {
         opts.headers = { "Content-Type": "application/json" };
         opts.body = JSON.stringify(bodyObj);
       }
-      const res = await adminFetch(url, opts);
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) alert(data.detail || "Aktion fehlgeschlagen.");
-      else fetchAdminState();
-      return data;
+      try {
+        const res = await adminFetch(url, opts);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          flashButton(btn, false);
+          showToast(data.detail || "Aktion fehlgeschlagen.", "err");
+        } else {
+          flashButton(btn, true);
+          const msg = data.status === "sent" ? "Hardware-Befehl gesendet" : "Aktion erfolgreich ausgeführt";
+          showToast(`✓ ${msg}`, "ok");
+          fetchAdminState();
+        }
+        return data;
+      } finally {
+        if (btn && btn.classList) btn.classList.remove("btn-busy");
+      }
     }
 
     async function fetchAdminState() {
@@ -756,6 +825,34 @@
           sess.phase === "WELCOME_PREP" || sess.phase === "HOMING_WAIT" ? "badge-warn" : "badge-accent"
         );
 
+        const stepOrder = ["IDLE", "WELCOME_PREP", "HOMING_WAIT", "RACING", "SESSION_END"];
+        const stepIds = ["stepIdle", "stepWelcome", "stepBriefing", "stepRacing", "stepEnd"];
+        const curIdx = stepOrder.indexOf(sess.phase || "IDLE");
+        stepIds.forEach((id, idx) => {
+          const el = document.getElementById(id);
+          if (!el) return;
+          if (sess.phase === "EMERGENCY_STOP") {
+            el.className = "phase-step estop";
+          } else if (idx === curIdx) {
+            el.className = "phase-step active";
+          } else if (curIdx > 0 && idx < curIdx) {
+            el.className = "phase-step done";
+          } else {
+            el.className = "phase-step";
+          }
+        });
+
+        const autoOn = sess.autoCycleEnabled !== false;
+        const autoBadge = document.getElementById("engAutoCycleBadge");
+        if (autoBadge) {
+          autoBadge.textContent = autoOn ? "Auto-Zyklus: AKTIV" : "Auto-Zyklus: PAUSIERT";
+          autoBadge.className = autoOn ? "badge badge-ok" : "badge badge-warn";
+        }
+        const autoBtn = document.getElementById("engAutoCycleBtn");
+        if (autoBtn) {
+          autoBtn.textContent = autoOn ? "⏸ Auto-Zyklus unterbrechen" : "▶ Auto-Zyklus fortsetzen";
+        }
+
         const clearBtn = document.getElementById("engClearEStopBtn");
         if (sess.phase === "EMERGENCY_STOP") clearBtn.classList.remove("hidden");
         else clearBtn.classList.add("hidden");
@@ -766,8 +863,14 @@
           summaryEl.innerHTML = `<strong style="color:var(--status-err);">NOT-STOPP:</strong> ${escapeHtml(sess.emergencyReason || "Plattform angehalten.")}`;
         } else if (drv) {
           const extra = sess.phase === "WELCOME_PREP"
-            ? `Countdown: ${Number(sess.countdownRemainingSec || 0).toFixed(0)}s`
-            : (sess.phase === "RACING" ? `Restzeit: ${formatMinSec(sess.raceRemainingSec || 0)}` : sess.phase);
+            ? "Wartet auf Profil-Bestätigung"
+            : (sess.phase === "HOMING_WAIT"
+              ? `Einweisung & Nullen: ${Number(sess.briefingRemainingSec || 0).toFixed(0)}s`
+              : (sess.phase === "RACING"
+                ? `Restzeit: ${formatMinSec(sess.raceRemainingSec || 0)}`
+                : (sess.phase === "SESSION_END"
+                  ? `End-Screen: ${Number(sess.endScreenRemainingSec || 0).toFixed(0)}s`
+                  : sess.phase)));
           summaryEl.innerHTML = `<strong>#${String(drv.ticketNumber).padStart(3, "0")} ${escapeHtml(drv.nickname)}</strong> · Preset: <strong>${escapeHtml(sess.selectedPreset)}</strong> (${sess.wheelbaseFfbPercent || 70}% FFB) · ${extra}`;
         } else {
           summaryEl.textContent = "Kein Fahrer im Cockpit-Zyklus aktiv.";
@@ -777,7 +880,7 @@
         document.getElementById("engLapsVal").textContent    = `${sess.completedFlyingLaps || 0} / ${sess.targetLaps || "--"}${sess.isOutLap ? " (Out)" : ""}`;
         document.getElementById("engBestLapVal").textContent = sess.bestValidLapFormatted || "--:--.---";
         document.getElementById("engSpeedVal").textContent   = t.isConnected
-          ? `${t.currentLapFormatted || "--:--.---"} · ${Math.round(t.packetRateHz || 0)} Hz${t.currentLapInvalid ? " !" : ""}`
+          ? `${t.speedKmh || 0} km/h · G${t.gear || 0} (${Math.round(t.packetRateHz || 0)} Hz)${t.currentLapInvalid ? " !" : ""}`
           : "UDP wartet (4123)";
         document.getElementById("engGLoadVal").textContent   = `${Number(t.gLong || 0).toFixed(2)} / ${Number(t.gLat || 0).toFixed(2)} G`;
 
@@ -786,8 +889,10 @@
         wheelBadge.className   = sess.mozaWheelConnected ? "badge badge-ok" : "badge";
 
         const mockBtn = document.getElementById("engMockToggleBtn");
-        mockBtn.textContent = sess.mockF1Running ? "Mock-F1 läuft (Stoppen)" : "Mock-F1 Start/Stop";
-        mockBtn.className   = sess.mockF1Running ? "btn btn-warn btn-sm" : "btn btn-outline btn-sm";
+        if (mockBtn) {
+          mockBtn.textContent = sess.mockF1Running ? "Mock-F1 läuft (Stoppen)" : "Mock-F1 Start/Stop";
+          mockBtn.className   = sess.mockF1Running ? "btn btn-warn btn-sm" : "btn btn-outline btn-sm";
+        }
       }
 
       if (motion && !(document.activeElement && document.activeElement.closest("#motionTuningCard"))) {
@@ -813,7 +918,8 @@
       document.getElementById("setAllowInvalid").checked   = Boolean(s.allowInvalidLapsInLeaderboard);
       document.getElementById("setCountOutLap").checked    = Boolean(s.countOutLap);
       document.getElementById("setAutoStartConfirm").checked = Boolean(s.autoStartAfterConfirm !== false);
-      document.getElementById("setAutoTrackSync").checked  = Boolean(s.autoTrackSync !== false);
+      document.getElementById("setAutoCycle").checked        = Boolean(s.autoCycleEnabled !== false);
+      document.getElementById("setAutoTrackSync").checked    = Boolean(s.autoTrackSync !== false);
       document.getElementById("setSlotSec").value        = s.slotDurationSec;
       document.getElementById("setChangeSec").value      = s.changeoverSec;
       document.getElementById("setCallThresh").value     = s.callThreshold;
@@ -823,7 +929,8 @@
       document.getElementById("setMinHeight").value      = s.minHeightCm;
       document.getElementById("setMaxWeight").value      = s.maxWeightKg;
       document.getElementById("setOverlaySec").value     = s.overlayCountdownSec || 15;
-      document.getElementById("setEndScreenSec").value   = s.endScreenDurationSec || 10;
+      document.getElementById("setBriefingSec").value    = s.briefingDurationSec || 8;
+      document.getElementById("setEndScreenSec").value   = s.endScreenDurationSec || 15;
       document.getElementById("setGraceSec").value       = s.lapGracePeriodSec !== undefined ? s.lapGracePeriodSec : 20;
       document.getElementById("setPublicUrl").value      = s.publicBaseUrl;
 
@@ -833,26 +940,42 @@
       trackSelect.value = s.activeTrack;
     }
 
-    async function confirmOverlaySession() {
-      const res = await fetch("/api/session/overlay/select", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ confirm: true }),
-      });
-      if (!res.ok) {
-        const d = await res.json().catch(() => ({}));
-        alert(d.detail || "Start fehlgeschlagen.");
-      } else {
-        fetchAdminState();
+    async function confirmOverlaySession(btnEl = null) {
+      const btn = btnEl || (window.event && window.event.currentTarget) || null;
+      if (btn && btn.classList) btn.classList.add("btn-busy");
+      try {
+        const res = await fetch("/api/session/overlay/select", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirm: true }),
+        });
+        if (!res.ok) {
+          const d = await res.json().catch(() => ({}));
+          flashButton(btn, false);
+          showToast(d.detail || "Start fehlgeschlagen.", "err");
+        } else {
+          flashButton(btn, true);
+          showToast("✓ Schritt bestätigt", "ok");
+          fetchAdminState();
+        }
+      } finally {
+        if (btn && btn.classList) btn.classList.remove("btn-busy");
       }
     }
 
-    async function triggerEStop() {
-      await adminPost("/api/admin/session/emergency-stop");
+    async function triggerEStop(btnEl = null) {
+      await adminPost("/api/admin/session/emergency-stop", null, btnEl);
     }
 
-    async function toggleMockF1() {
-      await adminPost("/api/admin/mock-f1/toggle");
+    async function toggleMockF1(btnEl = null) {
+      await adminPost("/api/admin/mock-f1/toggle", null, btnEl);
+    }
+
+    async function toggleAutoCycle(btnEl = null) {
+      const data = await adminPost("/api/admin/session/auto-cycle", null, btnEl);
+      if (data && data.autoCycleEnabled !== undefined) {
+        showToast(data.autoCycleEnabled ? "▶ Auto-Zyklus aktiviert" : "⏸ Auto-Zyklus pausiert", "info");
+      }
     }
 
     async function applyLiveMotion(presetOverride = null) {
@@ -899,9 +1022,9 @@
       document.getElementById("completeLapInput").value = `1:${String(sec).padStart(2, "0")}.${String(ms).padStart(3, "0")}`;
     }
 
-    async function completeCurrentSession() {
+    async function completeCurrentSession(btnEl = null) {
       const lapVal = document.getElementById("completeLapInput").value.trim();
-      await adminPost("/api/admin/queue/complete", { bestLapStr: lapVal || null });
+      await adminPost("/api/admin/queue/complete", { bestLapStr: lapVal || null }, btnEl);
       document.getElementById("completeLapInput").value = "";
     }
 
@@ -917,6 +1040,7 @@
         allowInvalidLapsInLeaderboard: document.getElementById("setAllowInvalid").checked,
         countOutLap: document.getElementById("setCountOutLap").checked,
         autoStartAfterConfirm: document.getElementById("setAutoStartConfirm").checked,
+        autoCycleEnabled: document.getElementById("setAutoCycle").checked,
         autoTrackSync: document.getElementById("setAutoTrackSync").checked,
         slotDurationSec: Number(document.getElementById("setSlotSec").value),
         changeoverSec: Number(document.getElementById("setChangeSec").value),
@@ -927,6 +1051,7 @@
         minHeightCm: Number(document.getElementById("setMinHeight").value),
         maxWeightKg: Number(document.getElementById("setMaxWeight").value),
         overlayCountdownSec: Number(document.getElementById("setOverlaySec").value),
+        briefingDurationSec: Number(document.getElementById("setBriefingSec").value),
         endScreenDurationSec: Number(document.getElementById("setEndScreenSec").value),
         lapGracePeriodSec: Number(document.getElementById("setGraceSec").value),
         publicBaseUrl: document.getElementById("setPublicUrl").value.trim(),
@@ -938,8 +1063,9 @@
       });
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
-        alert(d.detail || "Speichern fehlgeschlagen.");
+        showToast(d.detail || "Speichern fehlgeschlagen.", "err");
       } else {
+        showToast("✓ Einstellungen gespeichert & angewendet", "ok");
         fetchAdminState();
       }
     }

@@ -745,7 +745,10 @@ class HexaDriveWebServer:
             if body.presetName:
                 engine.selectOverlayPresetByName(body.presetName)
             if body.confirm:
-                engine.confirmDriverReady(fromFallback=False)
+                if engine.phase == SessionPhase.HOMING_WAIT:
+                    engine.confirmBriefingReady()
+                else:
+                    engine.confirmDriverReady(fromFallback=False)
             await self._broadcastChange()
             return engine.getEngineSnapshot()
 
@@ -793,6 +796,20 @@ class HexaDriveWebServer:
                 "session": engine.getEngineSnapshot(),
                 "hardware": self.getHardwareSnapshot(),
             }
+
+        @app.post("/api/admin/session/auto-cycle")
+        async def apiSetAutoCycle(
+            enabled: Optional[bool] = Query(default=None),
+            authorization: Optional[str] = Header(default=None),
+            admin_token: Optional[str] = Query(default=None),
+            hexadrive_admin: Optional[str] = Cookie(default=None),
+        ):
+            requireAdmin(authorization, admin_token, hexadrive_admin)
+            engine = self._ensureSessionEngine()
+            target = (not engine.autoCycleEnabled) if enabled is None else bool(enabled)
+            engine.setAutoCycle(target)
+            await self._broadcastChange()
+            return {"autoCycleEnabled": engine.autoCycleEnabled, "session": engine.getEngineSnapshot()}
 
         @app.post("/api/admin/session/test-macro")
         async def apiTestRestartMacro(

@@ -1,5 +1,10 @@
 """Main HEXADRIVE Control Hub (Launcher) coordinating motion studio, web queue, Stand-TV, overlay, and Ngrok."""
 
+import os
+import shutil
+import subprocess
+import sys
+import threading
 import time
 import tkinter as tk
 from tkinter import ttk
@@ -36,6 +41,7 @@ class HexaDriveControlHubApp:
     QUEUE_REFRESH_SEC = 0.30
     AUTO_RECONNECT_MS = 3000
     QR_PREVIEW_PX     = 136
+    NGROK_DOMAIN      = "flatfoot-riptide-margarine.ngrok-free.dev"
 
     def __init__(
         self,
@@ -95,32 +101,38 @@ class HexaDriveControlHubApp:
         self._root: Optional[tk.Tk] = None
         self._miniOverlay: Optional[InGameMiniOverlay] = None
         self._updateLoopId: Optional[str] = None
+        self._feedbackClearId: Optional[str] = None
+        self._ngrokProc: Optional[subprocess.Popen] = None
         self._lastReconnectAttempt: float = 0.0
         self._lastQueueRefresh: float = 0.0
         self._cachedQrUrl: str = ""
         self._qrPhotoImage: Optional[ImageTk.PhotoImage] = None
 
     def run(self) -> None:
-        """Creates the launcher window, connects initial hardware, and starts the Tkinter loop."""
+        """Creates the launcher window, connects hardware/UDP/Ngrok, and starts Tkinter."""
         win = tk.Tk()
         self.buildUi(win)
         self._attemptInitialConnection()
+        if not self._f1Module.isRunning:
+            self._f1Module.startBackground(udpPort=self._profileMgr.hardware.f1UdpPort)
         if self._sessionEngine is not None:
             self._sessionEngine.start()
+        self._autoStartNgrokTunnel()
         self._scheduleUiUpdate()
         win.mainloop()
 
     def buildUi(self, rootWin: tk.Tk) -> None:
-        """Constructs styles, header quick-bar, and the 5-tile HEXADRIVE Control Hub layout."""
+        """Constructs styles, header quick-bar, Schnellstart strip, and the 5-tile Hub layout."""
         self._root = rootWin
         self._root.title("HEXADRIVE Control Hub — Launcher & Systemleitstand (HTBLuVA)")
-        self._root.geometry("1160x760")
-        self._root.minsize(1020, 680)
+        self._root.geometry("1180x810")
+        self._root.minsize(1040, 720)
         self._root.configure(bg="#f8fafc")
 
         self._configureStyles()
         self._initTkVariables()
         self._buildHeaderBar()
+        self._buildQuickStartStrip()
         self._buildTilesGrid()
         self._root.protocol("WM_DELETE_WINDOW", self._onCloseWindow)
         self._refreshQueueAndTunnelTiles(force=True)
@@ -161,7 +173,8 @@ class HexaDriveControlHubApp:
         self._overlayInfoVar = tk.StringVar(value="In-Game HUD: Ausgeblendet")
         self._webLocalVar    = tk.StringVar(value=f"Lokal: http://127.0.0.1:{self._webServer.port}" if self._webServer else "Web-Server deaktiviert (--no-web)")
         self._publicUrlVar   = tk.StringVar(value="Check-in URL: —")
-        self._tunnelNoteVar  = tk.StringVar(value="Ngrok: Noch nicht geprüft")
+        self._tunnelNoteVar  = tk.StringVar(value="Ngrok: Wird beim Start geprüft...")
+        self._hubFeedbackVar = tk.StringVar(value="Bereit · F1 UDP + Ngrok starten automatisch")
 
     def _buildHeaderBar(self) -> None:
         """Builds the persistent top bar for COM port, ESP32 START/STOP, E-Stop badge, and F1 UDP."""
@@ -266,7 +279,7 @@ class HexaDriveControlHubApp:
             padx=10,
             pady=4,
             bd=0,
-            command=self._serial.sendRemoteStart,
+            command=self._onRemoteStartClicked,
         ).pack(side="left", padx=4)
 
         tk.Button(
@@ -282,6 +295,67 @@ class HexaDriveControlHubApp:
             bd=0,
             command=self._onRemoteStopClicked,
         ).pack(side="left", padx=(4, 0))
+
+    def _buildQuickStartStrip(self) -> None:
+        """Builds the permanent Schnellstart checklist strip with 1-Click Messe-Start and feedback."""
+        strip = tk.Frame(self._root, bg="#0c4a6e", padx=14, pady=7)
+        strip.pack(fill="x")
+
+        tk.Label(
+            strip,
+            text=(
+                "⚡ SCHNELLSTART:  1. F1 24 'Fenster ohne Rahmen' + UDP 4123   |   "
+                "2. '1-KLICK MESSE-START'   |   3. Admin-Leitstand: 1× Fahrer laden (danach 15s Auto-Zyklus)"
+            ),
+            bg="#0c4a6e",
+            fg="#e0f2fe",
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+        ).pack(side="left", fill="x", expand=True)
+
+        self._hubFeedbackBadge = tk.Label(
+            strip,
+            textvariable=self._hubFeedbackVar,
+            bg="#075985",
+            fg="#f8fafc",
+            font=("Consolas", 8, "bold"),
+            padx=10,
+            pady=4,
+        )
+        self._hubFeedbackBadge.pack(side="right", padx=(8, 0))
+
+        self._oneClickStartBtn = tk.Button(
+            strip,
+            text="🚀 1-KLICK MESSE-START",
+            bg="#16a34a",
+            fg="#ffffff",
+            activebackground="#15803d",
+            activeforeground="#ffffff",
+            font=("Segoe UI", 9, "bold"),
+            padx=12,
+            pady=4,
+            bd=0,
+            command=self._runOneClickMesseStart,
+        )
+        self._oneClickStartBtn.pack(side="right", padx=(10, 0))
+
+    def _flashHubFeedback(self, message: str, bg: str = "#16a34a") -> None:
+        """Displays brief highlighted confirmation in the permanent Hub feedback pill."""
+        if not hasattr(self, "_hubFeedbackVar") or not hasattr(self, "_hubFeedbackBadge"):
+            return
+        self._hubFeedbackVar.set(message)
+        self._hubFeedbackBadge.configure(bg=bg, fg="#ffffff")
+        if self._root is None:
+            return
+        if self._feedbackClearId is not None:
+            try:
+                self._root.after_cancel(self._feedbackClearId)
+            except tk.TclError:
+                pass
+        self._feedbackClearId = self._root.after(
+            3500,
+            lambda: self._hubFeedbackBadge.configure(bg="#075985", fg="#f8fafc"),
+        )
 
     def _buildTilesGrid(self) -> None:
         """Builds the 5 launcher cards arranged across two responsive grid rows."""
@@ -632,6 +706,7 @@ class HexaDriveControlHubApp:
         """Connects or disconnects the ESP32 USB serial port."""
         if self._serial.isConnected:
             self._serial.disconnect()
+            self._flashHubFeedback("ESP32 USB getrennt", "#475569")
             return
 
         selectedPort = self._portVar.get().strip()
@@ -640,24 +715,111 @@ class HexaDriveControlHubApp:
 
         if self._serial.connect(port=selectedPort, baudRate=self._profileMgr.hardware.baudRate):
             self._serial.applyHardwareConfig(self._profileMgr.hardware)
+            self._flashHubFeedback(f"✓ ESP32 verbunden ({selectedPort})")
+        else:
+            self._flashHubFeedback(f"COM-Port {selectedPort} nicht erreichbar", "#dc2626")
+
+    def _onRemoteStartClicked(self) -> None:
+        """Sends CSTARTX homing/run command to ESP32 and shows live feedback."""
+        self._serial.sendRemoteStart()
+        self._flashHubFeedback("✓ ESP32 START gesendet (Nullen)")
 
     def _onRemoteStopClicked(self) -> None:
         """Stops active F1 UDP telemetry and commands ESP32 down to Entry Base position."""
         if self._f1Module.isRunning:
             self._f1Module.stopBackground()
         self._serial.sendRemoteStop()
+        self._flashHubFeedback("✓ STOP / Einstiegsfahrt gesendet", "#d97706")
 
     def _toggleF1Telemetry(self) -> None:
         """Starts or stops the background F1 24 UDP telemetry listener."""
         if self._f1Module.isRunning:
             self._f1Module.stopBackground()
+            self._flashHubFeedback("F1 24 UDP Listener gestoppt", "#475569")
             return
         self._f1Module.startBackground(udpPort=self._profileMgr.hardware.f1UdpPort)
+        self._flashHubFeedback(f"✓ F1 UDP aktiv (Port {self._profileMgr.hardware.f1UdpPort})")
 
     def _openMotionStudio(self) -> None:
         """Opens or brings forward the decoupled 4-Tab 6DoF Motion & Tuning window."""
         if self._root is not None:
             self._motionApp.openAsChildWindow(self._root)
+            self._flashHubFeedback("6DoF Motion Studio geöffnet", "#0284c7")
+
+    def _runOneClickMesseStart(self) -> None:
+        """Readies the booth in 1 click: connects ESP32, starts F1 UDP, launches Ngrok & Overlay."""
+        if not self._serial.isConnected:
+            self._attemptInitialConnection()
+        if not self._f1Module.isRunning:
+            self._f1Module.startBackground(udpPort=self._profileMgr.hardware.f1UdpPort)
+        self._autoStartNgrokTunnel()
+
+        if self._webServer is not None and (self._miniOverlay is None or not self._miniOverlay.isVisible):
+            self._toggleMiniOverlay()
+        self._flashHubFeedback("✓ MESSE-START AKTIV: UDP + Overlay + Ngrok!")
+
+    @staticmethod
+    def _findNgrokExecutable() -> Optional[str]:
+        """Resolves ngrok executable via PATH or standard Windows Winget install folder."""
+        found = shutil.which("ngrok")
+        if found:
+            return found
+        if sys.platform.startswith("win"):
+            wingetPath = os.path.expandvars(
+                r"%LOCALAPPDATA%\Microsoft\WinGet\Packages\Ngrok.Ngrok_Microsoft.Winget.Source_8wekyb3d8bbwe\ngrok.exe"
+            )
+            if os.path.isfile(wingetPath):
+                return wingetPath
+        return None
+
+    def _applyDetectedNgrokUrl(self, detectedUrl: str) -> None:
+        """Stores a detected Ngrok URL into booth settings and updates QR/labels."""
+        if self._webServer is None or not detectedUrl:
+            return
+        self._webServer.db.updateSettings({"publicBaseUrl": detectedUrl})
+        self._webServer.wsHub.scheduleBroadcast(self._webServer.db, self._webServer.getHardwareSnapshot())
+        self._tunnelNoteVar.set(f"Ngrok aktiv: {detectedUrl}")
+        self._refreshQueueAndTunnelTiles(force=True)
+        self._flashHubFeedback("✓ Ngrok Tunnel aktiv & QR aktualisiert")
+
+    def _autoStartNgrokTunnel(self) -> None:
+        """Launches hidden ngrok tunnel automatically if no active tunnel exists on port 4040."""
+        if self._webServer is None:
+            return
+        port = int(self._webServer.port)
+
+        def _worker() -> None:
+            existing = detectNgrokPublicUrl(localPort=port)
+            if existing:
+                if self._root is not None:
+                    self._root.after(0, lambda url=existing: self._applyDetectedNgrokUrl(url))
+                return
+
+            exe = self._findNgrokExecutable()
+            if not exe:
+                return
+
+            if self._ngrokProc is None or self._ngrokProc.poll() is not None:
+                flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                try:
+                    self._ngrokProc = subprocess.Popen(
+                        [exe, "http", f"--domain={self.NGROK_DOMAIN}", str(port)],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        creationflags=flags,
+                    )
+                except Exception:
+                    return
+
+            for _ in range(5):
+                time.sleep(1.0)
+                detected = detectNgrokPublicUrl(localPort=port)
+                if detected:
+                    if self._root is not None:
+                        self._root.after(0, lambda url=detected: self._applyDetectedNgrokUrl(url))
+                    return
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _runQueueTrigger(self, action: str) -> None:
         """Executes a 1-click queue transition directly from Tile 2."""
@@ -674,18 +836,22 @@ class HexaDriveControlHubApp:
                 entry = self._webServer.triggerCompleteActive()
                 self._queueMsgVar.set(f"Beendet: #{entry['ticketNumber']} {entry['nickname']}")
             self._refreshQueueAndTunnelTiles(force=True)
+            self._flashHubFeedback(f"✓ Queue-Aktion ({action})")
         except QueueError as exc:
             self._queueMsgVar.set(str(exc))
+            self._flashHubFeedback(str(exc), "#d97706")
 
     def _openAdminWeb(self) -> None:
         """Opens the pre-authenticated HEXADRIVE Admin Control Center in the browser."""
         if self._webServer is not None:
             webbrowser.open(self._webServer.getLocalControlCenterUrl())
+            self._flashHubFeedback("Admin-Leitstand im Browser geöffnet", "#0284c7")
 
     def _openTvWeb(self) -> None:
         """Opens the 2nd-monitor Stand-TV route in the browser."""
         if self._webServer is not None:
             webbrowser.open(self._webServer.getLocalTvUrl())
+            self._flashHubFeedback("Stand-TV im Browser geöffnet", "#0284c7")
 
     def _openCheckinWeb(self) -> None:
         """Opens the configured public/local /checkin page in the browser for quick testing."""
@@ -694,6 +860,7 @@ class HexaDriveControlHubApp:
         settings = self._webServer.db.getAllSettings()
         baseUrl  = settings["publicBaseUrl"].rstrip("/")
         webbrowser.open(f"{baseUrl}/checkin")
+        self._flashHubFeedback("Check-in Seite geöffnet", "#0284c7")
 
     def _copyCheckinUrl(self) -> None:
         """Copies the active /checkin URL (Ngrok or local) to the system clipboard."""
@@ -704,6 +871,7 @@ class HexaDriveControlHubApp:
         self._root.clipboard_clear()
         self._root.clipboard_append(checkinUrl)
         self._tunnelNoteVar.set("Check-in URL in Zwischenablage kopiert.")
+        self._flashHubFeedback("✓ Check-in URL kopiert")
 
     def _copyTvUrl(self) -> None:
         """Copies the /tv Stand-TV URL to the system clipboard."""
@@ -713,6 +881,7 @@ class HexaDriveControlHubApp:
         self._root.clipboard_clear()
         self._root.clipboard_append(tvUrl)
         self._queueMsgVar.set("Stand-TV URL in Zwischenablage kopiert.")
+        self._flashHubFeedback("✓ Stand-TV URL kopiert")
 
     def _onDetectNgrokClicked(self) -> None:
         """Queries local Ngrok API on port 4040 and updates publicBaseUrl + live QR preview."""
@@ -720,12 +889,11 @@ class HexaDriveControlHubApp:
             return
         detected = detectNgrokPublicUrl(localPort=self._webServer.port)
         if detected:
-            self._webServer.db.updateSettings({"publicBaseUrl": detected})
-            self._webServer.wsHub.scheduleBroadcast(self._webServer.db, self._webServer.getHardwareSnapshot())
-            self._tunnelNoteVar.set(f"Ngrok aktiv: {detected}")
-            self._refreshQueueAndTunnelTiles(force=True)
+            self._applyDetectedNgrokUrl(detected)
         else:
-            self._tunnelNoteVar.set("Kein aktiver Ngrok-Tunnel auf Port 4040 gefunden.")
+            self._tunnelNoteVar.set("Kein Tunnel auf Port 4040 — starte Ngrok automatisch...")
+            self._autoStartNgrokTunnel()
+            self._flashHubFeedback("Ngrok-Start angestoßen...", "#0284c7")
 
     def _toggleMiniOverlay(self) -> None:
         """Shows or hides the borderless Always-on-Top In-Game Mini-Overlay."""
@@ -737,8 +905,9 @@ class HexaDriveControlHubApp:
                 self._webServer,
                 sessionEngine=self._sessionEngine,
             )
-        self._miniOverlay.toggle()
+        visible = self._miniOverlay.toggle()
         self._syncOverlayControls()
+        self._flashHubFeedback("✓ In-Game Overlay AKTIV" if visible else "In-Game Overlay ausgeblendet", "#16a34a" if visible else "#475569")
 
     def _getLive3dState(self):
         """Returns live pose, angles, G-loads, and mock status for the 3D visualizer."""
@@ -763,6 +932,7 @@ class HexaDriveControlHubApp:
         if running and not self._f1Module.isRunning:
             self._f1Module.startBackground()
         self._syncOverlayControls()
+        self._flashHubFeedback("✓ Mock-F1 Rennen LÄUFT" if running else "Mock-F1 gestoppt", "#d97706" if running else "#475569")
         return running
 
     # =========================================================================
@@ -934,13 +1104,28 @@ class HexaDriveControlHubApp:
         self._qrImageLabel.configure(image=self._qrPhotoImage)
 
     def _onCloseWindow(self) -> None:
-        """Cleanly tears down Hub, child Motion window, Mini-Overlay, F1 stream, web server, and serial."""
+        """Cleanly tears down Hub, child Motion window, Mini-Overlay, Ngrok, F1 stream, web server, and serial."""
         if self._updateLoopId is not None and self._root is not None:
             try:
                 self._root.after_cancel(self._updateLoopId)
             except tk.TclError:
                 pass
             self._updateLoopId = None
+
+        if self._feedbackClearId is not None and self._root is not None:
+            try:
+                self._root.after_cancel(self._feedbackClearId)
+            except tk.TclError:
+                pass
+            self._feedbackClearId = None
+
+        if self._ngrokProc is not None and self._ngrokProc.poll() is None:
+            try:
+                self._ngrokProc.terminate()
+                self._ngrokProc.wait(timeout=2.0)
+            except Exception:
+                pass
+            self._ngrokProc = None
 
         if self._motionApp.isWindowOpen:
             self._motionApp._onCloseWindow()
