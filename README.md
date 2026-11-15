@@ -12,35 +12,42 @@ Das Projekt verbindet Echtzeit-Telemetrie aus *F1 24* (inkl. inverser Stewart-Ki
 +-----------------------------------------------------------------------------+
 |                        Simulator-PC (HTBLuVA Salzburg)                      |
 |                                                                             |
-|  F1 24 (UDP Telemetry) ──► controller/games/f1_telemetry.py                 |
-|                              │                                              |
-|                              ▼                                              |
-|                     controller/kinematics.py (6DoF -> 6 Motorwinkel [rad])  |
-|                              │                                              |
-|                              ▼  UART (115200 Baud, A<m1>..<m6>X)            |
-|                        ESP32 + MCP23S17 SPI                                 |
-|                 (6 Endschalter + GPIO-21 Hardware Not-Aus)                  |
+|  F1 24 (UDP Packets 0/1/2/3/6/7) ──► controller/games/f1_telemetry.py       |
+|                                          │                                  |
+|         ┌────────────────────────────────┴──────────────────────┐           |
+|         ▼                                                       ▼           |
+|  controller/kinematics.py                          controller/session_engine.py
+|  (6DoF -> 6 Motorwinkel [rad])                     (4-Phasen State-Machine) |
+|         │                                           │     │          │      |
+|         ▼  UART (115200 Baud)                       ▼     ▼          ▼      |
+|  ESP32 + MCP23S17 SPI          ingame_overlay.py  input_macros.py  wheelbase.py
+|  (6 Endschalter + E-Stop)      (4 Vollbild-Screens  (ESC / ENTER)   (MOZA FFB)
+|                                 + 5-Zonen F1 HUD)                           |
 |                                                                             |
-|  Control Hub (Launcher)  : controller/gui/control_hub.py                      |
-|  6DoF Motion Studio      : controller/gui/app_window.py (4-Tab Fenster)       |
-|  Always-on-Top F1 HUD    : controller/gui/ingame_overlay.py                   |
-|  Web Backend & WS Hub    : controller/web/server.py (FastAPI + SQLite WAL)    |
+|  Control Hub (Launcher)  : controller/gui/control_hub.py (1-Klick Messe-Start)
+|  6DoF Motion Studio      : controller/gui/app_window.py  (4-Tab SimTools)   |
+|  Web Backend & WS Hub    : controller/web/server.py (FastAPI + SQLite WAL)  |
 +-------------------------------┬─────────────────────────────────────────────+
-                                │ HTTP / WebSockets (Port 8000 / Ngrok)
+                                │ HTTP / WebSockets (Port 8000 / Auto-Ngrok)
           ┌─────────────────────┼─────────────────────┐
           ▼                     ▼                     ▼
    Monitor 2 (Stand-TV)    Admin-Tablet        Besucher-Smartphone
        /tv (F11)          / (Control Center)   /checkin -> /ticket/<token>
 ```
 
-* **HEXADRIVE Control Hub (Launcher):** `main_controller.py` startet standardmäßig den kompakten **Control Hub** (`HexaDriveControlHubApp`) mit Schnellleiste (ESP32 START/STOP, F1 24 UDP), 5 Live-Kacheln (inkl. Ngrok-Auto-Detect & QR-Vorschau) und dem integrierten FastAPI/WebSocket-Server (`HexaDriveWebServer`) auf Port `8000`.
+* **HEXADRIVE Control Hub (Launcher):** [`main_controller.py`](main_controller.py) aktiviert zuerst Windows Per-Monitor-DPI-Awareness (`SetProcessDpiAwareness(2)`), startet den **Control Hub** (`HexaDriveControlHubApp`) mit **Schnellstart-Leiste**, **`🚀 1-KLICK MESSE-START`**, 5 Live-Kacheln, automatischem Start des **F1 24 UDP-Listeners (`Port 4123`)** und **Auto-Ngrok (`flatfoot-riptide-margarine.ngrok-free.dev`)** sowie dem zentralen FastAPI/WebSocket-Server (`HexaDriveWebServer`, Standardport `8000`).
+* **Vollautomatische Session-Engine (`controller/session_engine.py`) & Vollbild Swiss-Motorsport Overlay (`controller/gui/ingame_overlay.py`):**
+  * **Screen 1 – Willkommen & Profilwahl (`WELCOME_PREP`):** Vollbild-Auswahl mit 3 klaren Karten (**SANFT** `40%`, **STANDARD** `70%`, **RACER** `100%`) sowie verstecktem **FERNER MODUS** (`115%`) beim Rechts-Navigieren über `RACER` hinaus; bleibt ohne Zeitdruck stehen, während die Plattform sicher in Parkposition ruht.
+  * **Screen 2 – Sicherheits- & Pedal-Einweisung (`HOMING_WAIT`):** Vollbild-Karten (*RECHTS: GAS*, *MITTE: BREMSE*, *NICHT SCHALTEN / AUTOMATIK*) plus rotes E-Stop-Warnbanner (*„Großen roten Not-Stopp-Knopf rechts drücken“*), während die Plattform parallel per `CSTARTX` hochfährt und nullt.
+  * **Driving HUD (`RACING` / `IDLE`):** Click-Through-fähiges (`WS_EX_TRANSPARENT`, Chroma-Key `#010203`) **5-Zonen F1 Broadcast HUD** über *F1 24* (Top Halo-Bar mit Fahrer/Lap/Out-Lap/Live-Delta/Rundenzeit/Restzeit, Top-Left Best Lap & Strecke, Top-Right 6DoF-Gain & UDP-Hz, Mid-Left Sector Splits S1–S3 + G-Force-Radar + DRS, Bottom-Right 15-LED Shift-Bar + Gang + KM/H + THR/BRK-Balken + ERS). Der Rennstart sendet einmal **`ENTER`** (da *F1 24* nach dem vorherigen Lauf bereits pausiert auf *„Session neu starten“* steht).
+  * **Screen 3 – Ergebnis & Auto-Zyklus (`SESSION_END`):** Automatisches **`ESC`**-Pause-Makro + `CSTOPX` Soft-Park + **15 Sekunden** Ergebnis-Screen (*TAGES-RANG*, *DEINE BESTZEIT*, *MODUS*), gefolgt vom automatischen Weiterschalten auf den nächsten wartenden Fahrer (im Admin-Leitstand jederzeit pausierbar).
 * **6DoF Motion & Tuning Studio (`controller/gui/app_window.py`):** Öffnet das klassische 4-Tab-SimTools-Fenster bei Bedarf als eigenes Fenster über Kachel 1, sauber getrennt von der Messe-Warteschlange.
 * **ESP32-Firmware (`src/`):** Deterministische Schrittmotor-Impulsgenerierung über MCP23S17 SPI-Port-Expander, 6 induktive Homing-Sensoren und höchstpriorer Interrupt-Not-Aus (`GPIO 21`).
-* **HEXADRIVE Modul 1 (Messe & Warteschlange):**
-  * **Vereinfachter QR-Check-in (`/checkin`):** Sofortfokus auf Name/Nickname (2–20 Zeichen, Wortfilter), einklappbare optionale Kontaktfelder (nur Admin sichtbar), ohne Profilauswahl beim Check-in sowie **eine einzige Pflicht-Checkbox** mit klickbaren Rechtstexten (In-Page-Modal + `/legal/dsgvo`, `/legal/haftung`, `/legal/teilnahme`; ab `100 cm`, kleiner/jünger mit Erziehungsberechtigten möglich).
-  * **Smartphone Live-Ticker (`/ticket/<token>`):** Echtzeit-Position & Wartezeit per WebSocket, explizite Audio-/Vibrations-Freigabe, zweistufiger Aufruf-Alarm, Self-Service *Snooze (+3)* / *Storno* und automatische **9:16 Share-Card (PNG)** nach Fahrtende.
-  * **Stand-TV Vollbild (`/tv`):** Optimiert für den 2. Monitor am Messestand mit aktivem Fahrer-Timer, nächstem Aufruf, Tages-/All-Time-Strecken-Leaderboard und offline generiertem QR-Code (inkl. Ngrok-Auto-Erkennung).
-  * **In-Game Mini-Overlay:** Rahmenloses Always-on-Top-HUD direkt über *F1 24* mit 1-Klick-Steuerung (`Aufrufen`, `Start`, `Ende`).
+* **HEXADRIVE Web Control Center & Queue-System (`controller/web/`):**
+  * **Admin-Leitstand (`/`):** Klare Trennung zwischen **Live-Betrieb** (5-Schritte-Phasenanzeige, Auto-Zyklus-Schalter, 4 Live-Buttons, visuelles Button-Feedback & Toasts) und einer einklappbaren **Debugging- & Home-Test-Schublade** plus erklärten Betriebsmodi (`MESSE`, `FREE_PLAY`, `WARTUNG`).
+  * **Vereinfachter QR-Check-in (`/checkin`):** Sofortfokus auf Name/Nickname (2–20 Zeichen, Wortfilter), einklappbare optionale Kontaktfelder (nur Admin sichtbar) sowie **eine einzige Pflicht-Checkbox** mit klickbaren Rechtstexten (`/legal/dsgvo`, `/legal/haftung`, `/legal/teilnahme`).
+  * **Smartphone Live-Ticker (`/ticket/<token>`):** Echtzeit-Position & Wartezeit per WebSocket, Audio-/Vibrations-Alarm, Self-Service *Snooze (+3)* / *Storno* und automatische **9:16 Share-Card (PNG)** nach Fahrtende.
+  * **Stand-TV Vollbild (`/tv`):** Optimiert für Monitor 2 mit aktivem Fahrer-Timer, Warteliste, Tages-/All-Time-Leaderboard und dynamisch aktualisiertem Ngrok-QR-Code.
 
 ---
 

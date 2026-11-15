@@ -9,14 +9,22 @@ Dieses Dokument bietet eine vollständige, tiefgehende technische Dokumentation 
 ```mermaid
 flowchart TD
     subgraph PC["PC — Python High-Level Control Layer"]
-        Game["Rennspiel (F1 23 / 24)"] -->|UDP 4123: Motion Data Packet| F1Module["controller.games.f1_telemetry.F1TelemetryModule"]
-        F1Module -->|gLong, gLat, gVert, YawRate| Kinematics["controller.kinematics.StewartKinematics"]
-        Tuning["controller.config.MotionTuningConfig"] -->|Gains & Direction| Kinematics
-        ProfMgr["controller.profile_manager.ProfileManager"] <-->|JSON Persistence| CfgJson["simulator_config.json"]
+        Game["EA Sports F1 23 / 24 oder F1MockUdpSender"] -->|UDP 4123: Packets 0,1,2,3,6,7| F1Module["F1TelemetryModule (controller/games/f1_telemetry.py)"]
+        F1Module -->|UDP Mirror 4124| Vis3D["3D Stewart Visualizer / MATLAB"]
+        F1Module -->|gLong, gLat, gVert, YawRate| Kinematics["StewartKinematics (controller/kinematics.py)"]
+        Tuning["MotionTuningConfig"] -->|Gains & Filter| Kinematics
+        ProfMgr["ProfileManager"] <-->|JSON Persistenz| CfgJson["simulator_config.json"]
         ProfMgr --> Tuning
-        Kinematics -->|6 Servo Target Angles (rad)| SerialClient["controller.serial_client.EspSerialClient"]
-        GUI["controller.gui.app_window.SimulatorControlCenterApp"] <--> SerialClient
-        GUI <--> ProfMgr
+        Kinematics -->|6 Servo-Sollwinkel rad| SerialClient["EspSerialClient (controller/serial_client.py)"]
+        Engine["AutomatedSessionEngine (controller/session_engine.py)"] <-->|Telemetry & Gating| F1Module
+        Engine -->|Homing CSTARTX / Park CSTOPX| SerialClient
+        Engine -->|ESC / ENTER Scan-Codes| Macros["GameMacroExecutor (controller/input_macros.py)"]
+        Engine -->|FFB Level| Wheelbase["WheelbaseManager (controller/wheelbase.py)"]
+        Engine <-->|Queue, Settings, Auto-Cycle| WebSrv["HexaDriveWebServer (FastAPI + SQLite WAL + WebSockets)"]
+        Hub["HexaDriveControlHubApp (control_hub.py)"] -->|Auto-UDP + Auto-Ngrok| WebSrv
+        Hub --> Overlay["InGameMiniOverlay (ingame_overlay.py: 4 Vollbild-Screens + 5-Zonen HUD)"]
+        Hub --> MotionStudio["SimulatorControlCenterApp (app_window.py: 4-Tab SimTools)"]
+        Overlay <--> Engine
     end
 
     subgraph Hardware["Simulator Hardware & ESP32 Firmware"]
@@ -148,25 +156,37 @@ Gegeben sei eine Pose $T = [x, y, z]^T$ und die Euler-Winkel Roll $\phi$, Pitch 
 * Parst eingehende `STAT:`-Telemetriezeilen in das Objekt [`EspHardwareStatus`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/serial_client.py#L32-L43).
 * Integrierter **CSV-Telemetrie-Logger** ([`startCsvLogging()`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/serial_client.py#L317-L353)): Schreibt Zeitstempel, G-Kräfte, berechnete Posen, gesendete Soll-Winkel und vom ESP32 zurückgemeldete Ist-Winkel in eine CSV-Datei.
 
-### C) F1 24 UDP Telemetrie: [f1_telemetry.py](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/games/f1_telemetry.py)
-* Lauscht auf UDP-Port 4123 (`DEFAULT_F1_UDP_PORT`).
-* Dekodiert Packet ID 0 (`Motion Packet`):
-  * Header-Größe: 29 Bytes (`<HBBBBBQfIIBB`)
-  * Car Data Offset: 36 Bytes
-  * Formatextraktion: `gLat`, `gLong`, `gVert`, `yaw`, `pitch`, `roll` via `struct.unpack_from("<ffffff")`.
-* Berechnet die dynamische Gierrate:
-  $$\text{YawRate} = \frac{\Delta\text{Yaw}}{\Delta t}$$
-  inklusive Wrap-Around-Korrektur bei $\pm\pi$.
-* Läuft vollständig in einem separaten Daemon-Thread ([`startBackground()`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/games/f1_telemetry.py#L78-L89)), wodurch die Benutzeroberfläche flüssig bleibt.
+### C) F1 23 / F1 24 Multi-Packet UDP Telemetrie: [f1_telemetry.py](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/games/f1_telemetry.py)
+* Lauscht im Hintergrund-Thread ([`startBackground()`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/games/f1_telemetry.py)) auf UDP-Port `4123` (`DEFAULT_F1_UDP_PORT`) und spiegelt normalisierte Posen/G-Kräfte zusätzlich per UDP-Mirror auf Port `4124` (`DEFAULT_MIRROR_UDP_PORT`) für den 3D-Visualizer und MATLAB.
+* Gemeinsamer 29-Byte Header (`HEADER_FORMAT = "<HBBBBBQfIIBB"`), unterstützt `packetFormat = 2023` und `2024`:
+  * **Packet 0 (`Motion`):** `gLat`, `gLong`, `gVert`, `yaw`, `pitch`, `roll` und berechnete `yawRate` ($\Delta\text{Yaw}/\Delta t$ inkl. $\pm\pi$-Korrektur) $\rightarrow$ treibt `StewartKinematics` an, sobald `motionStreamingEnabled == True`.
+  * **Packet 1 (`Session`):** `trackId` (aufgelöst über [`F1_TRACK_ID_MAP`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/games/f1_telemetry.py#L22-L47)), `sessionType` und `gamePaused`.
+  * **Packet 2 (`LapData`):** `currentLapNum`, `lastLapTimeMs`, `currentLapTimeMs`, Sektorzeiten (`sector1Ms`..`sector3Ms`), persönliche Bestsektoren (`bestSector1Ms`..`bestSector3Ms`), Live-Delta (`deltaToBestMs`), Track-Limit-Flag (`currentLapInvalid`) und `resultStatus` (DNF/Unfall-Erkennung bei Status `4, 5, 7`).
+  * **Packet 3 (`Event / BUTN`):** `buttonBitmask` zur Lenkradtasten-Erkennung per UDP.
+  * **Packet 6 (`CarTelemetry`):** `speedKmh`, `throttle`, `brake`, `gear`, `engineRpm`, `drsActive`, `revLightsPercent`, `revLightsBitmask` für das 5-Zonen F1 Broadcast HUD.
+  * **Packet 7 (`CarStatus`):** `drsAllowed`, ERS-Speicherstand (`ersPercent` 0–100%).
+* Für Home-Tests ohne echtes Spiel generiert [`F1MockUdpSender`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/games/f1_mock_sender.py) einen realistischen 60-Hz-Stream aus Packet `0, 1, 2, 6, 7`.
 
 ### D) Profil- & Einstellungs-Manager: [profile_manager.py](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/profile_manager.py)
 * Verwaltet die persistente JSON-Konfiguration in [simulator_config.json](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/simulator_config.json).
 * Änderungen in der GUI aktualisieren die Instanzen von [`HardwareConfig`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/config.py#L55-L103) und [`MotionTuningConfig`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/config.py#L106-L195) in-place. Laufende Telemetrie-Threads greifen unmittelbar auf die neuen Werte zu.
 
-### E) Benutzeroberfläche: [app_window.py](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/gui/app_window.py)
-* Entwickelt mit Tkinter & TTK.
-* Die Methode [`_scheduleUiUpdate()`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/gui/app_window.py#L790-L803) läuft mit **20 Hz** ($50\text{ ms}$ Intervall) im GUI-Hauptthread:
-  1. Pollt serielle RX-Puffer ([`_serial.pollIncoming()`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/serial_client.py#L265-L315))
-  2. Führt bei Verbindungsabriss Auto-Reconnect durch
-  3. Berechnet ggf. den nächsten Sinus-Schritt ([`_updateSineGeneratorStep()`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/gui/app_window.py#L818-L832))
-  4. Aktualisiert Header-Badges, Telemetrie-Kacheln, Motorbalken und das serielle Terminal.
+### E) Desktop Control Hub & 6DoF Motion Studio: [control_hub.py](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/gui/control_hub.py) & [app_window.py](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/gui/app_window.py)
+* [`main_controller.py`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/main_controller.py) aktiviert beim Prozessstart Windows Per-Monitor-DPI-Awareness v2 (`enablePerMonitorDpiAwareness()` mit `SetProcessDpiAwareness(2)`), sodass Vollbild-Overlays exakt mit physischen Monitor-Pixeln übereinstimmen.
+* [`HexaDriveControlHubApp`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/gui/control_hub.py) öffnet den 5-Kachel-Launcher inkl. Schnellstart-Leiste, **`🚀 1-KLICK MESSE-START`** (`_runOneClickMesseStart()`), automatischem F1-UDP-Start und Hintergrund-Start des Ngrok-Tunnels (`_autoStartNgrokTunnel()`, hidden `CREATE_NO_WINDOW`) samt Clipboard/Toast-Feedback (`_flashHubFeedback()`).
+* [`SimulatorControlCenterApp`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/gui/app_window.py) läuft als entkoppeltes 4-Tab-SimTools-Fenster über Kachel 1 mit 20-Hz-Pollloop (`_scheduleUiUpdate()`).
+
+### F) Session-Automation, Vollbild-Overlay, Scan-Code-Makros & Web-Backend
+* **Automatisierte State-Machine ([session_engine.py](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/session_engine.py)):**
+  * [`AutomatedSessionEngine`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/session_engine.py) steuert den End-to-End-Ablauf über [`SessionPhase`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/session_engine.py):
+    `IDLE` $\rightarrow$ `WELCOME_PREP` (Screen 1, kein Zeitdruck, Plattform geparkt) $\rightarrow$ `HOMING_WAIT` (Screen 2 Einweisung + `CSTARTX` Homing) $\rightarrow$ `RACING` (5-Zonen HUD + F1 `ENTER`-Start + Out-Lap-/Invalid-/DNF-Überwachung) $\rightarrow$ `SESSION_END` (`ESC`-Pause + `CSTOPX` Soft-Park + `15 s` Ergebnis-Screen) $\rightarrow$ automatischer Rücksprung in `WELCOME_PREP` für den nächsten Fahrer (über `setAutoCycle()` / `POST /api/admin/session/auto-cycle` pausierbar).
+  * Physischer E-Stop (`eStopActive == True` oder `stateId == 9`) und digitaler Not-Stopp schalten unmittelbar in `EMERGENCY_STOP`.
+* **Vollbild Swiss-Motorsport Overlay ([ingame_overlay.py](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/gui/ingame_overlay.py)):**
+  * [`InGameMiniOverlay`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/gui/ingame_overlay.py) ermittelt per `MonitorFromPoint` / `GetMonitorInfoW` (`getPrimaryMonitorBounds()`) exakt die physischen Koordinaten des Hauptmonitors.
+  * In `WELCOME_PREP`, `HOMING_WAIT`, `SESSION_END` und `EMERGENCY_STOP` läuft ein interaktiver, deckender Vollbild-Screen (inkl. Direkt-Klicks, Tastatur `1–4`/`◀ ▶`/`ENTER` und DirectInput-Lenkradtasten via [`WindowsJoystickReader`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/input_macros.py)).
+  * In `RACING` und `IDLE` setzt `_setClickThroughMode(True)` Chroma-Key `#010203` sowie die Win32-Flags `WS_EX_LAYERED | WS_EX_TRANSPARENT`, sodass Mausklicks transparent an *F1 24* durchgehen und das **5-Zonen F1 Broadcast HUD** (Halo-Bar, Bestzeit, 6DoF/UDP-Status, Sektor-Splits + G-Force-Radar + DRS, 15-LED Shift-Bar + Gang/Speed/Pedale/ERS) ohne Fokusverlust schwebt.
+* **Scan-Code-Makros ([input_macros.py](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/input_macros.py)) & Wheelbase ([wheelbase.py](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/wheelbase.py)):**
+  * [`GameMacroExecutor`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/input_macros.py) sendet DirectX-Hardware-Scan-Codes (`SendInput`). Beim Übergang nach `SESSION_END` drückt `triggerAutoPause()` **`ESC`**, sodass *F1 24* im Pause-Menü bereits auf *„Session neu starten“* steht; beim nächsten Start nach `HOMING_WAIT` genügt in [`GAME_MACRO_PROFILES`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/games/base_game.py) ein einzelnes **`ENTER`**.
+  * [`WheelbaseManager`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/wheelbase.py) ordnet jedem Preset das passende Force-Feedback-Level zu (`40%`, `70%`, `100%`).
+* **FastAPI & WebSocket Backend ([server.py](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/web/server.py)):**
+  * [`HexaDriveWebServer`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/web/server.py) persistiert Queue, Settings und Rundenzeiten in SQLite WAL (`QueueDatabaseManager`), verteilt Live-Updates per [`ws_hub.py`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/web/ws_hub.py) an `/tv`, `/checkin`, `/ticket/<token>` und das Admin Control Center (`/`) und bietet Live-Slider-APIs (`/api/admin/motion/live`, `/api/admin/motion/save-preset`) sowie den Auto-Zyklus-Schalter (`/api/admin/session/auto-cycle`).

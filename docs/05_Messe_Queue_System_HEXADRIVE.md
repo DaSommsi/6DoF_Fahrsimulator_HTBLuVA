@@ -19,6 +19,9 @@ Alle Browser-Ansichten werden zentral vom integrierten FastAPI/WebSocket-Server 
 | `/api/qr.png` | Stand-TV / Poster | Dynamisch offline über `reportlab` + `Pillow` erzeugter QR-Code auf `<publicBaseUrl>/checkin` |
 | `/api/ticket/<token>/share-card.png` | Smartphone nach Fahrtende | Generierte `1080×1920` (9:16) Instagram-Story / WhatsApp Ergebnis-Karte |
 | `/ws/live` | Alle Clients | Echtzeit-WebSocket (`role=public`, `role=admin`, `role=ticket`) |
+| `/api/session/state`, `/api/session/overlay/select` | Overlay / Admin / Wheel | Live-State der `AutomatedSessionEngine`, Profilwahl (`Sanft`..`Ferner Modus`) & 2-Stufen-Bestätigung (`WELCOME_PREP` $\rightarrow$ `HOMING_WAIT` $\rightarrow$ `RACING`) |
+| `/api/admin/session/auto-cycle` | Admin-Leitstand | Pausiert oder setzt den automatischen 15s-Fahrerwechsel (`autoCycleEnabled`) zwischen den Sessions fort |
+| `/api/admin/motion/live`, `/api/admin/motion/save-preset` | Admin-Tablet | Temporäre Live-Schieberegler (Gain, Alpha, Scale, ESP-µs) und optionales Speichern als Preset-Standard |
 
 ---
 
@@ -42,37 +45,38 @@ python main_controller.py --no-web
 
 ---
 
-## 3. HEXADRIVE Control Hub, Dual-Monitor-Workflow & In-Game Mini-Overlay
+## 3. HEXADRIVE Control Hub, Dual-Monitor-Workflow & Vollbild-Cockpit-Overlay
 
-`python main_controller.py` öffnet den kompakten **HEXADRIVE Control Hub** (`controller/gui/control_hub.py`) mit oberer Hardware-Schnellleiste (COM-Port, ESP32 START/STOP, E-Stop-Badge, F1 24 UDP Start/Stop) und **5 Live-Kacheln**:
+`python main_controller.py` aktiviert Windows Per-Monitor-DPI-Awareness (`SetProcessDpiAwareness(2)`), startet beim Öffnen automatisch den **F1 24 UDP-Listener (`Port 4123`)** sowie den **Ngrok-Tunnel** im Hintergrund und zeigt den kompakten **HEXADRIVE Control Hub** (`controller/gui/control_hub.py`) mit:
+* **Schnellstart-Leiste & `🚀 1-KLICK MESSE-START`:** Permanente 3-Schritte-Checkliste direkt unter dem Header inkl. 1-Klick-Start (ESP32 verbinden, F1 UDP prüfen, Ngrok prüfen, Vollbild-Overlay aktivieren) und Status-/Button-Feedback-Badge (`_hubFeedbackBadge`).
+* **5 Live-Kacheln:**
+  1. **Kachel 1 – 6DoF Motion & Tuning Studio:** Zeigt Live-Preset, F1-UDP-Paketrate sowie 6DoF-Pose und öffnet per Klick das entkoppelte 4-Tab-SimTools-Fenster (`controller/gui/app_window.py`) oder die 3D-Plattform-Visualisierung (`controller/gui/platform_3d_view.py`).
+  2. **Kachel 2 – Messe-Leitstand & Queue-Manager:** Zeigt aktiven Fahrer, Warteschlangen-Zähler, 1-Klick-Queue-Tasten und öffnet das vor-authentifizierte Browser-Admin-Dashboard (`/`).
+  3. **Kachel 3 – Stand-TV Display (2. Monitor):** Öffnet `/tv` für Monitor 2 (`F11` Vollbild) und zeigt Modus + Tagesbestzeit.
+  4. **Kachel 4 – F1 In-Game Cockpit-Overlay & HUD:** Schaltet das Vollbild Swiss-Motorsport Overlay (`controller/gui/ingame_overlay.py`) über *F1 24* ein/aus und bietet den *Mock F1-24*-Home-Test.
+  5. **Kachel 5 – System-, Ngrok-Tunnel-Status & Live QR-Check-in:** Zeigt lokale/öffentliche URLs, Ngrok-Auto-Detect (Port `4040`), URL-Tools und eine automatische **`136×136` Live-QR-Vorschau**.
 
-1. **Kachel 1 – 6DoF Motion & Tuning Studio:** Zeigt Live-Preset, F1-UDP-Paketrate sowie 6DoF-Pose und öffnet per Klick unser entkoppeltes 4-Tab-SimTools-Fenster (`controller/gui/app_window.py`) als eigenes Fenster. Schließen dieses Fensters stoppt weder Control Hub noch Telemetrie oder Web-Server.
-2. **Kachel 2 – Messe-Leitstand & Queue-Manager:** Zeigt den aktiven Fahrer + Restzeit, wartende/aufgerufene Besucher, 1-Klick-Schnelltasten (`Aufrufen`, `Start`, `Ende`) und öffnet das vor-authentifizierte Browser-Admin-Dashboard (`/`).
-3. **Kachel 3 – Stand-TV Display (2. Monitor):** Zeigt Betriebsmodus, Check-in-Status sowie Tagesbestzeit und öffnet `/tv` für Monitor 2 (`F11` Vollbild) bzw. kopiert die TV-URL.
-4. **Kachel 4 – F1 In-Game Mini-Overlay:** Aktiviert/deaktiviert das kompakte, rahmenlose **Always-on-Top HUD** (`controller/gui/ingame_overlay.py`, `356×176 px`) oben rechts über *F1 24*.
-5. **Kachel 5 – System-, Ngrok-Tunnel-Status & Live QR-Check-in:** Zeigt lokale/öffentliche URLs, eine **1-Klick „Ngrok automatisch erkennen (Port 4040)“**-Schaltfläche, URL-Copy/Test-Buttons und eine automatische **`136×136` Live-QR-Vorschau**.
+### Vollbild-Cockpit-Overlay (`controller/gui/ingame_overlay.py`):
+* **True-Fullscreen über DPI-Awareness & Win32 `GetMonitorInfoW`:** Skaliert automatisch auf die volle Monitor-Auflösung (`1080p`, `1440p`, `4K`).
+* **Screen 1 – Willkommen & Profilwahl (`WELCOME_PREP`):** 3 klare Karten (**SANFT** `40%`, **STANDARD** `70%`, **RACER** `100%`) plus verstecktem **FERNER MODUS** (`115%`, erreichbar durch Rechts-Navigieren über `RACER` hinaus). Bleibt ohne Zeitdruck stehen, während die Plattform geparkt wartet.
+* **Screen 2 – Sicherheits- & Pedal-Einweisung (`HOMING_WAIT`):** Zeigt **RECHTS: GAS**, **MITTE: BREMSE**, **NICHT SCHALTEN / AUTOMATIK** und den roten Not-Stopp-Hinweis (*„Großen roten Not-Stopp-Knopf rechts“*), während `CSTARTX` im Hintergrund die Plattform nullt.
+* **5-Zonen Click-Through Driving HUD (`RACING` / `IDLE`):** Mit Chroma-Key `#010203` und `WS_EX_TRANSPARENT` über *F1 24* ohne Fokusverlust: Top Halo-Bar (Fahrer, Preset, Lap/Out-Lap, Live-Delta, Rundenzeit rot bei Invalid, Countdown), Top-Left (Best Lap & Strecke), Top-Right (6DoF & UDP Hz), Mid-Left (Sektor-Splits `S1–S3`, G-Force-Radar, `DRS`), Bottom-Right (15-LED Shift-Bar, Gang, `KM/H`, `THR`/`BRK`-Balken, `ERS`).
+* **Screen 3 – Ergebnis & Auto-Zyklus (`SESSION_END`):** Zeigt `15 s` lang **TAGES-RANG**, **DEINE BESTZEIT** und **MODUS** (nach automatischem `ESC` + `CSTOPX`), bevor automatisch der nächste Fahrer in Screen 1 geladen wird.
 
-### Bedienung direkt über das In-Game Mini-Overlay:
-* Anzeige von aktivem Fahrer (`#S-xxx Nickname [Preset]`), Restzeit-Countdown (`MM:SS`), nächstem wartendem Fahrer, Warteschlangenlänge und ESP32-Status (`RUNNING`, `DRY-RUN`, `NOT-AUS!`).
-* **1-Klick-Buttons:**
-  * `Aufrufen`: Ruft den nächsten wartenden Besucher aus der Queue (`WAITING -> CALLED`); Smartphone-Ticker springt sofort auf den grünen Aufruf-Bildschirm.
-  * `Start`: Startet die Fahrt (`-> ACTIVE`), übernimmt das gespeicherte **Experience Preset** (`ProfileManager.selectPreset(...)`) und startet den Countdown.
-  * `Ende`: Schließt die aktive Session ab (`-> COMPLETED`) und löst (wenn in den Settings aktiviert) automatisch den sanften ESP32-Soft-Stop (`sendRemoteStop()`) aus.
+### Admin-Leitstand (`/` → Tab 2) – Live-Betrieb vs. Debugging:
+* **5-Schritte-Phasenanzeige (`1. Bereit` → `2. Profil` → `3. Einweisung` → `4. Rennen` → `5. Ergebnis (15s)`):** Zeigt jederzeit exakt die aktive Phase.
+* **4 klare Live-Operator-Buttons + Auto-Zyklus-Schalter:** *1. Nächsten ins Cockpit laden*, *2. Weiter / Starten*, *Session beenden (ESC + Soft-Park)*, *NOT-STOPP AUSLÖSEN* sowie *`⏸ Auto-Zyklus unterbrechen / ▶ fortsetzen`*. Jeder Klick liefert sofort Button-Highlight und Toast-Meldung rechts unten.
+* **Eingeklappte Schublade `🛠️ Debugging, Einzel-Hardware & Home-Test`:** Hält Einzelbefehle (*Mock-F1*, *Makro testen*, *ESP32 START/STOP*, *Demo-Zeit*) sauber vom Live-Messebetrieb getrennt.
 
 ---
 
 ## 4. Ngrok-Tunnel & QR-Code Einrichtung
 
-Externe Besucher-Smartphones ohne Zugriff auf das lokale Messe-WLAN erreichen das Check-in-Portal am einfachsten über einen separaten Ngrok-Tunnel:
+Externe Besucher-Smartphones ohne Zugriff auf das lokale Messe-WLAN erreichen das Check-in-Portal über einen Ngrok-Tunnel:
 
-1. Separates Terminal öffnen und Tunnel auf Port `8000` starten:
-   ```bash
-   ngrok http 8000
-   ```
-2. Im **Web Control Center** unter **Tab 3 (Settings, Strecken & DSGVO)** entweder:
-   * auf **„Ngrok automatisch erkennen (Port 4040)“** klicken (fragt `http://127.0.0.1:4040/api/tunnels` ab und übernimmt die aktuelle HTTPS-URL automatisch), oder
-   * die gewünschte `Public Base URL` manuell speichern.
-3. Sowohl der QR-Code am Stand-TV (`/api/qr.png`) als auch der Link in den Settings und auf neuen Share-Cards aktualisieren sich sofort live. Die QR-Erzeugung funktioniert komplett offline ohne externe APIs.
+1. **Automatischer Start:** Beim Start von `python main_controller.py` (und per `1-KLICK MESSE-START`) prüft der Control Hub Port `4040` und startet bei Bedarf automatisch `ngrok http --domain=flatfoot-riptide-margarine.ngrok-free.dev <webPort>` verdeckt im Hintergrund (`CREATE_NO_WINDOW`).
+2. **Manuelle Kontrolle / Port 4040:** Im **Control Hub** (Kachel 5) oder **Web Control Center → Tab 3** lässt sich jederzeit **„Ngrok automatisch erkennen (Port 4040)“** ausführen oder die `Public Base URL` manuell setzen.
+3. Sowohl der QR-Code am Stand-TV (`/api/qr.png`) als auch alle Tickets und neuen Share-Cards aktualisieren sich sofort live. Die QR-Erzeugung funktioniert komplett offline ohne externe APIs.
 
 ---
 
@@ -94,21 +98,21 @@ Externe Besucher-Smartphones ohne Zugriff auf das lokale Messe-WLAN erreichen da
   * Standard-PIN: **`2026`** (wird mit `120.000` Iterationen `PBKDF2-HMAC-SHA256` + zufälligem Salt in SQLite gespeichert).
   * Brute-Force-Schutz: Nach **5 Fehlversuchen** innerhalb von **10 Minuten** wird die anfragende IP-Adresse (inkl. `X-Forwarded-For` bei Ngrok) für **15 Minuten (900 Sekunden)** gesperrt.
   * Session-Gültigkeit: 12 Stunden (`httponly`, `samesite=lax` Cookie bzw. Bearer-Header). Der lokale Desktop-Button auf dem Simulator-PC nutzt zusätzlich ein nur im RAM gespeichertes Einmal-Token (`_localToken`).
-* **Betriebsmodi:**
-  * `MESSE`: Regulärer Betrieb inkl. QR Self-Check-in.
-  * `FREE_PLAY`: Freies Fahren ohne Check-in (neuer Check-in pausiert).
-  * `WARTUNG`: Wartungsmodus (Check-in geschlossen, Banner im Stand-TV).
+* **Betriebsmodi (`OperatingMode`):**
+  * `MESSE`: Regulärer Betrieb inkl. öffentlichem QR-Self-Check-in und automatischem 15s-Fahrerwechsel.
+  * `FREE_PLAY`: VIP-, Vorführ- und Demobetrieb (neuer Check-in pausiert, bestehende Warteschlange bleibt für später erhalten).
+  * `WARTUNG`: Vollständige Betriebspause für Wartung, Tests und Hardware-Kalibrierung (Check-in geschlossen, Banner am Stand-TV).
 * **DSGVO & Datensparsamkeit:**
   * Telefonnummern und E-Mail-Adressen werden ausschließlich im Admin-Leitstand angezeigt und **niemals** an öffentliche Endpunkte (`/api/state`, `/tv`, `/ws/live?role=public`) übertragen.
   * Im Settings-Tab stehen **„DSGVO: Kontakte anonymisieren“** (ersetzt Telefon/E-Mail abgeschlossener/abgebrochener Tickets unwiderruflich), **„CSV Export“** sowie **„Tages-Reset (Queue leeren)“** bereit.
 
 ---
 
-## 7. Vorbereitete Architektur-Hooks für weitere Module (`ToDo_NewFeatures`)
+## 7. End-to-End Session-Automation & Hardware-Integration
 
-Datenbank, Modelle und Web-Backend sind bereits so strukturiert, dass nachfolgende Module ohne Schema-Bruch andocken können:
+Alle ursprünglich geplanten Erweiterungsmodule sind vollständig über `AutomatedSessionEngine`, `HexaDriveWebServer` und `F1TelemetryModule` integriert:
 
-* **Experience-Preset-Sync (Modul 2):** Beim Start einer Fahrt wählt `HexaDriveWebServer` automatisch das vom Besucher gewählte Preset über `ProfileManager.selectPreset(...)`; die Desktop-GUI übernimmt Änderungen automatisch.
-* **ESP32 Soft-Stop-Hook (Modul 3):** Bei Fahrtende sendet `HexaDriveWebServer._maybeAutoStopHardware()` optional `EspSerialClient.sendRemoteStop()`, wenn `autoEspStopOnComplete` aktiv ist.
-* **Hardware-E-Stop-Sync (Modul 4):** `SimulatorControlCenterApp` meldet Status-, Homing- und E-Stop-Änderungen per `notifyHardwareStateIfChanged()` direkt per WebSocket an Control Center, Stand-TV und Mini-Overlay.
-* **Rundenzeiten & Strecken-Schema (Modul 3/5):** `queue_entries` und `lap_records` speichern bereits `trackName`, `bestLapMs`, `lapCount` und `validLaps` für Tages- und All-Time-Bestenlisten je Strecke.
+* **Experience-Preset- & Wheelbase-Sync:** Beim Bestätigen von Screen 1 aktiviert die Engine automatisch das gewählte Preset in `ProfileManager.selectPreset(...)`, aktualisiert ESP32-Step-Timings sowie das MOZA-FFB-Level (`WheelbaseManager`).
+* **2-Stufen-Briefing + ESP32-Soft-Start/Stop:** `CSTARTX` startet erst während der Sicherheits-Einweisung (`HOMING_WAIT`); bei Runden-/Zeitende, DNF oder Abbruch sendet `GameMacroExecutor` automatisch `ESC`, neutralisiert die Plattform und fährt sie per `CSTOPX` in die Einstiegsposition.
+* **Hardware-E-Stop-Sync:** Physischer E-Stop (`GPIO 21` / `stateId == 9`) und digitaler Not-Stopp werden live über `notifyHardwareStateIfChanged()` und `AutomatedSessionEngine.tickOnce()` synchron auf Stand-TV, Smartphone-Ticker, Admin-Leitstand und Vollbild-Overlay signalisiert.
+* **Live-Rundenzeiten, Sektor-Splits & Strecken-Sync:** `F1TelemetryModule` synchronisiert auf Wunsch automatisch die aktive Strecke (`autoTrackSync`), wertet Out-Lap vs. gezeitete Runden sowie Track-Limits (`allowInvalidLapsInLeaderboard`) aus und speichert Ergebnisse direkt für das Stand-TV-Leaderboard und Share-Cards.
