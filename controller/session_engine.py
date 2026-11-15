@@ -97,6 +97,11 @@ class AutomatedSessionEngine:
         self._prevLapInvalid: bool = False
         self._lastFinishedLapValid: bool = True
         self._lastRecordedLapTimeMs: int = 0
+        self._awaitingDelayedLapTime: bool = False
+        self._macroRestarting: bool = False
+        self._minLapDistInCurLap: float = 99999.0
+        self._maxLapDistInCurLap: float = 0.0
+        self._maxLapTimeInCurLapMs: int = 0
         self.completedFlyingLaps: int = 0
         self.bestValidLapMs: Optional[int] = None
         self.bestAnyLapMs: Optional[int] = None
@@ -507,7 +512,7 @@ class AutomatedSessionEngine:
             self._enterRacingPhase(now, settingsCopy)
 
     def _enterRacingPhase(self, now: float, settings: Dict[str, Any]) -> None:
-        """Starts DB active state, switches overlay to click-through, then focuses & restarts F1."""
+        """Starts DB active state, switches overlay to click-through, focuses/restarts F1, then resets lap counters."""
         with self._lock:
             if self.driverEntry is None:
                 self.phase = SessionPhase.IDLE
@@ -515,36 +520,56 @@ class AutomatedSessionEngine:
             if self.phase == SessionPhase.RACING:
                 return
 
-            self.driverEntry = self.db.startDriverSession(self.driverEntry["id"])
+            self.driverEntry             = self.db.startDriverSession(self.driverEntry["id"])
+            self._raceStartTs            = now
+            self._initialLapNum          = 0
+            self._lastObservedLapNum     = 0
+            self._prevLapInvalid         = False
+            self._lastFinishedLapValid   = True
+            self._lastRecordedLapTimeMs  = 0
+            self._awaitingDelayedLapTime = False
+            self._minLapDistInCurLap     = 99999.0
+            self._maxLapDistInCurLap     = 0.0
+            self._maxLapTimeInCurLapMs   = 0
+            self.completedFlyingLaps     = 0
+            self.bestValidLapMs          = None
+            self.bestAnyLapMs            = None
+            self._macroRestarting        = True
+            self.phase                   = SessionPhase.RACING
 
-            if self.f1Module is not None:
-                self.f1Module.resetSessionCounters()
-                self.f1Module.setMotionStreaming(True)
+        getSnap = self.f1Module.getSnapshot if self.f1Module is not None else None
 
+        # Notify overlay before left-click + ENTER so WS_EX_TRANSPARENT lets F1 24 take focus.
+        self._notifyChanged()
+        try:
+            self.macroExecutor.triggerSessionRestart(
+                gameName=settings.get("activeGame", "F1 24"),
+                mode="TIME_TRIAL",
+                getTelemetryFn=getSnap,
+            )
             if self.mockSender is not None and self.mockSender.isRunning:
                 self.mockSender.resetSession()
+        finally:
+            with self._lock:
+                # Reset UDP counters after restart macro so sticky pre-restart lap times are latched stale.
+                if self.f1Module is not None:
+                    self.f1Module.resetSessionCounters()
+                    self.f1Module.setMotionStreaming(True)
 
-            getSnap = self.f1Module.getSnapshot if self.f1Module is not None else None
-            snapInit = getSnap() if getSnap is not None else None
-            initialLap = int(snapInit.currentLapNum) if snapInit is not None else 0
-            self._raceStartTs          = now
-            self._initialLapNum        = initialLap
-            self._lastObservedLapNum   = initialLap
-            self._prevLapInvalid       = False
-            self._lastFinishedLapValid = True
-            self._lastRecordedLapTimeMs = int(snapInit.lastLapTimeMs) if (snapInit and snapInit.isConnected) else 0
-            self.completedFlyingLaps   = 0
-            self.bestValidLapMs      = None
-            self.bestAnyLapMs        = None
-            self.phase               = SessionPhase.RACING
-
-        # Notify overlay before left-click + ENTER so WS_EX_TRANSPARENT lets F1 24 take focus
-        self._notifyChanged()
-        self.macroExecutor.triggerSessionRestart(
-            gameName=settings.get("activeGame", "F1 24"),
-            mode="TIME_TRIAL",
-            getTelemetryFn=getSnap,
-        )
+                snapInit   = getSnap() if getSnap is not None else None
+                initialLap = int(snapInit.currentLapNum) if snapInit is not None else 0
+                self._initialLapNum          = initialLap
+                self._lastObservedLapNum     = initialLap
+                self._lastRecordedLapTimeMs  = int(snapInit.lastLapTimeMs) if (snapInit and snapInit.isConnected) else 0
+                self._prevLapInvalid         = False
+                self._lastFinishedLapValid   = True
+                self._awaitingDelayedLapTime = False
+                self._minLapDistInCurLap     = 99999.0
+                self._maxLapDistInCurLap     = 0.0
+                self._maxLapTimeInCurLapMs   = 0
+                if not self.macroExecutor.dryRun:
+                    self._raceStartTs = time.time()
+                self._macroRestarting        = False
 
     def _recordCompletedLapTime(self, lapMs: int, wasValid: bool) -> None:
         """Records a newly completed lap time into best-any and best-valid trackers."""
@@ -583,14 +608,20 @@ class AutomatedSessionEngine:
         lapJustFinished = False
 
         # 3. Lap boundary detection with Out-Lap exclusion, Time-Trial reset handling & invalid-lap latch
-        if snap and snap.isConnected:
+        if snap and snap.isConnected and not self._macroRestarting:
             curLap    = int(snap.currentLapNum)
+            curLapMs  = int(snap.currentLapTimeMs)
+            curDist   = float(snap.lapDistance)
             rawLastMs = int(snap.lastLapTimeMs)
 
             if curLap > 0 and (self._initialLapNum == 0 or curLap < self._lastObservedLapNum):
-                self._initialLapNum      = curLap
-                self._lastObservedLapNum = curLap
-                self._prevLapInvalid     = bool(snap.currentLapInvalid)
+                self._initialLapNum          = curLap
+                self._lastObservedLapNum     = curLap
+                self._prevLapInvalid         = bool(snap.currentLapInvalid)
+                self._awaitingDelayedLapTime = False
+                self._minLapDistInCurLap     = 99999.0
+                self._maxLapDistInCurLap     = 0.0
+                self._maxLapTimeInCurLapMs   = 0
 
             if curLap > self._lastObservedLapNum and self._lastObservedLapNum > 0:
                 finishedLapNum = self._lastObservedLapNum
@@ -599,24 +630,42 @@ class AutomatedSessionEngine:
                 self._lastObservedLapNum   = curLap
                 self._prevLapInvalid       = bool(snap.currentLapInvalid)
 
-                countsAsTimedLap = (rawLastMs > 0) or countOut or (finishedLapNum > self._initialLapNum)
+                droveFullLapFromStart = (
+                    self._minLapDistInCurLap < 400.0
+                    and self._maxLapDistInCurLap > 1500.0
+                    and self._maxLapTimeInCurLapMs > 25000
+                )
+                countsAsTimedLap = countOut or (finishedLapNum > self._initialLapNum) or droveFullLapFromStart
+
+                self._minLapDistInCurLap   = curDist if (curLapMs > 0 and curDist >= 0.0) else 99999.0
+                self._maxLapDistInCurLap   = curDist if curLapMs > 0 else 0.0
+                self._maxLapTimeInCurLapMs = curLapMs
+
                 if countsAsTimedLap:
                     self.completedFlyingLaps += 1
                     lapJustFinished = True
                     if rawLastMs > 0 and rawLastMs != self._lastRecordedLapTimeMs:
                         self._recordCompletedLapTime(rawLastMs, wasLapValid)
+                        self._awaitingDelayedLapTime = False
+                    else:
+                        self._awaitingDelayedLapTime = True
             else:
                 if curLap > self._lastObservedLapNum:
                     self._lastObservedLapNum = curLap
                 if snap.currentLapInvalid:
                     self._prevLapInvalid = True
+                if curLapMs > 0 and curDist >= 0.0:
+                    if curDist < self._minLapDistInCurLap:
+                        self._minLapDistInCurLap = curDist
+                    if curDist > self._maxLapDistInCurLap:
+                        self._maxLapDistInCurLap = curDist
+                if curLapMs > self._maxLapTimeInCurLapMs:
+                    self._maxLapTimeInCurLapMs = curLapMs
 
-                # Catch delayed m_lastLapTimeInMS updates arriving one packet after the lap transition
-                if rawLastMs > 0 and rawLastMs != self._lastRecordedLapTimeMs:
+                # Catch delayed m_lastLapTimeInMS only after a counted flying lap transition (never create phantom laps)
+                if self._awaitingDelayedLapTime and rawLastMs > 0 and rawLastMs != self._lastRecordedLapTimeMs:
                     self._recordCompletedLapTime(rawLastMs, self._lastFinishedLapValid)
-                    if self.completedFlyingLaps == 0:
-                        self.completedFlyingLaps = 1
-                        lapJustFinished = True
+                    self._awaitingDelayedLapTime = False
 
         # 4. Auto-stop conditions
         if self.completedFlyingLaps >= targetLaps:
@@ -735,6 +784,7 @@ class AutomatedSessionEngine:
                 and snap.isConnected
                 and snap.currentLapNum <= max(1, self._initialLapNum)
                 and self.completedFlyingLaps == 0
+                and snap.currentLapTimeMs <= 0
             )
 
             recordMs = (
