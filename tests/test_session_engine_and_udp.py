@@ -1,0 +1,469 @@
+"""End-to-end tests for F1 24 UDP telemetry, AutomatedSessionEngine, Ferner preset, and Web APIs."""
+
+import copy
+import time
+
+from fastapi.testclient import TestClient
+
+from controller.games.f1_mock_sender import (
+    F1MockUdpSender,
+    buildF1ButtonEventPacket,
+    buildF1LapDataPacket,
+    buildF1MotionPacket,
+    buildF1SessionPacket,
+)
+from controller.games.f1_telemetry import F1TelemetryModule
+from controller.input_macros import GameMacroExecutor, WindowsJoystickReader
+from controller.kinematics import StewartKinematics
+from controller.profile_manager import ProfileManager
+from controller.session_engine import AutomatedSessionEngine, SessionPhase
+from controller.web.server import HexaDriveWebServer
+from controller.wheelbase import WheelbaseManager
+
+
+class SpyHardwareStatus:
+    """Mutable hardware status stub simulating ESP32 state transitions and E-Stop."""
+
+    def __init__(self):
+        self.stateId     = 3  # BEREIT
+        self.stateName   = "BEREIT"
+        self.isHomed     = True
+        self.eStopActive = False
+
+
+class SpySerialClient:
+    """Records all ESP32 serial commands, motion angles, and speed configurations."""
+
+    def __init__(self):
+        self.port           = "COM_SPY"
+        self.isConnected    = True
+        self.hardwareStatus = SpyHardwareStatus()
+        self.startCalls     = 0
+        self.stopCalls      = 0
+        self.neutralCalls   = 0
+        self.appliedConfigs = []
+        self.sentAngles     = []
+
+    def sendRemoteStart(self) -> None:
+        self.startCalls += 1
+
+    def sendRemoteStop(self) -> None:
+        self.stopCalls += 1
+
+    def sendNeutral(self) -> None:
+        self.neutralCalls += 1
+
+    def applyHardwareConfig(self, hwConfig) -> None:
+        self.appliedConfigs.append(copy.deepcopy(hwConfig.toDict()))
+
+    def sendAnglesRad(self, anglesRad) -> str:
+        self.sentAngles.append(list(anglesRad))
+        return " ".join(f"{val:.3f}" for val in anglesRad)
+
+
+def _createTestRig(tmpPath):
+    """Builds an isolated AutomatedSessionEngine stack backed by temp SQLite and JSON config."""
+    from controller.web.database import QueueDatabaseManager
+
+    db         = QueueDatabaseManager(str(tmpPath / "engine_test.db"))
+    profileMgr = ProfileManager(configPath=str(tmpPath / "sim_cfg.json"))
+    kinematics = StewartKinematics(profileMgr.tuning)
+    serialSpy  = SpySerialClient()
+    f1Mod      = F1TelemetryModule(kinematics=kinematics, serialClient=serialSpy)
+    macroExec  = GameMacroExecutor(dryRun=True)
+    joystick   = WindowsJoystickReader()
+    joystick.pollAction = lambda: None  # Prevent polling physical host gamepads in CI
+    wheelbase  = WheelbaseManager()
+    mockSender = F1MockUdpSender()
+
+    engine = AutomatedSessionEngine(
+        dbManager=db,
+        profileManager=profileMgr,
+        serialClient=serialSpy,
+        f1Module=f1Mod,
+        wheelbaseMgr=wheelbase,
+        macroExecutor=macroExec,
+        joystickReader=joystick,
+        mockSender=mockSender,
+    )
+    return db, profileMgr, serialSpy, f1Mod, macroExec, wheelbase, mockSender, engine
+
+
+def test_udpBinaryParsingF123AndF124(tmp_path):
+    """Verifies F1 24 and F1 23 Motion, Session, LapData, and BUTN UDP packet parsing."""
+    db, _pm, serialSpy, f1Mod, _me, _wb, _ms, _eng = _createTestRig(tmp_path)
+    try:
+        receivedButtons = []
+        f1Mod.registerButtonCallback(lambda mask: receivedButtons.append(mask))
+
+        # Motion packet (F1 2024) drives angles when streaming is active
+        f1Mod.injectPacket(buildF1MotionPacket(gLat=1.8, gLong=-2.1, gVert=1.2, packetFormat=2024))
+        assert len(serialSpy.sentAngles) == 1
+        snap = f1Mod.getSnapshot()
+        assert snap.isConnected is True
+        assert abs(snap.gLong - (-2.1)) < 0.05
+        assert abs(snap.gLat - 1.8) < 0.05
+
+        # Disable motion streaming -> telemetry still updates, no ESP32 angle frames sent
+        f1Mod.setMotionStreaming(False)
+        f1Mod.injectPacket(buildF1MotionPacket(gLat=-1.5, gLong=1.1, gVert=0.8, packetFormat=2023))
+        assert len(serialSpy.sentAngles) == 1
+        assert abs(f1Mod.getSnapshot().gLat - (-1.5)) < 0.05
+
+        # Session packet updates track name and pause state
+        f1Mod.injectPacket(buildF1SessionPacket(trackId=17, gamePaused=True, packetFormat=2024))
+        snap = f1Mod.getSnapshot()
+        assert "Red Bull Ring" in snap.trackName
+        assert snap.gamePaused is True
+
+        # LapData packet supports both F1 2023 (50B stride) and F1 2024 (57B stride)
+        f1Mod.injectPacket(
+            buildF1LapDataPacket(
+                currentLapNum=2,
+                lastLapTimeMs=76543,
+                currentLapTimeMs=12345,
+                currentLapInvalid=True,
+                resultStatus=2,
+                packetFormat=2023,
+            )
+        )
+        snap23 = f1Mod.getSnapshot()
+        assert snap23.currentLapNum == 2
+        assert snap23.lastLapTimeMs == 76543
+        assert snap23.currentLapInvalid is True
+
+        f1Mod.injectPacket(
+            buildF1LapDataPacket(
+                currentLapNum=3,
+                lastLapTimeMs=74111,
+                currentLapTimeMs=5000,
+                currentLapInvalid=False,
+                resultStatus=5,
+                packetFormat=2024,
+            )
+        )
+        snap24 = f1Mod.getSnapshot()
+        assert snap24.currentLapNum == 3
+        assert snap24.lastLapTimeMs == 74111
+        assert snap24.currentLapInvalid is False
+        assert snap24.resultStatus == 5
+
+        # Button event packet notifies registered callbacks
+        f1Mod.injectPacket(buildF1ButtonEventPacket(buttonBitmask=0x0040))
+        assert receivedButtons == [0x0040]
+    finally:
+        db.close()
+
+
+def test_fernerPresetAndLiveMotionTuningAndSave(tmp_path):
+    """Confirms Ferner Modus hardware coupling, temporary live overrides, and persistent save."""
+    db, profileMgr, serialSpy, _f1, _me, wheelbase, _ms, _eng = _createTestRig(tmp_path)
+    try:
+        profileMgr.selectPreset("Ferner Modus")
+        ffb = wheelbase.applyPreset("Ferner Modus")
+
+        assert profileMgr.activePreset == "Ferner Modus"
+        assert profileMgr.tuning.masterIntensity == 1.75
+        assert profileMgr.hardware.runningIntervalUs == 2200
+        assert ffb == 100
+
+        # Apply temporary override for current driver without altering saved Standard defaults
+        profileMgr.selectPreset("Standard")
+        origMaster = profileMgr.tuning.masterIntensity
+        profileMgr.applyLiveOverride(masterIntensity=1.55, runningIntervalUs=2050, axisScale=1.2)
+        assert abs(profileMgr.tuning.masterIntensity - 1.55) < 1e-6
+        assert profileMgr.hardware.runningIntervalUs == 2050
+
+        # Next driver loading Standard starts clean again
+        profileMgr.selectPreset("Standard")
+        assert abs(profileMgr.tuning.masterIntensity - origMaster) < 1e-6
+
+        # Saving override to active preset persists to disk
+        profileMgr.selectPreset("Ferner Modus")
+        profileMgr.applyLiveOverride(masterIntensity=1.82)
+        profileMgr.saveCurrentToActivePreset()
+
+        reloaded = ProfileManager(configPath=profileMgr.configPath)
+        reloaded.selectPreset("Ferner Modus")
+        assert abs(reloaded.tuning.masterIntensity - 1.82) < 1e-6
+    finally:
+        db.close()
+
+
+def test_sessionEngineFullCycleOutLapAndLeaderboard(tmp_path):
+    """Tests complete state flow, Out-Lap exclusion, invalid vs valid lap latch, and homing wait."""
+    db, profileMgr, serialSpy, f1Mod, macroExec, wheelbase, _ms, engine = _createTestRig(tmp_path)
+    try:
+        db.updateSettings({"targetLaps": 2, "countOutLap": False, "overlayCountdownSec": 15})
+        visitor = db.createCheckinEntry(
+            nickname="MaxTest",
+            consentAccepted=True,
+            experiencePreset="Sanft / Besucher",
+        )
+
+        # Step 1: Prepare next driver -> WELCOME_PREP + CSTARTX homing started in parallel
+        engine.prepareNextDriver(visitor["id"])
+        assert engine.phase == SessionPhase.WELCOME_PREP
+        assert serialSpy.startCalls == 1
+        assert f1Mod.motionStreamingEnabled is False
+
+        # Step 2: Navigate to next preset resets countdown; untouched countdown defaults to Standard
+        now = time.time()
+        chosen = engine.navigateOverlayPreset("next")
+        assert chosen == "Standard"
+        assert engine.confirmDriverReady(fromFallback=False, nowTs=now)
+
+        # Wait in HOMING_WAIT until ESP32 reports stateId == 5 (RUNNING)
+        assert engine.phase == SessionPhase.HOMING_WAIT
+        engine.tickOnce(nowTs=now + 0.5)
+        assert engine.phase == SessionPhase.HOMING_WAIT
+        assert len(macroExec.executedMacros) == 0
+
+        # ESP32 reaches RUNNING -> enters RACING and runs F1 restart macro
+        serialSpy.hardwareStatus.stateId = 5
+        engine.tickOnce(nowTs=now + 1.0)
+        assert engine.phase == SessionPhase.RACING
+        assert f1Mod.motionStreamingEnabled is True
+        assert any("DOWN" in key or "ENTER" in key for key in macroExec.executedMacros)
+
+        # Lap 1 (Out-Lap) transitions to Lap 2 -> completedFlyingLaps MUST stay 0!
+        f1Mod.injectPacket(buildF1LapDataPacket(currentLapNum=1, lastLapTimeMs=0, currentLapTimeMs=5000))
+        engine.tickOnce(nowTs=now + 2.0)
+        f1Mod.injectPacket(buildF1LapDataPacket(currentLapNum=2, lastLapTimeMs=95000, currentLapTimeMs=100))
+        engine.tickOnce(nowTs=now + 3.0)
+        assert engine.completedFlyingLaps == 0
+        assert engine.bestValidLapMs is None
+
+        # Flying Lap 2 finishes VALID (77,500 ms) -> enters Lap 3
+        f1Mod.injectPacket(buildF1LapDataPacket(currentLapNum=3, lastLapTimeMs=77500, currentLapTimeMs=100))
+        engine.tickOnce(nowTs=now + 4.0)
+        assert engine.completedFlyingLaps == 1
+        assert engine.bestValidLapMs == 77500
+
+        # Flying Lap 3 goes OFF-TRACK midway then finishes faster (74,000 ms) -> enters Lap 4
+        f1Mod.injectPacket(
+            buildF1LapDataPacket(currentLapNum=3, lastLapTimeMs=77500, currentLapInvalid=True)
+        )
+        engine.tickOnce(nowTs=now + 4.5)
+        f1Mod.injectPacket(
+            buildF1LapDataPacket(currentLapNum=4, lastLapTimeMs=74000, currentLapInvalid=False)
+        )
+        engine.tickOnce(nowTs=now + 5.0)
+
+        # Target 2 flying laps reached -> stops motion, pauses F1, parks ESP, saves valid 77500 ms!
+        assert engine.phase == SessionPhase.SESSION_END
+        assert f1Mod.motionStreamingEnabled is False
+        assert "PAUSE:ESC" in macroExec.executedMacros
+        assert serialSpy.neutralCalls >= 1
+        assert serialSpy.stopCalls >= 1
+        assert engine.lastSummary["bestLapMs"] == 77500
+        assert engine.lastSummary["isValidLap"] is True
+
+        board = db.getLeaderboard()
+        assert len(board) == 1
+        assert board[0]["lapTimeMs"] == 77500
+
+        # After 10s end-screen duration -> automatically returns to IDLE
+        engine.tickOnce(nowTs=now + 16.0)
+        assert engine.phase == SessionPhase.IDLE
+    finally:
+        db.close()
+
+
+def test_sessionEngineInvalidLapLeaderboardFlagAndDnfCrash(tmp_path):
+    """Checks allowInvalidLapsInLeaderboard toggle and immediate DNF crash soft-stop."""
+    db, _pm, serialSpy, f1Mod, macroExec, _wb, _ms, engine = _createTestRig(tmp_path)
+    try:
+        # Subcase A: Only invalid lap completed with allowInvalidLapsInLeaderboard=False -> NOT ranked
+        db.updateSettings({"targetLaps": 1, "countOutLap": True, "allowInvalidLapsInLeaderboard": False})
+        d1 = db.createCheckinEntry(nickname="CutterOne", consentAccepted=True)
+        serialSpy.hardwareStatus.stateId = 5
+        now = time.time()
+
+        engine.prepareNextDriver(d1["id"])
+        engine.confirmDriverReady(nowTs=now)
+        engine.tickOnce(nowTs=now + 0.1)
+
+        f1Mod.injectPacket(buildF1LapDataPacket(currentLapNum=1, currentLapInvalid=True))
+        engine.tickOnce(nowTs=now + 0.5)
+        f1Mod.injectPacket(buildF1LapDataPacket(currentLapNum=2, lastLapTimeMs=71200, currentLapInvalid=False))
+        engine.tickOnce(nowTs=now + 1.0)
+
+        assert engine.phase == SessionPhase.SESSION_END
+        assert engine.lastSummary["isValidLap"] is False
+        assert db.getLeaderboard() == []
+
+        engine.tickOnce(nowTs=now + 15.0)
+        assert engine.phase == SessionPhase.IDLE
+
+        # Subcase B: allowInvalidLapsInLeaderboard=True includes an invalid lap upon completion
+        db.updateSettings({"allowInvalidLapsInLeaderboard": True})
+        d1b = db.createCheckinEntry(nickname="CutterAllowed", consentAccepted=True)
+        engine.prepareNextDriver(d1b["id"])
+        engine.confirmDriverReady(nowTs=now + 16.0)
+        engine.tickOnce(nowTs=now + 16.1)
+        f1Mod.injectPacket(buildF1LapDataPacket(currentLapNum=1, currentLapInvalid=True))
+        engine.tickOnce(nowTs=now + 16.5)
+        f1Mod.injectPacket(buildF1LapDataPacket(currentLapNum=2, lastLapTimeMs=71200, currentLapInvalid=False))
+        engine.tickOnce(nowTs=now + 17.0)
+        engine.tickOnce(nowTs=now + 30.0)
+
+        boardNow = db.getLeaderboard()
+        assert len(boardNow) == 1
+        assert boardNow[0]["lapTimeMs"] == 71200
+
+        # Subcase C: DNF / Terminal crash (resultStatus=5) ends session immediately
+        d2 = db.createCheckinEntry(nickname="CrashTest", consentAccepted=True)
+        engine.prepareNextDriver(d2["id"])
+        engine.confirmDriverReady(nowTs=now + 35.0)
+        engine.tickOnce(nowTs=now + 35.1)
+        assert engine.phase == SessionPhase.RACING
+
+        f1Mod.injectPacket(buildF1LapDataPacket(currentLapNum=1, resultStatus=5))
+        engine.tickOnce(nowTs=now + 35.5)
+        assert engine.phase == SessionPhase.SESSION_END
+        assert "DNF" in engine.lastSummary["reason"]
+    finally:
+        db.close()
+
+
+def test_sessionEngineAbortAndEmergencyStopAndHardwareEStop(tmp_path):
+    """Tests operator abort (no leaderboard entry) and physical ESP32 E-Stop cutoff/recovery."""
+    db, _pm, serialSpy, f1Mod, macroExec, _wb, _ms, engine = _createTestRig(tmp_path)
+    try:
+        d1 = db.createCheckinEntry(nickname="AbortDriver", consentAccepted=True)
+        serialSpy.hardwareStatus.stateId = 5
+        now = time.time()
+
+        engine.prepareNextDriver(d1["id"])
+        engine.confirmDriverReady(nowTs=now)
+        engine.tickOnce(nowTs=now + 0.1)
+        assert engine.phase == SessionPhase.RACING
+
+        engine.abortActiveSession()
+        assert engine.phase == SessionPhase.IDLE
+        assert f1Mod.motionStreamingEnabled is False
+        assert serialSpy.neutralCalls >= 1
+        assert db.getLeaderboard() == []
+
+        # Hardware E-Stop during active race immediately freezes into EMERGENCY_STOP
+        d2 = db.createCheckinEntry(nickname="EStopDriver", consentAccepted=True)
+        engine.prepareNextDriver(d2["id"])
+        engine.confirmDriverReady(nowTs=now + 2.0)
+        engine.tickOnce(nowTs=now + 2.1)
+        assert engine.phase == SessionPhase.RACING
+
+        serialSpy.hardwareStatus.eStopActive = True
+        engine.tickOnce(nowTs=now + 2.2)
+        assert engine.phase == SessionPhase.EMERGENCY_STOP
+        assert f1Mod.motionStreamingEnabled is False
+
+        serialSpy.hardwareStatus.eStopActive = False
+        engine.clearEmergencyStop()
+        assert engine.phase == SessionPhase.IDLE
+    finally:
+        db.close()
+
+
+def test_webApiAutomationLiveMotionRegularQueueAndCsv(tmp_path):
+    """Verifies all new FastAPI session, live-motion, regular walk-in, requeue, and CSV routes."""
+    db, profileMgr, serialSpy, f1Mod, _me, _wb, mockSender, engine = _createTestRig(tmp_path)
+    try:
+        server = HexaDriveWebServer(
+            dbManager=db,
+            profileManager=profileMgr,
+            serialClient=serialSpy,
+            host="127.0.0.1",
+            port=0,
+            sessionEngine=engine,
+            f1Module=f1Mod,
+            mockSender=mockSender,
+        )
+        with TestClient(server.app) as client:
+            loginRes = client.post("/api/admin/login", json={"pin": "2026"})
+            assert loginRes.status_code == 200
+            headers = {"Authorization": f"Bearer {loginRes.json()['token']}"}
+
+            # Walk-in regular append lands behind existing waiting driver; VIP lands at #1
+            dFirst = client.post(
+                "/api/checkin",
+                json={"nickname": "Erster", "consentAccepted": True},
+            ).json()
+            walkIn = client.post(
+                "/api/admin/queue/regular",
+                json={"nickname": "WalkInEnd", "experiencePreset": "Ferner Modus"},
+                headers=headers,
+            )
+            assert walkIn.status_code == 200
+            assert walkIn.json()["queuePosition"] == 2
+            assert walkIn.json()["isVip"] is False
+
+            # Requeue puts first driver behind WalkInEnd
+            rqRes = client.post(f"/api/admin/queue/{dFirst['id']}/requeue", headers=headers)
+            assert rqRes.status_code == 200
+            assert rqRes.json()["queuePosition"] == 2
+
+            # Prepare next (now WalkInEnd) -> navigate & confirm via Overlay endpoint
+            prepRes = client.post("/api/admin/session/prepare-next", headers=headers)
+            assert prepRes.status_code == 200
+            assert prepRes.json()["session"]["phase"] == "WELCOME_PREP"
+
+            ovRes = client.post(
+                "/api/session/overlay/select",
+                json={"presetName": "Ferner Modus", "confirm": True},
+            )
+            assert ovRes.status_code == 200
+            assert ovRes.json()["selectedPreset"] == "Ferner Modus"
+            assert ovRes.json()["phase"] == "HOMING_WAIT"
+
+            # Advance engine manually into RACING
+            serialSpy.hardwareStatus.stateId = 5
+            engine.tickOnce()
+            assert engine.phase == SessionPhase.RACING
+
+            # Live tablet slider adjusts masterIntensity and ESP interval temporarily
+            liveRes = client.post(
+                "/api/admin/motion/live",
+                json={"masterIntensity": 1.66, "runningIntervalUs": 2150, "axisScale": 1.15},
+                headers=headers,
+            )
+            assert liveRes.status_code == 200
+            assert abs(liveRes.json()["masterIntensity"] - 1.66) < 0.01
+            assert liveRes.json()["runningIntervalUs"] == 2150
+
+            # Save live values into active Ferner Modus preset
+            saveRes = client.post("/api/admin/motion/save-preset", headers=headers)
+            assert saveRes.status_code == 200
+            assert saveRes.json()["savedPreset"] == "Ferner Modus"
+
+            # Test macro endpoint & admin state richness
+            macroRes = client.post("/api/admin/session/test-macro", headers=headers)
+            assert macroRes.status_code == 200
+            assert len(macroRes.json()["actions"]) >= 1
+
+            stateRes = client.get("/api/admin/state", headers=headers)
+            assert stateRes.status_code == 200
+            assert stateRes.json()["session"]["phase"] == "RACING"
+            assert stateRes.json()["motion"]["activePreset"] == "Ferner Modus"
+
+            # Digital E-Stop propagates into public Stand-TV hardware status
+            estopRes = client.post("/api/admin/session/emergency-stop", headers=headers)
+            assert estopRes.status_code == 200
+            pubState = client.get("/api/state").json()
+            assert pubState["hardware"]["eStopActive"] is True
+
+            clearRes = client.post("/api/admin/session/emergency-stop?clear=true", headers=headers)
+            assert clearRes.status_code == 200
+            assert clearRes.json()["session"]["phase"] == "IDLE"
+
+            # Mock-F1 toggle flags work cleanly
+            mockOff = client.post("/api/admin/mock-f1/toggle?enabled=false", headers=headers)
+            assert mockOff.status_code == 200
+            assert mockOff.json()["running"] is False
+
+            # CSV export returns UTF-8 spreadsheet rows
+            csvRes = client.get("/api/admin/export.csv", headers=headers)
+            assert csvRes.status_code == 200
+            assert "WalkInEnd" in csvRes.text
+    finally:
+        db.close()
