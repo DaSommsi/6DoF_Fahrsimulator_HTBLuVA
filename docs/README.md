@@ -15,7 +15,8 @@ docs/
 ├── 02_Code_Architektur_Detail.md          <- Technische Code-Dokumentation (ESP32-Firmware, Kinematik, GUI, Protokoll)
 ├── 03_Benutzeranleitung_App.md            <- Schritt-für-Schritt-Anleitung zur Bedienung der GUI & Simulator-Steuerung
 ├── 04_Entwickler_Aenderungshinweise.md    <- Leitfaden für Code-Änderungen, neue Spiele & Fehlerbehebung
-└── 05_Messe_Queue_System_HEXADRIVE.md     <- HEXADRIVE Messe-Queue, QR-Check-in, Stand-TV, In-Game Overlay & Ngrok
+├── 05_Messe_Queue_System_HEXADRIVE.md     <- HEXADRIVE Architektur, APIs, Ngrok & DSGVO-Konzept
+└── 06_Messe_Setup_und_Bedienungsanleitung.md <- Schritt-für-Schritt Setup- & Bedienungsanleitung für die Messe
 ```
 
 ---
@@ -25,7 +26,8 @@ docs/
 | Zielgruppe | Empfohlenes Dokument | Inhalt |
 | :--- | :--- | :--- |
 | **Neue Fahrer & Schüler** | [03_Benutzeranleitung_App.md](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/docs/03_Benutzeranleitung_App.md) | Wie starte ich den Simulator? Wie verbinde ich F1 24? Wie bediene ich die Taster? |
-| **Messe-Team & Operator** | [05_Messe_Queue_System_HEXADRIVE.md](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/docs/05_Messe_Queue_System_HEXADRIVE.md) | Dual-Monitor-Betrieb (`/tv`), In-Game Mini-Overlay, QR-Check-in, Ngrok, Admin-PIN & DSGVO |
+| **Messe-Setup (Checkliste)** | [06_Messe_Setup_und_Bedienungsanleitung.md](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/docs/06_Messe_Setup_und_Bedienungsanleitung.md) | Aufbau in 4 Schritten, Admin-Zugriff vom Tablet/Handy, In-Game Overlay & Tagesabschluss |
+| **Messe-System (Detail)** | [05_Messe_Queue_System_HEXADRIVE.md](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/docs/05_Messe_Queue_System_HEXADRIVE.md) | Dual-Monitor-Betrieb (`/tv`), QR-Check-in, Ngrok-Auto-Detect, Admin-PIN & DSGVO |
 | **Überblick & Verständnis** | [01_System_Overview_Simple.md](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/docs/01_System_Overview_Simple.md) | Wie funktioniert die Stewart-Plattform? Was bedeuten 6DoF? Was sind die wichtigsten Parameter? |
 | **Programmierer & Techniker** | [02_Code_Architektur_Detail.md](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/docs/02_Code_Architektur_Detail.md) | Detaillierte Dokumentation aller C++- und Python-Klassen, Inverse Kinematik, SPI-Expander & UART-Protokoll |
 | **Erweiterung & Wartung** | [04_Entwickler_Aenderungshinweise.md](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/docs/04_Entwickler_Aenderungshinweise.md) | Neue Spiele anbinden, Firmware flashen vs. Live-Config, Sicherheitsgrenzen & Troubleshooting |
