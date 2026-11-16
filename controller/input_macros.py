@@ -357,9 +357,9 @@ class WindowsJoystickReader:
 
     def __init__(
         self,
-        leftButtons: Tuple[int, ...] = (0, 4),
-        rightButtons: Tuple[int, ...] = (1, 5),
-        confirmButtons: Tuple[int, ...] = (2, 3, 6, 7),
+        leftButtons: Tuple[int, ...] = (12, 0, 4),
+        rightButtons: Tuple[int, ...] = (13, 1, 5),
+        confirmButtons: Tuple[int, ...] = (2, 3, 6, 7, 18, 19, 20, 21, 22, 23, 24, 30, 31),
     ):
         self._leftButtons    = leftButtons
         self._rightButtons   = rightButtons
@@ -368,9 +368,10 @@ class WindowsJoystickReader:
         self._lastPov        = 65535
         self._isWindows      = (platform.system() == "Windows")
         self.deviceFound: bool = False
+        self.lastPressedBit: Optional[int] = None
 
     def pollAction(self) -> Optional[str]:
-        """Polls joystick IDs 0..3 and returns 'prev', 'next', or 'confirm' on rising edge."""
+        """Polls joystick IDs 0..7 and returns 'prev', 'next', or 'confirm' on rising edge."""
         if not self._isWindows:
             return None
 
@@ -387,7 +388,7 @@ class WindowsJoystickReader:
         activePov     = 65535
         foundAny      = False
 
-        for joyId in range(4):
+        for joyId in range(8):
             if winmm.joyGetPosEx(joyId, ctypes.byref(info)) == 0:
                 foundAny      = True
                 activeButtons |= int(info.dwButtons)
@@ -407,6 +408,10 @@ class WindowsJoystickReader:
         self._lastPov = activePov
 
         if risingButtons:
+            for bitIdx in range(32):
+                if risingButtons & (1 << bitIdx):
+                    self.lastPressedBit = bitIdx
+                    break
             for idx in self._leftButtons:
                 if risingButtons & (1 << idx):
                     return "prev"

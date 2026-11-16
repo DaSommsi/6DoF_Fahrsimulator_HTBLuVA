@@ -569,6 +569,11 @@ class HexaDriveWebServer:
             self._publicCacheTs = 0.0
             if self.sessionEngine is not None:
                 self.sessionEngine.invalidateCaches()
+                newMode = updates.get("operatingMode")
+                if newMode == "FREE_PLAY":
+                    self.sessionEngine.enterFreePlayMode()
+                elif newMode == "MESSE" and self.sessionEngine.phase == SessionPhase.IDLE:
+                    self.sessionEngine.enableAutoStartFromIdle()
             await self._broadcastChange()
             return updated
 

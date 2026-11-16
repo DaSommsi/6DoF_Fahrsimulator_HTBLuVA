@@ -117,6 +117,9 @@ class HexaDriveControlHubApp:
             self._f1Module.startBackground(udpPort=self._profileMgr.hardware.f1UdpPort)
         if self._sessionEngine is not None:
             self._sessionEngine.start()
+            modeNow = self._webServer.db.getAllSettings().get("operatingMode", "MESSE") if self._webServer is not None else "FREE_PLAY"
+            if modeNow != "MESSE":
+                self._sessionEngine.enterFreePlayMode()
         self._autoStartNgrokTunnel()
         self._scheduleUiUpdate()
         win.mainloop()
@@ -305,8 +308,7 @@ class HexaDriveControlHubApp:
             strip,
             text=(
                 "⚡ SCHNELLSTART:  1. F1 24 'Fenster ohne Rahmen' + UDP 4123   |   "
-                "2. '1-KLICK MESSE-START' (lädt 1. Fahrer automatisch)   |   "
-                "3. Danach automatischer 15s-Zyklus"
+                "2. MESSE-MODUS AN = Queue + Auto-Overlay · AUS = Freies Fahren (SimTools-Betrieb)"
             ),
             bg="#0c4a6e",
             fg="#e0f2fe",
@@ -327,7 +329,7 @@ class HexaDriveControlHubApp:
 
         self._oneClickStartBtn = tk.Button(
             strip,
-            text="🚀 1-KLICK MESSE-START",
+            text="🚀 MESSE-MODUS: EIN/AUS",
             bg="#16a34a",
             fg="#ffffff",
             activebackground="#15803d",
@@ -336,7 +338,7 @@ class HexaDriveControlHubApp:
             padx=12,
             pady=4,
             bd=0,
-            command=self._runOneClickMesseStart,
+            command=self._toggleMesseMode,
         )
         self._oneClickStartBtn.pack(side="right", padx=(10, 0))
 
@@ -747,8 +749,46 @@ class HexaDriveControlHubApp:
             self._motionApp.openAsChildWindow(self._root)
             self._flashHubFeedback("6DoF Motion Studio geöffnet", "#0284c7")
 
+    def _isMesseModeActive(self) -> bool:
+        """Returns True when Messe Mode (auto-cycle queue & overlay) is active."""
+        if self._webServer is not None:
+            mode = self._webServer.db.getAllSettings().get("operatingMode", "MESSE")
+            return mode == "MESSE"
+        return False
+
+    def _toggleMesseMode(self) -> None:
+        """Toggles between Messe Mode (Queue + Overlay + Auto-Cycle) and Freizeit Mode (Free 6DoF)."""
+        if self._isMesseModeActive():
+            self._enterFreePlayMode()
+        else:
+            self._runOneClickMesseStart()
+
+    def _enterFreePlayMode(self) -> None:
+        """Switches off Messe queue/overlay automation so direct SimTools-style 6DoF driving works immediately."""
+        if not self._serial.isConnected:
+            self._attemptInitialConnection()
+        if not self._f1Module.isRunning:
+            self._f1Module.startBackground(udpPort=self._profileMgr.hardware.f1UdpPort)
+
+        if self._sessionEngine is not None:
+            self._sessionEngine.enterFreePlayMode()
+        else:
+            if self._webServer is not None:
+                self._webServer.db.updateSettings({"operatingMode": "FREE_PLAY", "autoCycleEnabled": False})
+            self._f1Module.setMotionStreaming(True)
+            if self._serial.isConnected:
+                self._serial.applyHardwareConfig(self._profileMgr.hardware)
+                self._serial.sendRemoteStart()
+
+        if self._miniOverlay is not None and self._miniOverlay.isVisible:
+            self._miniOverlay.toggle()
+
+        self._syncOverlayControls()
+        self._refreshQueueAndTunnelTiles(force=True)
+        self._flashHubFeedback("✓ FREIZEIT-MODUS AKTIV · Direktes 6DoF-Fahren ohne Queue", "#0284c7")
+
     def _runOneClickMesseStart(self) -> None:
-        """Readies the booth in 1 click: connects hardware/UDP/Ngrok, opens overlay, and calls 1st driver."""
+        """Enables Messe mode: connects hardware/UDP/Ngrok, opens overlay, and loads 1st driver."""
         if not self._serial.isConnected:
             self._attemptInitialConnection()
         if not self._f1Module.isRunning:
@@ -758,6 +798,8 @@ class HexaDriveControlHubApp:
         startedEntry = None
         if self._sessionEngine is not None:
             startedEntry = self._sessionEngine.enableAutoStartFromIdle()
+        elif self._webServer is not None:
+            self._webServer.db.updateSettings({"operatingMode": "MESSE", "autoCycleEnabled": True})
 
         if self._webServer is not None and (self._miniOverlay is None or not self._miniOverlay.isVisible):
             self._toggleMiniOverlay()
@@ -766,13 +808,14 @@ class HexaDriveControlHubApp:
                 self._webServer.db.getPublicState(self._webServer.getHardwareSnapshot())
             )
 
+        self._syncOverlayControls()
         self._refreshQueueAndTunnelTiles(force=True)
         if startedEntry is not None:
             self._flashHubFeedback(
-                f"✓ MESSE-START AKTIV · Fahrer #{startedEntry['ticketNumber']} {startedEntry['nickname']} bereit!"
+                f"✓ MESSE-MODUS AKTIV · Fahrer #{startedEntry['ticketNumber']} {startedEntry['nickname']} bereit!"
             )
         else:
-            self._flashHubFeedback("✓ MESSE-START AKTIV · Erster Check-in startet automatisch!")
+            self._flashHubFeedback("✓ MESSE-MODUS AKTIV · Erster Check-in startet automatisch!")
 
     @staticmethod
     def _findNgrokExecutable() -> Optional[str]:
@@ -1033,7 +1076,22 @@ class HexaDriveControlHubApp:
         )
 
     def _syncOverlayControls(self) -> None:
-        """Updates Tile 4 status badge/button to match InGameMiniOverlay and Mock-F1 visibility."""
+        """Updates Tile 4 status badge/button and top Messe-Modus toggle button."""
+        messeOn = self._isMesseModeActive()
+        if hasattr(self, "_oneClickStartBtn"):
+            if messeOn:
+                self._oneClickStartBtn.configure(
+                    text="🟢 MESSE-MODUS: AN (Klick → Freizeit)",
+                    bg="#16a34a",
+                    activebackground="#15803d",
+                )
+            else:
+                self._oneClickStartBtn.configure(
+                    text="⚪ MESSE-MODUS: AUS (Freizeit · Klick → AN)",
+                    bg="#475569",
+                    activebackground="#334155",
+                )
+
         mockRunning = self._mockSender.isRunning
         self._mockRaceBtn.configure(
             text="Home-Test: Mock F1-24 LÄUFT (Stoppen)" if mockRunning else "Home-Test: Mock F1-24 Rennen Ein/Aus",

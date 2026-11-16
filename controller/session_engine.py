@@ -184,16 +184,20 @@ class AutomatedSessionEngine:
         if not rising:
             return
 
+        prevMask    = (1 << 12) | (1 << 0) | (1 << 4)
+        nextMask    = (1 << 13) | (1 << 1) | (1 << 5)
+        confirmMask = (1 << 2) | (1 << 3) | (1 << 6) | (1 << 7) | (1 << 18) | (1 << 19) | (1 << 20) | (1 << 21) | (1 << 22) | (1 << 23) | (1 << 24)
+
         with self._lock:
             if self.phase == SessionPhase.WELCOME_PREP:
-                if rising & (1 << 0):
+                if rising & prevMask:
                     self.navigateOverlayPreset("prev")
-                elif rising & (1 << 1):
+                elif rising & nextMask:
                     self.navigateOverlayPreset("next")
-                elif rising & ((1 << 2) | (1 << 3)):
+                elif rising & confirmMask:
                     self.confirmDriverReady()
             elif self.phase == SessionPhase.HOMING_WAIT:
-                if rising & ((1 << 2) | (1 << 3)):
+                if rising & confirmMask:
                     self.confirmBriefingReady()
 
     # =========================================================================
@@ -339,11 +343,12 @@ class AutomatedSessionEngine:
         return self.autoCycleEnabled
 
     def enableAutoStartFromIdle(self) -> Optional[Dict[str, Any]]:
-        """Enables auto-cycle and immediately loads the first waiting driver if currently IDLE."""
+        """Enables Messe mode + auto-cycle and immediately loads the first waiting driver if IDLE."""
         with self._lock:
             self.autoCycleEnabled = True
             self._waitingForNextAutoDriver = True
-            self.db.updateSettings({"autoCycleEnabled": True})
+            self._cachedSettings = self.db.updateSettings({"autoCycleEnabled": True, "operatingMode": "MESSE"})
+            self._lastSettingsSyncTs = time.monotonic()
             if self.phase == SessionPhase.IDLE:
                 try:
                     return self.prepareNextDriver()
@@ -352,6 +357,46 @@ class AutomatedSessionEngine:
 
         self._notifyChanged()
         return None
+
+    def enterFreePlayMode(self) -> None:
+        """Switches to unrestricted SimTools-style Free Play (Messe off) with live 6DoF motion."""
+        with self._lock:
+            self.autoCycleEnabled = False
+            self._waitingForNextAutoDriver = False
+            self._cachedSettings = self.db.updateSettings({"autoCycleEnabled": False, "operatingMode": "FREE_PLAY"})
+            self._lastSettingsSyncTs = time.monotonic()
+
+            if self.driverEntry is not None:
+                if self.driverEntry.get("status") == "ACTIVE":
+                    self.db.completeDriverSession(
+                        entryId=self.driverEntry["id"],
+                        bestLapMs=None,
+                        lapCount=self.completedFlyingLaps,
+                        validLaps=0,
+                        isValidLap=False,
+                    )
+                elif self.driverEntry.get("status") in ("WAITING", "CALLED"):
+                    self.db.requeueEntryToEnd(self.driverEntry["id"])
+
+            self.driverEntry = None
+            self.lastSummary = None
+            self.phase       = SessionPhase.IDLE
+
+            self.profileMgr.selectPreset(self.profileMgr.activePreset)
+            self.wheelbaseMgr.applyPreset(self.profileMgr.activePreset)
+
+            if self.f1Module is not None:
+                self.f1Module.setMotionStreaming(True)
+                if not self.f1Module.isRunning:
+                    self.f1Module.startBackground()
+
+            if self.serialClient is not None and self.serialClient.isConnected:
+                if hasattr(self.serialClient, "applyHardwareConfig"):
+                    self.serialClient.applyHardwareConfig(self.profileMgr.hardware)
+                if hasattr(self.serialClient, "sendRemoteStart"):
+                    self.serialClient.sendRemoteStart()
+
+        self._notifyChanged()
 
     def tryAutoStartIfIdle(self) -> Optional[Dict[str, Any]]:
         """Automatically loads a newly checked-in driver when idle and armed for auto-start."""
