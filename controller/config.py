@@ -1,5 +1,7 @@
 """Configuration constants, hardware settings, and tunable motion parameters for the 6DoF Simulator."""
 
+import os
+
 DEFAULT_SERIAL_PORT    = "COM6"
 DEFAULT_BAUD_RATE      = 115200
 DEFAULT_UDP_IP         = "0.0.0.0"
@@ -86,6 +88,7 @@ class HardwareConfig:
 
         self.normalPositionRad = DEFAULT_NORMAL_POSITION_RAD
         self.basePositionRad   = DEFAULT_BASE_POSITION_RAD
+        self.ngrokDomain       = os.environ.get("HEXADRIVE_NGROK_DOMAIN", "").strip()
 
     def resetToDefaults(self):
         """Restores all hardware speed and position settings to factory defaults."""
@@ -98,7 +101,7 @@ class HardwareConfig:
 
     def toDict(self):
         """Serializes hardware settings to a JSON-compatible dictionary."""
-        return {
+        payload = {
             "serialPort": self.serialPort,
             "baudRate": int(self.baudRate),
             "autoReconnect": bool(self.autoReconnect),
@@ -109,6 +112,9 @@ class HardwareConfig:
             "normalPositionRad": float(self.normalPositionRad),
             "basePositionRad": float(self.basePositionRad),
         }
+        if self.ngrokDomain:
+            payload["ngrokDomain"] = self.ngrokDomain
+        return payload
 
     def fromDict(self, data):
         """Loads hardware settings from a dictionary with safe fallbacks."""
@@ -124,6 +130,8 @@ class HardwareConfig:
         self.homeIntervalUs    = int(data.get("homeIntervalUs", self.homeIntervalUs))
         self.normalPositionRad = float(data.get("normalPositionRad", self.normalPositionRad))
         self.basePositionRad   = float(data.get("basePositionRad", self.basePositionRad))
+        cfgDomain              = str(data.get("ngrokDomain", "") or "").strip()
+        self.ngrokDomain       = cfgDomain or os.environ.get("HEXADRIVE_NGROK_DOMAIN", "").strip()
 
 
 class MotionTuningConfig:

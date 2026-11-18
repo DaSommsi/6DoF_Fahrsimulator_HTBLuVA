@@ -1,5 +1,6 @@
 """Main HEXADRIVE Control Hub (Launcher) coordinating motion studio, web queue, Stand-TV, overlay, and Ngrok."""
 
+import glob
 import os
 import shutil
 import subprocess
@@ -41,7 +42,7 @@ class HexaDriveControlHubApp:
     QUEUE_REFRESH_SEC = 0.30
     AUTO_RECONNECT_MS = 3000
     QR_PREVIEW_PX     = 136
-    NGROK_DOMAIN      = "flatfoot-riptide-margarine.ngrok-free.dev"
+    NGROK_DOMAIN      = os.environ.get("HEXADRIVE_NGROK_DOMAIN", "").strip()
 
     def __init__(
         self,
@@ -819,16 +820,21 @@ class HexaDriveControlHubApp:
 
     @staticmethod
     def _findNgrokExecutable() -> Optional[str]:
-        """Resolves ngrok executable via PATH or standard Windows Winget install folder."""
+        """Resolves ngrok executable via PATH or standard portable Windows install locations."""
         found = shutil.which("ngrok")
         if found:
             return found
         if sys.platform.startswith("win"):
-            wingetPath = os.path.expandvars(
-                r"%LOCALAPPDATA%\Microsoft\WinGet\Packages\Ngrok.Ngrok_Microsoft.Winget.Source_8wekyb3d8bbwe\ngrok.exe"
-            )
-            if os.path.isfile(wingetPath):
-                return wingetPath
+            wingetGlob = os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Packages\Ngrok.Ngrok*\ngrok.exe")
+            for candidate in glob.glob(wingetGlob):
+                if os.path.isfile(candidate):
+                    return candidate
+            for fallback in (
+                os.path.expandvars(r"%USERPROFILE%\bin\ngrok.exe"),
+                r"C:\ngrok\ngrok.exe",
+            ):
+                if os.path.isfile(fallback):
+                    return fallback
         return None
 
     def _applyDetectedNgrokUrl(self, detectedUrl: str) -> None:
@@ -860,9 +866,16 @@ class HexaDriveControlHubApp:
 
             if self._ngrokProc is None or self._ngrokProc.poll() is not None:
                 flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                ngrokDomain = str(
+                    getattr(self._profileMgr.hardware, "ngrokDomain", "") or self.NGROK_DOMAIN or ""
+                ).strip()
+                ngrokCmd = [exe, "http"]
+                if ngrokDomain:
+                    ngrokCmd.append(f"--domain={ngrokDomain}")
+                ngrokCmd.append(str(port))
                 try:
                     self._ngrokProc = subprocess.Popen(
-                        [exe, "http", f"--domain={self.NGROK_DOMAIN}", str(port)],
+                        ngrokCmd,
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
                         creationflags=flags,

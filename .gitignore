@@ -6,6 +6,12 @@
 src/test.cpp
 __pycache__/
 *.pyc
+.pytest_cache/
+.venv/
+venv/
+*.db
+*.db-wal
+*.db-shm
 ToDo_NewFeatures
 data/
 image.png
