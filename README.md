@@ -1,70 +1,144 @@
 # HEXADRIVE – 6DoF Stewart Fahrsimulator & Messe-Leitsystem (HTBLuVA Salzburg)
 
-**HEXADRIVE** ist das modulare Steuerungssystem für den sechsachsigen Bewegungs-Rennsimulator (**6DoF Stewart Motion System**) der **HTBLuVA Salzburg**.
+**HEXADRIVE** ist das modulare Echtzeit-Steuerungssystem für einen sechsachsigen Bewegungs-Rennsimulator (**6DoF Stewart-Plattform / Hexapod**) der **HTBLuVA Salzburg**.
 
-Das Projekt verbindet Echtzeit-Telemetrie aus *F1 24* (inkl. inverser Stewart-Kinematik und Motion-Cueing), eine sichere ESP32-Echtzeitsteuerung, ein natives Desktop-Steuerzentrum mit Always-on-Top In-Game HUD sowie ein integriertes **Web Control Center** für **Besucher-Self-Check-in (QR-Code)**, **Smartphone Live-Ticker** und **2.-Monitor Stand-TV & Leaderboard**.
+Das Projekt verbindet hochfrequente *F1 23 / F1 24* UDP-Telemetrie (inkl. analytischer inverser Stewart-Kinematik und Motion-Cueing), eine deterministische **ESP32-C++-Echtzeit-Firmware** mit Hardware-Not-Aus, ein natives **Control Hub & 6DoF Motion Studio**, ein transparentes **Win32 Per-Pixel-Alpha Cockpit-Overlay** (inkl. 5-Zonen F1 Broadcast HUD) sowie ein integriertes **FastAPI/WebSocket Control Center** für QR-Self-Check-in, Smartphone-Live-Ticker und 2.-Monitor Stand-TV.
+
+> **Portabel & ohne PC-Abhängigkeiten:** Das gesamte Repository ist so aufgebaut, dass es auf jedem Windows-Simulator-PC (und für Entwicklung/Web/Tests plattformübergreifend) direkt geklont und per `pip install -r requirements.txt` gestartet werden kann – ohne fest verdrahtete Benutzerpfade, ohne private Ngrok-Domains und mit vollständigem Dry-Run-/Home-Test-Modus ohne angeschlossene Hardware.
 
 ---
 
-## Architektur & Kernkomponenten
+## Inhaltsverzeichnis
+
+1. [Installation & Schnellstart auf jedem PC](#installation--schnellstart-auf-jedem-pc)
+2. [Betriebsmodi: Freizeit-Fahren vs. Messe-Betrieb](#betriebsmodi-freizeit-fahren-vs-messe-betrieb)
+3. [Systemarchitektur & Datenfluss](#systemarchitektur--datenfluss)
+4. [Funktionsübersicht aller Programm-Module](#funktionsübersicht-aller-programm-module)
+5. [ESP32-Hardware, Verkabelung & UART-Protokoll](#esp32-hardware-verkabelung--uart-protokoll)
+6. [Projektstruktur](#projektstruktur)
+7. [Dokumentation für Menschen & KI-Skill](#dokumentation-für-menschen--ki-skill)
+8. [Automatisierte Tests & Home-Test Suite](#automatisierte-tests--home-test-suite)
+
+---
+
+## Installation & Schnellstart auf jedem PC
+
+### Voraussetzungen
+* **Python 3.10+** (empfohlen 3.11–3.14, Windows 10/11 für DirectInput-Lenkrad, FFB-Gain, Scan-Code-Makros & Win32-Layered-Overlay; Web/Kinematik/Tests laufen auch unter Linux/macOS)
+* Optional für Live-Betrieb am Simulator:
+  * **ESP32 DevKit v1** per USB-UART (`115200 Baud`)
+  * **EA Sports F1 23 / F1 24** (UDP-Telemetrie auf Port `4123`, `60 Hz`, Anzeigemodus *Fenster ohne Rahmen*)
+  * **Ngrok CLI** (`ngrok` im `PATH` oder via `winget install Ngrok.Ngrok`) für öffentlichen Smartphone-QR-Check-in
+  * **PlatformIO** (nur nötig, wenn die ESP32-Firmware in `src/`/`include/` geändert und neu geflasht werden soll)
+
+### 1. Repository klonen & Abhängigkeiten installieren
+
+```powershell
+git clone <REPO-URL>
+cd 6DoF_Fahrsimulator_HTBLuVA
+
+# Virtuelle Umgebung erstellen & aktivieren (Windows PowerShell)
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+
+# Alle Python-Abhängigkeiten installieren
+pip install -r requirements.txt
+```
+
+### 2. Starten
+
+```powershell
+# Standardstart: Control Hub (Launcher) + Web-Server (Port 8000) + F1 UDP (Port 4123)
+python main_controller.py
+
+# Optional mit eigenem COM-Port oder Web-Port
+python main_controller.py --port COM3 --web-port 8000
+
+# Nur Web-Backend & Stand-TV Server (Headless)
+python main_controller.py --mode web-only --web-port 8000
+
+# Nur Desktop Control Hub ohne Web-Server
+python main_controller.py --no-web
+
+# Headless F1-Telemetrie ohne GUI (CLI-Test)
+python main_controller.py --mode f1-cli --port COM3
+```
+
+* **Optionale statische Ngrok-Domain:** Falls ein eigener Ngrok-Account eine reservierte Domain besitzt, einfach vor dem Start setzen (ohne Variable startet Ngrok dynamisch mit `ngrok http <port>`):
+  ```powershell
+  $env:HEXADRIVE_NGROK_DOMAIN = "deine-domain.ngrok-free.dev"
+  ```
+* **Standard-Admin-PIN im Auslieferungszustand:** **`2026`** (PBKDF2-HMAC-SHA256-Hash in SQLite gespeichert, änderbar im Web-Control-Center unter *Tab 3: Settings, Strecken & DSGVO*).
+
+---
+
+## Betriebsmodi: Freizeit-Fahren vs. Messe-Betrieb
+
+Oben rechts in der Schnellstart-Leiste des **HEXADRIVE Control Hubs** sitzt ein direkter Umschalter:
+
+| Zustand | Button-Anzeige | Verhalten |
+| :--- | :--- | :--- |
+| **Messe-Modus AUS (Freizeit)** | `⚪ MESSE-MODUS: AUS (Freizeit · Klick → AN)` | **Direktes SimTools-artiges Fahren:** Kein Gäste-Overlay, keine Warteschlange, `F1TelemetryModule.motionStreamingEnabled = True`, aktives Motion-Preset + ESP32 `CSTARTX` sofort aktiv. |
+| **Messe-Modus AN (Event)** | `🟢 MESSE-MODUS: AN (Klick → Freizeit)` | **Vollautomatischer Messe-Zyklus:** QR-Check-in (`/checkin`), Stand-TV (`/tv`), Vollbild-Cockpit-Overlay (Willkommen → Sicherheitseinweisung → 5-Zonen HUD → 15 s Ergebnis-Screen) und 15 s Auto-Zyklus. |
+
+---
+
+## Systemarchitektur & Datenfluss
 
 ```
 +-----------------------------------------------------------------------------+
-|                        Simulator-PC (HTBLuVA Salzburg)                      |
+|                        Simulator-PC (Portabel)                              |
 |                                                                             |
-|  F1 24 (UDP Packets 0/1/2/3/6/7) ──► controller/games/f1_telemetry.py       |
-|                                          │                                  |
-|         ┌────────────────────────────────┴──────────────────────┐           |
-|         ▼                                                       ▼           |
-|  controller/kinematics.py                          controller/session_engine.py
-|  (6DoF -> 6 Motorwinkel [rad])                     (4-Phasen State-Machine) |
-|         │                                           │     │          │      |
-|         ▼  UART (115200 Baud)                       ▼     ▼          ▼      |
-|  ESP32 + MCP23S17 SPI          ingame_overlay.py  input_macros.py  wheelbase.py
-|  (6 Endschalter + E-Stop)      (4 Vollbild-Screens  (ESC / ENTER)   (MOZA FFB)
-|                                 + 5-Zonen F1 HUD)                           |
+|  F1 23/24 (UDP 4123: Packets 0,1,2,3,6,7) ─► F1TelemetryModule              |
+|        ▲                                       │                            |
+|        │ (ENTER / ESC Scan-Codes)              ├──────────────────────┐     |
+|        │                                       ▼                      ▼     |
+|  GameMacroExecutor                 StewartKinematics         AutomatedSessionEngine
+|  & WindowsJoystickReader           (6DoF -> 6 Rad-Winkel)    (IDLE/WELCOME/HOMING/
+|  (MOZA ES Paddles 13/14)                       │              RACING/SESSION_END)
+|        ▲                                       ▼                      │     |
+|        │                           EspSerialClient (115200)           │     |
+|  WheelbaseManager                              │                      ▼     |
+|  (DirectInput DIPROP_FFGAIN)                   │             InGameMiniOverlay
+|                                                │             (Win32 ULW_ALPHA +
+|  Control Hub (control_hub.py)                  │              Click-Through HUD)
+|  Motion Studio (app_window.py)                 │                            |
+|  Web Backend (server.py + SQLite WAL)          │                            |
++------------------------------------------------┼────────────────────────────+
+                                                 │ USB-UART (ASCII-Frames + STAT:)
+                                                 ▼
++-----------------------------------------------------------------------------+
+|                    ESP32 DevKit v1 + MCP23S17 (C++ Firmware)                |
 |                                                                             |
-|  Control Hub (Launcher)  : controller/gui/control_hub.py (1-Klick Messe-Start)
-|  6DoF Motion Studio      : controller/gui/app_window.py  (4-Tab SimTools)   |
-|  Web Backend & WS Hub    : controller/web/server.py (FastAPI + SQLite WAL)  |
-+-------------------------------┬─────────────────────────────────────────────+
-                                │ HTTP / WebSockets (Port 8000 / Auto-Ngrok)
-          ┌─────────────────────┼─────────────────────┐
-          ▼                     ▼                     ▼
-   Monitor 2 (Stand-TV)    Admin-Tablet        Besucher-Smartphone
-       /tv (F11)          / (Control Center)   /checkin -> /ticket/<token>
+|  SerialProtocol ──► 10-Zustands-FSM ──► MotorController (Rising/Falling)    |
+|  Not-Aus GPIO 21 (IRAM_ATTR Interrupt)     │                                |
+|  Start GPIO 23 / Stop GPIO 22              ▼ SPI-Bus (GPA0..5 STEP / DIR)   |
+|  6x Induktivsensoren (Homing)       ──► 6x Servoverstärker / Schrittmotoren |
++-----------------------------------------------------------------------------+
 ```
-
-* **HEXADRIVE Control Hub (Launcher):** [`main_controller.py`](main_controller.py) aktiviert zuerst Windows Per-Monitor-DPI-Awareness (`SetProcessDpiAwareness(2)`), startet den **Control Hub** (`HexaDriveControlHubApp`) mit **Schnellstart-Leiste**, **`🚀 1-KLICK MESSE-START`**, 5 Live-Kacheln, automatischem Start des **F1 24 UDP-Listeners (`Port 4123`)** und **Auto-Ngrok (`flatfoot-riptide-margarine.ngrok-free.dev`)** sowie dem zentralen FastAPI/WebSocket-Server (`HexaDriveWebServer`, Standardport `8000`).
-* **Vollautomatische Session-Engine (`controller/session_engine.py`) & Vollbild Swiss-Motorsport Overlay (`controller/gui/ingame_overlay.py`):**
-  * **Screen 1 – Willkommen & Profilwahl (`WELCOME_PREP`):** Vollbild-Auswahl mit 3 klaren Karten (**SANFT** `40%`, **STANDARD** `70%`, **RACER** `100%`) sowie verstecktem **FERNER MODUS** (`115%`) beim Rechts-Navigieren über `RACER` hinaus; bleibt ohne Zeitdruck stehen, während die Plattform sicher in Parkposition ruht.
-  * **Screen 2 – Sicherheits- & Pedal-Einweisung (`HOMING_WAIT`):** Vollbild-Karten (*RECHTS: GAS*, *MITTE: BREMSE*, *NICHT SCHALTEN / AUTOMATIK*) plus rotes E-Stop-Warnbanner (*„Großen roten Not-Stopp-Knopf rechts drücken“*), während die Plattform parallel per `CSTARTX` hochfährt und nullt.
-  * **Driving HUD (`RACING` / `IDLE`):** Click-Through-fähiges (`WS_EX_TRANSPARENT`, Chroma-Key `#010203`) **5-Zonen F1 Broadcast HUD** über *F1 24* (Top Halo-Bar mit Fahrer/Lap/Out-Lap/Live-Delta/Rundenzeit/Restzeit, Top-Left Best Lap & Strecke, Top-Right 6DoF-Gain & UDP-Hz, Mid-Left Sector Splits S1–S3 + G-Force-Radar + DRS, Bottom-Right 15-LED Shift-Bar + Gang + KM/H + THR/BRK-Balken + ERS). Der Rennstart sendet einmal **`ENTER`** (da *F1 24* nach dem vorherigen Lauf bereits pausiert auf *„Session neu starten“* steht).
-  * **Screen 3 – Ergebnis & Auto-Zyklus (`SESSION_END`):** Automatisches **`ESC`**-Pause-Makro + `CSTOPX` Soft-Park + **15 Sekunden** Ergebnis-Screen (*TAGES-RANG*, *DEINE BESTZEIT*, *MODUS*), gefolgt vom automatischen Weiterschalten auf den nächsten wartenden Fahrer (im Admin-Leitstand jederzeit pausierbar).
-* **6DoF Motion & Tuning Studio (`controller/gui/app_window.py`):** Öffnet das klassische 4-Tab-SimTools-Fenster bei Bedarf als eigenes Fenster über Kachel 1, sauber getrennt von der Messe-Warteschlange.
-* **ESP32-Firmware (`src/`):** Deterministische Schrittmotor-Impulsgenerierung über MCP23S17 SPI-Port-Expander, 6 induktive Homing-Sensoren und höchstpriorer Interrupt-Not-Aus (`GPIO 21`).
-* **HEXADRIVE Web Control Center & Queue-System (`controller/web/`):**
-  * **Admin-Leitstand (`/`):** Klare Trennung zwischen **Live-Betrieb** (5-Schritte-Phasenanzeige, Auto-Zyklus-Schalter, 4 Live-Buttons, visuelles Button-Feedback & Toasts) und einer einklappbaren **Debugging- & Home-Test-Schublade** plus erklärten Betriebsmodi (`MESSE`, `FREE_PLAY`, `WARTUNG`).
-  * **Vereinfachter QR-Check-in (`/checkin`):** Sofortfokus auf Name/Nickname (2–20 Zeichen, Wortfilter), einklappbare optionale Kontaktfelder (nur Admin sichtbar) sowie **eine einzige Pflicht-Checkbox** mit klickbaren Rechtstexten (`/legal/dsgvo`, `/legal/haftung`, `/legal/teilnahme`).
-  * **Smartphone Live-Ticker (`/ticket/<token>`):** Echtzeit-Position & Wartezeit per WebSocket, Audio-/Vibrations-Alarm, Self-Service *Snooze (+3)* / *Storno* und automatische **9:16 Share-Card (PNG)** nach Fahrtende.
-  * **Stand-TV Vollbild (`/tv`):** Optimiert für Monitor 2 mit aktivem Fahrer-Timer, Warteliste, Tages-/All-Time-Leaderboard und dynamisch aktualisiertem Ngrok-QR-Code.
 
 ---
 
-## Schnellstart
+## Funktionsübersicht aller Programm-Module
 
-```bash
-# Standardstart: HEXADRIVE Control Hub (Launcher) + Web-Server (Port 8000)
-python main_controller.py
+* **HEXADRIVE Control Hub (`controller/gui/control_hub.py`):** 5-Kachel-Launcher für Hardware-COM-Port, ESP32 START/STOP, F1-UDP-Toggle, **Messe-Modus AN/AUS (Freizeit)**, 3D-Plattform-Ansicht, Mock-F1-Generator, Ngrok-Auto-Start und Live-QR-Vorschau.
+* **6DoF Motion & Tuning Studio (`controller/gui/app_window.py`):** 4-Tab SimTools-Werkzeug (Live-G-Kraft-Tuning für alle 6 Achsen, Manueller Pose-/Sinus-Test, Einzelmotor-Test, Induktivsensor-Monitor, Live-ESP-Speed-Konfig, serielles Terminal & CSV-Logger).
+* **Stewart-Kinematik & Motion-Cueing (`controller/kinematics.py`):** Analytische inverse Kinematik für 6 Kurbelarme (`37,5 cm`) und Koppelstangen (`72,0 cm`) inkl. Tilt-Coordination, Tiefpass-Glättung (`smoothingAlpha`) und Sicherheitsgrenzen (`[-0.95, +1.55] rad`).
+* **F1 23/24 Multi-Packet Telemetrie (`controller/games/f1_telemetry.py`):** Verarbeitet UDP Packets `0` (Motion), `1` (Session/Track-Sync), `2` (Runden-/Sektorzeiten, Track-Limits, DNF, 10m-Distanzkurve + 3-stufiges Live-Delta), `3` (Lenkrad-Buttons `BUTN`), `6` (Speed/Gang/Pedale/RPM/DRS) und `7` (DRS-Freigabe/ERS) sowie einen UDP-Mirror auf Port `4124`.
+* **Vollautomatische Session-Engine (`controller/session_engine.py`):** Steuert die Phasen `IDLE` → `WELCOME_PREP` → `HOMING_WAIT` → `RACING` → `SESSION_END` (`15 s`) → Auto-Zyklus bzw. `EMERGENCY_STOP` und `enterFreePlayMode()`.
+* **Win32 Per-Pixel-Alpha Overlay (`controller/gui/ingame_overlay.py`):** Natives `UpdateLayeredWindow` (`ULW_ALPHA`) für gestochen scharfe Vollbild-Overlays (Willkommen mit `SANFT`/`STANDARD`/`RACER`/`FERNER MODUS`, Sicherheitseinweisung, 15s Ergebnis-Screen, E-Stop-Alarm) und das transparente Click-Through **5-Zonen Racing HUD** (inkl. 20 Neon-RPM-LEDs, dünner kontraststarker `THR`/`BRK`-Balken, Neon-Sektorsplits `S1–S3` und 3D-Cockpit-Neigung).
+* **Lenkrad, Force Feedback & Makros (`controller/input_macros.py`, `controller/wheelbase.py`):** DirectInput/`winmm`-Polling inkl. **MOZA ES Schaltwippen (`Button 13/14`)**, `focusGameWindow` (`AttachThreadInput`), Scan-Code `ENTER`/`ESC` sowie direktes Hardware-FFB-Gain (`DIPROP_FFGAIN`) auf angeschlossenen DirectInput-Wheelbases (z. B. MOZA R9).
+* **Web-Backend, Queue, Stand-TV & Share-Card (`controller/web/`):** FastAPI + SQLite WAL + WebSockets für QR-Check-in (`/checkin`), Rechtstexte (`/legal/*`), Smartphone-Live-Ticker (`/ticket/<token>`), 9:16 PNG Share-Cards (`share_card.py`), Vollbild Stand-TV (`/tv`) und Admin-Leitstand (`/`, PBKDF2-PIN + Rate-Limiting + DSGVO-Anonymisierung).
 
-# Nur Web-Backend & Stand-TV Server (Headless, z. B. für reinen Browserbetrieb)
-python main_controller.py --mode web-only --web-port 8000
+---
 
-# Control Hub ohne Web-Server
-python main_controller.py --no-web
-```
+## ESP32-Hardware, Verkabelung & UART-Protokoll
 
-Standard-Admin-PIN im Auslieferungszustand: **`2026`** (PBKDF2-HMAC-SHA256-Hash in SQLite gespeichert, änderbar im Tab *Settings, Strecken & DSGVO*).
+* **Mikrocontroller:** ESP32 DevKit v1 (`platformio.ini`: `espressif32`, `115200 Baud`) + **MCP23S17** SPI-Port-Expander (`MISO 12`, `MOSI 13`, `SCK 14`, `CS 15`).
+* **Taster & Sicherheit:** Hardware-Not-Aus **`GPIO 21`** (`IRAM_ATTR` Interrupt mit höchster Priorität), Hardware-Stop **`GPIO 22`**, Hardware-Start **`GPIO 23`**, Status-LED **`GPIO 25`**.
+* **6 Induktivsensoren (Homing, Active LOW):** GPIOs `{33, 32, 35, 34, 39, 36}`.
+* **ASCII-UART-Befehle (PC → ESP32):** `A<w0>..<w5>X` (6 Zielwinkel in Radiant), `S<runUs>,<transUs>,<homeUs>X` (Live-Geschwindigkeit), `P<normRad>,<baseRad>X` (Normal-/Parkwinkel), `CSTARTX`, `CSTOPX`, `CSTATX`.
+* **Status-Antwort (ESP32 → PC, alle 250 ms):** `STAT:<stateId>,<isHomed>,<eStop>,<sensMask>,<act0>..<act5>`.
 
 ---
 
@@ -73,73 +147,53 @@ Standard-Admin-PIN im Auslieferungszustand: **`2026`** (PBKDF2-HMAC-SHA256-Hash 
 ```plaintext
 .
 ├── main_controller.py             # Zentraler Einstiegspunkt (Control Hub + Web-Server / CLI)
+├── requirements.txt               # Portable Python-Abhängigkeiten
+├── platformio.ini                 # ESP32 PlatformIO Build-Konfiguration
 ├── simulator_config.json          # Persistente Hardware-, Tuning- und Preset-Profile
-├── src/                           # ESP32 Firmware (PlatformIO / C++)
+├── include/ & src/                # ESP32 C++ Firmware (Config, MotorController, SerialProtocol, main)
 ├── controller/
-│   ├── kinematics.py              # 6DoF Stewart-Plattform Inverskinematik & Motion-Cueing
-│   ├── serial_client.py           # UART-Kommunikation & ESP32 Status-Parser
-│   ├── profile_manager.py         # Preset- und Konfigurationsverwaltung (inkl. „Ferner Modus“)
-│   ├── session_engine.py          # Vollautomatische Messe-State-Machine (Welcome/Homing/Race/End)
-│   ├── input_macros.py            # Windows DirectInput/MOZA-Reader & Scan-Code F1-Makros
-│   ├── wheelbase.py               # Modularer Wheelbase-FFB-Adapter (MOZA Racing Hook)
-│   ├── games/
-│   │   ├── f1_telemetry.py        # F1 23/24 Multi-Packet UDP Engine (Port 4123 + Mirror 4124)
-│   │   └── f1_mock_sender.py      # Eingebauter 60 Hz Mock F1-24 UDP-Generator (Home-Test)
-│   ├── gui/
-│   │   ├── control_hub.py         # HEXADRIVE Control Hub (5-Kachel-Launcher + Live-QR)
-│   │   ├── app_window.py          # Entkoppeltes 4-Tab 6DoF Motion & Tuning Studio
-│   │   ├── platform_3d_view.py    # Live 3D Stewart-Plattform Visualisierung (Home-Test)
-│   │   └── ingame_overlay.py      # Always-on-Top Motorsport Sim-Experience Overlay
-│   └── web/
-│       ├── server.py              # FastAPI App, REST-APIs & Session-Engine-Hooks
-│       ├── database.py            # SQLite WAL DB, Warteschlangen- & Auth-Logik
-│       ├── legal_texts.py         # Ausformulierte Rechtstexte (DSGVO, Haftung, Teilnahme)
-│       ├── ws_hub.py              # WebSocket Broadcast Hub
-│       ├── qr_generator.py        # Offline QR-Code Generator + Ngrok 4040 Detector
-│       ├── share_card.py          # Pillow 1080x1920 9:16 Ergebnis-Share-Card
-│       ├── templates/             # HTML-Ansichten (checkin, ticket, tv_fullscreen, control_center, legal)
-│       └── static/                # CSS-Tokens & Styling (styles.css)
-├── matlab/
-│   └── hexadrive_3d_visualizer.m  # MATLAB 3D Live-Plattform Visualisierung (UDP Mirror Port 4124)
-└── docs/                          # Vollständige deutsche Projektdokumentation
+│   ├── config.py                  # Konstanten, Stewart-Geometrie & HardwareConfig
+│   ├── kinematics.py              # 6DoF Inverskinematik & Motion-Cueing
+│   ├── serial_client.py           # Thread-sicherer UART-Client & CSV-Logger
+│   ├── profile_manager.py         # Preset- & Konfigurationsverwaltung
+│   ├── session_engine.py          # Automatisierte Session-State-Machine & Free-Play
+│   ├── input_macros.py            # Windows Joystick/MOZA-Reader & Scan-Code-Makros
+│   ├── wheelbase.py               # DirectInput FFB-Gain & Wheelbase-Adapter
+│   ├── games/                     # IGameTelemetrySource, F1TelemetryModule, F1MockUdpSender
+│   ├── gui/                       # control_hub, app_window, ingame_overlay, platform_3d_view
+│   └── web/                       # FastAPI, SQLite WAL, WebSockets, QR, Share-Card, Templates
+├── matlab/                        # MATLAB 3D Live-Plattform Visualisierung (Port 4124)
+├── tests/                         # Automatisierte pytest Test- & Security-Suite
+├── docs/                          # Vollständige Menschen-Dokumentation
+└── .agent/skills/hexadrive-sim-dev/
+    └── SKILL.md                   # KI-Entwickler-Skill (Architektur, Regeln, Nuancen)
 ```
 
 ---
 
-## Dokumentation
+## Dokumentation für Menschen & KI-Skill
 
-Alle Anleitungen und technischen Details befinden sich im Ordner [`docs/`](docs/README.md):
+### Menschen-Dokumentation ([`docs/README.md`](docs/README.md))
+* [01 — Systemübersicht (Einfach & verständlich)](docs/01_System_Overview_Simple.md)
+* [02 — Code-Architektur, ESP32-Firmware & Protokolle im Detail](docs/02_Code_Architektur_Detail.md)
+* [03 — Benutzeranleitung Desktop-App](docs/03_Benutzeranleitung_App.md)
+* [04 — Entwickler-Leitfaden, Schnittstellen & Troubleshooting](docs/04_Entwickler_Aenderungshinweise.md)
+* [05 — HEXADRIVE Messe- & Warteschlangensystem](docs/05_Messe_Queue_System_HEXADRIVE.md)
+* [06 — Messe-Setup & Bedienungsanleitung](docs/06_Messe_Setup_und_Bedienungsanleitung.md)
 
-* [Systemübersicht (Einfach)](docs/01_System_Overview_Simple.md)
-* [Code-Architektur im Detail](docs/02_Code_Architektur_Detail.md)
-* [Benutzeranleitung Desktop-App](docs/03_Benutzeranleitung_App.md)
-* [Entwickler- & Änderungshinweise](docs/04_Entwickler_Aenderungshinweise.md)
-* [HEXADRIVE Messe- & Warteschlangensystem (Modul 1)](docs/05_Messe_Queue_System_HEXADRIVE.md)
-* [Messe-Setup & Bedienungsanleitung](docs/06_Messe_Setup_und_Bedienungsanleitung.md)
+### KI-Entwickler-Skill (für Coding-Assistenten)
+* [`hexadrive-sim-dev` Skill](.agent/skills/hexadrive-sim-dev/SKILL.md) — Modularer KI-Skill, der jedem KI-Agenten die exakte HEXADRIVE-Architektur, Hardware-Sicherheitsgrenzen, Win32-/UDP-/ESP32-Invarianten und alle Projekt-Coding-Konventionen vorgibt.
 
 ---
 
-## Automatisierte Tests & Security-Suite (`pytest`)
-
-Die Test-Suite in `tests/` prüft das Check-in-UI-Backend, die Rechtstext-Seiten (`/legal/*`), dynamische Wartezeiten, Self-Service-Funktionen, Admin-PIN-Authentifizierung inkl. Brute-Force-Sperre (`429`), XSS-/Injection-Filter, DSGVO-Anonymisierung sowie Control-Hub- und Hardware-Schnittstellen vollständig isoliert gegen temporäre Test-Datenbanken.
-
-### Ausführung
+## Automatisierte Tests & Home-Test Suite
 
 ```powershell
-# Einmalig (falls pytest noch nicht installiert ist)
-python -m pip install pytest
-
-# Vollständige Test-Suite ausführen
+# Vollständige Test-Suite ausführen (ohne Hardware & ohne F1 24)
 python -m pytest tests/ -v
 ```
 
----
-
-## Home-Test Suite & F1 24 Laptop Live-Test (Port 4123)
-
-1. **Ohne Hardware / ohne F1 24 testen (Home-Test Suite):**
-   - `python main_controller.py` starten → in Kachel 1 **„3D Plattform-Visualisierung öffnen“** und in Kachel 4 **„Home-Test: Mock F1-24 Rennen Ein/Aus“** aktivieren.
-   - Alternativ in MATLAB das Skript [`matlab/hexadrive_3d_visualizer.m`](matlab/hexadrive_3d_visualizer.m) ausführen (empfängt Echtzeit-Pose & Servo-Winkel auf UDP Mirror-Port **`4124`**).
-2. **Echter F1 24 Laptop-Test:**
-   - In *F1 24* unter *Einstellungen → Telemetrie-Einstellungen*: **UDP-Telemetrie = Ein**, **IP = `127.0.0.1`**, **Port = `4123`**, **Senderate = `60 Hz`**, **Format = `2024`** (oder `2023`), Anzeigemodus auf **Fenster ohne Rahmen (Borderless Windowed)** stellen.
-   - Detaillierte Schritt-für-Schritt-Checkliste inklusive MOZA Schaltwippen-Mapping & „Ferner Modus“ siehe [`docs/06_Messe_Setup_und_Bedienungsanleitung.md`](docs/06_Messe_Setup_und_Bedienungsanleitung.md).
+Für manuelle **Home-Tests ohne Simulator**:
+1. `python main_controller.py` starten.
+2. In Kachel 1 **„3D Plattform-Visualisierung öffnen“** anklicken (oder `matlab/hexadrive_3d_visualizer.m` auf UDP Port `4124` ausführen).
+3. In Kachel 4 **„Home-Test: Mock F1-24 Rennen Ein/Aus“** aktivieren (`F1MockUdpSender` sendet einen kompletten 60-Hz-Stream).

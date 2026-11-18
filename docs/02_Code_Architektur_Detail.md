@@ -1,6 +1,6 @@
-# 02 — Code-Architektur & Technische Detaildokumentation
+# 02 — Code-Architektur, ESP32-Firmware & Technische Detaildokumentation
 
-Dieses Dokument bietet eine vollständige, tiefgehende technische Dokumentation der gesamten Software-Architektur – unterteilt in die **ESP32 C++ Firmware** und das **Python High-Level Kontrollsystem**.
+Dieses Dokument bietet eine vollständige, tiefgehende technische Dokumentation des gesamten **HEXADRIVE 6DoF Fahrsimulators** – unterteilt in die **Gesamtsystem-Architektur**, die **ESP32 C++ Echtzeit-Firmware**, das **Python High-Level Kontrollsystem**, das **Win32-Cockpit-Overlay**, die **DirectInput-/MOZA-Integration** sowie das **FastAPI/WebSocket Web-Backend**.
 
 ---
 
@@ -8,185 +8,200 @@ Dieses Dokument bietet eine vollständige, tiefgehende technische Dokumentation 
 
 ```mermaid
 flowchart TD
-    subgraph PC["PC — Python High-Level Control Layer"]
-        Game["EA Sports F1 23 / 24 oder F1MockUdpSender"] -->|UDP 4123: Packets 0,1,2,3,6,7| F1Module["F1TelemetryModule (controller/games/f1_telemetry.py)"]
+    subgraph PC["Simulator-PC — Python High-Level Control Layer"]
+        Game["EA Sports F1 23/24 oder F1MockUdpSender"] -->|UDP 4123: Packets 0,1,2,3,6,7| F1Module["F1TelemetryModule (controller/games/f1_telemetry.py)"]
         F1Module -->|UDP Mirror 4124| Vis3D["3D Stewart Visualizer / MATLAB"]
         F1Module -->|gLong, gLat, gVert, YawRate| Kinematics["StewartKinematics (controller/kinematics.py)"]
-        Tuning["MotionTuningConfig"] -->|Gains & Filter| Kinematics
-        ProfMgr["ProfileManager"] <-->|JSON Persistenz| CfgJson["simulator_config.json"]
-        ProfMgr --> Tuning
-        Kinematics -->|6 Servo-Sollwinkel rad| SerialClient["EspSerialClient (controller/serial_client.py)"]
-        Engine["AutomatedSessionEngine (controller/session_engine.py)"] <-->|Telemetry & Gating| F1Module
+        ProfMgr["ProfileManager (controller/profile_manager.py)"] <-->|JSON| CfgJson["simulator_config.json"]
+        ProfMgr --> Kinematics
+        Kinematics -->|6 Servo-Winkel rad| SerialClient["EspSerialClient (controller/serial_client.py)"]
+        Engine["AutomatedSessionEngine (controller/session_engine.py)"] <-->|Telemetrie, Delta, Gating| F1Module
         Engine -->|Homing CSTARTX / Park CSTOPX| SerialClient
-        Engine -->|ESC / ENTER Scan-Codes| Macros["GameMacroExecutor (controller/input_macros.py)"]
-        Engine -->|FFB Level| Wheelbase["WheelbaseManager (controller/wheelbase.py)"]
-        Engine <-->|Queue, Settings, Auto-Cycle| WebSrv["HexaDriveWebServer (FastAPI + SQLite WAL + WebSockets)"]
-        Hub["HexaDriveControlHubApp (control_hub.py)"] -->|Auto-UDP + Auto-Ngrok| WebSrv
-        Hub --> Overlay["InGameMiniOverlay (ingame_overlay.py: 4 Vollbild-Screens + 5-Zonen HUD)"]
-        Hub --> MotionStudio["SimulatorControlCenterApp (app_window.py: 4-Tab SimTools)"]
-        Overlay <--> Engine
+        Engine -->|Focus, Click, ESC, ENTER| Macros["GameMacroExecutor & WindowsJoystickReader (controller/input_macros.py)"]
+        Engine -->|DIPROP_FFGAIN| Wheelbase["WheelbaseManager / MozaWheelbaseAdapter (controller/wheelbase.py)"]
+        Engine <-->|Queue, Settings, Auto-Cycle| WebSrv["HexaDriveWebServer (controller/web/server.py)"]
+        Hub["HexaDriveControlHubApp (controller/gui/control_hub.py)"] -->|Messe AN/AUS & Auto-Ngrok| WebSrv
+        Hub --> Overlay["InGameMiniOverlay (controller/gui/ingame_overlay.py)"]
+        Hub --> MotionStudio["SimulatorControlCenterApp (controller/gui/app_window.py)"]
+        Overlay <-->|60 Hz Fast State| Engine
     end
 
-    subgraph Hardware["Simulator Hardware & ESP32 Firmware"]
-        SerialClient -->|UART 115200: 'A<w0>..<w5>X', 'S...', 'P...', 'C...'| SerialProto["SerialProtocol (src/SerialProtocol.cpp)"]
-        SerialProto -->|Command Events| StateMachine["State Machine (src/main.cpp)"]
+    subgraph Hardware["Simulator-Hardware — ESP32 C++ Firmware"]
+        SerialClient -->|UART 115200: A..X, S..X, P..X, C..X| SerialProto["SerialProtocol (src/SerialProtocol.cpp)"]
+        SerialProto -->|Command Events| StateMachine["10-State FSM (src/main.cpp)"]
         Buttons["Taster (Start GPIO 23, Stop GPIO 22)"] --> StateMachine
-        EStop["Not-Aus Taster (GPIO 21)"] -->|Hardware Interrupt| EStopHandler["onEStopInterrupt() (IRAM_ATTR)"]
+        EStop["Not-Aus Pilztaster (GPIO 21)"] -->|IRAM_ATTR Interrupt| EStopHandler["onEStopInterrupt()"]
         EStopHandler -->|Sofortiger Abbruch| MotorCtrl["MotorController (src/MotorController.cpp)"]
         StateMachine --> MotorCtrl
-        MotorCtrl -->|SPI Bus: 16 Bit GPIOAB| MCP["MCP23S17 Port Expander"]
+        MotorCtrl -->|SPI Bus: 16-Bit GPIOAB| MCP["MCP23S17 Port Expander"]
         MCP -->|STEP & DIR Signale| Drivers["6x AC-Servoverstärker / Motorendstufen"]
-        Sensors["6x Induktivsensoren (GPIO 32, 33, 34, 35, 36, 39)"] -->|Homing Active Low| MotorCtrl
-        StateMachine -->|UART: 'STAT:<state>,<homed>,<estop>,<sens>,<act0>..<act5>'| SerialClient
+        Sensors["6x Induktivsensoren (GPIO 32..39)"] -->|Homing Active LOW| MotorCtrl
+        StateMachine -->|UART 250 ms: STAT:...| SerialClient
     end
 ```
 
 ---
 
-## 2. ESP32 Firmware (C++ / PlatformIO)
+## 2. ESP32 C++ Echtzeit-Firmware (`include/` & `src/`)
 
-Die Firmware befindet sich in den Verzeichnissen [`include/`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/include) und [`src/`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/src).
+Die Firmware läuft auf einem **ESP32 DevKit v1** (Arduino-Framework über PlatformIO, [`platformio.ini`](../platformio.ini)) und ist strikt **nicht-blockierend** ausgelegt (`delay()` wird in der Hauptschleife vermieden), damit die Schrittpuls-Erzeugung für alle 6 Achsen ohne Jitter im Mikrosekunden-Raster arbeitet.
 
-### A) Konfigurations-Header: [Config.h](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/include/Config.h)
-Zentrale Hardware-Pins, Geschwindigkeitsgrenzen und Zustandsdefinitionen:
-* **SPI-Pins (ESP32 $\leftrightarrow$ MCP23S17):** `PIN_MISO = 12`, `PIN_MOSI = 13`, `PIN_SCK = 14`, `PIN_CS = 15`.
-* **Hardware-Taster & Interrupts:** `E_STOP_GPIO = 21`, `STOP_BUTTON_GPIO = 22`, `START_BUTTON_GPIO = 23`.
-* **Induktive Sensoren:** `INDUCTION_SENSOR_PINS[6] = {33, 32, 35, 34, 39, 36}` (Active LOW mit externem Pullup).
-* **MCP23S17 Pin-Mapping:**
-  * Schritt-Pulse (`PWM_PINS[6] = {0, 1, 2, 3, 4, 5}` $\rightarrow$ MCP GPA0 bis GPA5)
-  * Richtungssignale (`DIRECTION_PINS[6] = {6, 7, 8, 9, 10, 11}` $\rightarrow$ MCP GPA6 bis GPB3)
-  * `ODD_MOTOR[6] = {1, 0, 1, 0, 1, 0}`: Berücksichtigt die spiegelbildliche Montage der Servoarme.
-* **Schrittauflösung & Winkelmathematik:**
+### A) Hardware-Konfiguration & Pinout ([`include/Config.h`](../include/Config.h))
+
+| Komponente | Pins / Konstanten | Funktion & Besonderheit |
+| :--- | :--- | :--- |
+| **SPI-Bus (ESP32 ↔ MCP23S17)** | `MISO=12`, `MOSI=13`, `SCK=14`, `CS=15` | Schnelle 16-Bit-Registerausgabe (`GPIOAB`) für alle 6 STEP- & DIR-Signale in einem einzigen SPI-Transfer. |
+| **Not-Aus-Taster** | `E_STOP_GPIO = 21` | Hardware-Interrupt (`IRAM_ATTR`), bricht Bewegungen sofort ab und setzt `STATE_ERROR`. |
+| **Bedientaster** | `STOP_BUTTON_GPIO = 22`, `START_BUTTON_GPIO = 23` | Entprellt (`DEBOUNCE_DELAY_MS = 50`), lösen `STATE_GOTO_BASE` bzw. `STATE_GOTO_HOME` aus. |
+| **Status-LED** | `STATUS_LED_GPIO = 25` | Visuelle Rückmeldung direkt am Schaltkasten. |
+| **6x Induktive Endschalter** | `{33, 32, 35, 34, 39, 36}` | Active LOW mit externem Pullup; erkennen die obere Referenzposition beim Homing. |
+| **MCP23S17 STEP-Pins** | `PWM_PINS[6] = {0..5}` (`GPA0..GPA5`) | Rechteck-Schrittimpulse für Achse 0–5. |
+| **MCP23S17 DIR-Pins** | `DIRECTION_PINS[6] = {6..11}` (`GPA6..GPB3`) | Drehrichtung pro Motor. |
+| **Motor-Spiegelung** | `ODD_MOTOR[6] = {1, 0, 1, 0, 1, 0}` | Berücksichtigt die paarweise gespiegelte Montage der Kurbelarme. |
+
+#### Schrittauflösung & mechanische Sicherheitsgrenzen
+* **Auflösung:**
   $$\text{RAD\_PER\_SIGNAL} = \frac{\text{MOTOR\_STEPS\_PER\_SIGNAL}}{\text{MOTOR\_MAX\_STEP\_RESOLUTION}} \cdot 2\pi = \frac{250}{500000} \cdot 2\pi \approx 0{,}00314159\text{ rad} \approx 0{,}18^\circ$$
-* **Sicherheitsbegrenzungen:**
-  * `MIN_SAFE_ANGLE_RAD = -0.95f` (mechanischer Anschlag unten)
-  * `MAX_SAFE_ANGLE_RAD = +1.55f` (mechanischer Anschlag oben)
-
-### B) Motorsteuerung: [MotorController.h](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/include/MotorController.h) & [MotorController.cpp](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/src/MotorController.cpp)
-Die Klasse [`MotorController`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/include/MotorController.h#L13) erzeugt nicht-blockierende Schrittpulse und garantiert absolute Driftfreiheit:
-* **Schrittverlust-Prävention ([`updatePulses()`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/src/MotorController.cpp#L248-L290)):**
-  * Schritte werden auf der **steigenden Flanke** gezählt (`_pwmState[i] == true`).
-  * Ein Motor wird **ausschließlich auf der fallenden Flanke** deaktiviert (`_motorActive[i] = false`), sobald das Ziel erreicht ist. Dadurch wird gewährleistet, dass jeder gezählte Puls in voller Länge als physisches High/Low-Signal am Servoverstärker ankommt.
-  * Das Richtungssignal (`DIR`) wird bereits in [`calculateDirectionAndTarget()`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/src/MotorController.cpp#L294-L308) vor dem ersten Taktimpuls gesetzt (Setup-Time Compliance).
-* **Achsensynchronisation ([`updateSyncIntervals()`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/src/MotorController.cpp#L310-L332)):**
-  * Berechnet die Winkeldifferenz $\Delta_i = |\text{target}_i - \text{current}_i|$ für alle 6 Motoren.
-  * Die Achse mit dem größten Weg läuft mit der eingestellten `_runningIntervalUs`.
-  * Achsen mit kürzeren Wegen werden zeitlich proportional gestreckt:
-    $$\text{interval}_i = \text{runningIntervalUs} \cdot \frac{\Delta_{\max}}{\Delta_i}$$
-  * Ergebnis: **Alle 6 Motoren beenden ihre Bewegung zum exakt gleichen Zeitpunkt**, was Taumelbewegungen verhindert.
-* **Live-Parameteranpassung ohne Neu-Flashen:**
-  * [`setSpeedConfig(runningUs, transitUs, homeUs)`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/src/MotorController.cpp#L174-L178): Überschreibt die Pulsintervalle live im RAM.
-  * [`setPositionConfig(normalRad, baseRad)`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/src/MotorController.cpp#L183-L191): Aktualisiert Normal- und Einstiegs-Zielwinkel.
-
-### C) Serielles Protokoll: [SerialProtocol.h](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/include/SerialProtocol.h) & [SerialProtocol.cpp](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/src/SerialProtocol.cpp)
-Die Klasse [`SerialProtocol`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/include/SerialProtocol.h#L39) arbeitet komplett nicht-blockierend mit einem Ringpuffer ([`pollIncoming()`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/src/SerialProtocol.cpp#L27-L56)).
-
-Unterstützte ASCII-Frames (Terminiert mit `X` oder `\n`):
-1. **Winkel-Telegramm:** `A<w0>,<w1>,<w2>,<w3>,<w4>,<w5>X`
-   * Beispiel: `A0.1000,0.1250,0.0890,0.1100,0.0950,0.1050X`
-   * Setzt dynamische Zielwinkel in Radiant für den Spielbetrieb.
-2. **Geschwindigkeits-Telegramm:** `S<runUs>,<transUs>,<homeUs>X`
-   * Beispiel: `S2750,3800,4500X`
-3. **Positions-Telegramm:** `P<normRad>,<baseRad>X`
-   * Beispiel: `P0.1000,-0.8500X`
-4. **Befehls-Telegramme:**
-   * `CSTARTX`: Triggert Start-Ablauf (Homing $\rightarrow$ Normal $\rightarrow$ Running).
-   * `CSTOPX`: Triggert Stop-Ablauf (Fahrt in die untere Einstiegsposition).
-   * `CSTATX`: Fordert sofortige Aussendung eines Status-Telegramms an.
-
-### D) Hauptprogramm & Zustandsautomat: [main.cpp](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/src/main.cpp)
-* **Hardware Not-Aus Interrupt:**
-  ```cpp
-  void IRAM_ATTR onEStopInterrupt() {
-    if (digitalRead(E_STOP_GPIO) == HIGH) {
-      eStopInterruptTriggered = true;
-    }
-  }
-  ```
-  [`handleEmergencyStop()`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/src/main.cpp#L89-L108) steht in [`loop()`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/src/main.cpp#L285-L301) an erster Stelle, stoppt alle MCP23S17-Ausgänge und wechselt in `STATE_ERROR`.
-* **Rückmeldungs-Telemetrie ([`sendStatusTelemetry()`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/src/main.cpp#L43-L84)):**
-  * Sendet alle 250 ms (oder sofort bei Zustandswechsel) blockierungsfrei:
-    `STAT:<stateId>,<isHomed>,<eStop>,<sens0..sens5>,<m0>,<m1>,<m2>,<m3>,<m4>,<m5>`
-  * Prüft vor dem Senden `Serial.availableForWrite() >= 80`, damit die UART-Schnittstelle niemals den Motor-Pulsgenerator blockiert.
+* **Mechanische Hard-Limits:**
+  * `MIN_SAFE_ANGLE_RAD = -0.95f` (unterer mechanischer Anschlag / Einstiegsbereich)
+  * `MAX_SAFE_ANGLE_RAD = +1.55f` (oberer mechanischer Anschlag unter den Sensoren)
+  * `MAX_STEP_CHANGE_RAD = 0.20f` (maximaler Sollwertsprung pro Paket zur Entlastung der Antriebe)
 
 ---
 
-## 3. Python High-Level Control Layer
+### B) Motorsteuerung & Drift-Prävention ([`MotorController`](../include/MotorController.h) / [`MotorController.cpp`](../src/MotorController.cpp))
 
-Das Python-System ist modular aufgebaut und befindet sich im Ordner [`controller/`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller).
+In einer Stewart-Plattform führt selbst ein kleiner Schrittverlust an einer Achse über die Zeit zu Schiefstand. Die Firmware verhindert Drift durch drei Maßnahmen:
 
-### A) Geometrie & Kinematik: [kinematics.py](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/kinematics.py)
-Die Klasse [`StewartKinematics`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/kinematics.py#L38) berechnet die analytische inverse Kinematik.
+1. **Flankensymmetrische Pulserzeugung (`updatePulses()`):**
+   * Schritte werden exakt auf der **steigenden Flanke** gezählt (`_pwmState[i] == true`).
+   * Ein Motor wird **ausschließlich auf der fallenden Flanke** deaktiviert (`_motorActive[i] = false`), sobald die Zielschrittzahl erreicht ist. Jeder gezählte Impuls kommt vollständig am Servoverstärker an.
+2. **DIR-Setup-Time vor erstem Puls (`calculateDirectionAndTarget()`):**
+   * Das Richtungssignal wird atomar ins SPI-Register geschrieben, *bevor* der erste STEP-Impuls erzeugt wird (Setup-Time Compliance von Servoendstufen).
+3. **Proportionale Achsensynchronisation (`updateSyncIntervals()`):**
+   * Für alle 6 Motoren wird die Winkeldifferenz $\Delta_i = |\text{target}_i - \text{current}_i|$ bestimmt.
+   * Die Achse mit dem größten Verfahrweg $\Delta_{\max}$ läuft mit dem konfigurierten `_runningIntervalUs`.
+   * Alle kürzeren Achsen werden zeitlich gestreckt ($\text{interval}_i = \text{runningIntervalUs} \cdot \Delta_{\max} / \Delta_i$, gedeckelt durch `MAX_SYNC_INTERVAL_US = 25000`).
+   * Ergebnis: **Alle 6 Kurbelarme erreichen ihr Ziel exakt gleichzeitig**, was Taumelbewegungen verhindert.
+4. **Live-Konfiguration ohne Neu-Flashen:**
+   * `setSpeedConfig(runningUs, transitUs, homeUs)` und `setPositionConfig(normalRad, baseRad)` aktualisieren Geschwindigkeiten und Park-/Neutralwinkel direkt im RAM.
 
-#### 1. Geometrische Parameter ([config.py](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/config.py)):
-* Ruhedistanz Basis $\leftrightarrow$ Plattform: $z_0 = 70{,}0\text{ cm}$
-* Kurbelarmlänge: $a = 37{,}5\text{ cm}$
-* Koppelstangenlänge: $d = 72{,}0\text{ cm}$
-* Kurbelwinkel $\beta$: `(30°, 90°, 150°, 210°, 270°, 330°)`
+---
 
-#### 2. Inverse Kinematik (Plattform-Pose $\rightarrow$ 6 Servowinkel):
-Gegeben sei eine Pose $T = [x, y, z]^T$ und die Euler-Winkel Roll $\phi$, Pitch $\theta$, Yaw $\psi$.
-1. **Rotationsmatrix:**
-   $$R = R_z(\psi) \cdot R_x(\theta) \cdot R_y(\phi)$$
-2. **Plattform-Gelenkpunkte im Basiskoordinatensystem:**
-   $$P_i = T + R \cdot p_i \quad (i = 0 \dots 5)$$
-3. **Koppelstangen-Vektor:**
-   $$D_i = P_i - B_i$$
-   wobei $B_i$ die Drehachse des $i$-ten Servos auf der Basis ist.
-4. **Analytische Schnittpunkt-Gleichung für den Kurbelwinkel $\alpha_i$:**
-   $$\|P_i - A_i(\alpha_i)\|^2 = d^2$$
-   Dies führt auf die trigonometrische Standardform:
-   $$r \cdot \sin(\alpha_i + \gamma) = \Delta L^2$$
-   die mit $\arctan2$ exakt und stabil gelöst wird ([`_computeSingleServoAngle()`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/kinematics.py#L201-L235)).
+### C) 10-Zustands-Automat (`SystemState` in [`src/main.cpp`](../src/main.cpp))
 
-#### 3. Motion-Cueing Algorithmus ([`convertTelemetryToPose()`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/kinematics.py#L67-L118)):
-* **Bremsvorgang ($g_{\text{long}} < 0$):**
-  $$\text{Pitch} = -g_{\text{long}} \cdot \text{brakePitchDegPerG}$$
-  $$\text{Surge} = -g_{\text{long}} \cdot \text{longitudinalSurgeCmG}$$
-  $$\text{Heave} = g_{\text{long}} \cdot \text{brakeDiveHeaveCmPerG}$$
-* **Kurvenfahrt ($g_{\text{lat}} \neq 0$):**
-  $$\text{Roll} = g_{\text{lat}} \cdot \text{cornerRollDegPerG}$$
-  $$\text{Sway} = -g_{\text{lat}} \cdot \text{lateralSwayCmPerG}$$
-* **Tiefpass-Glättung (Low-Pass Filter):**
-  $$y_t = y_{t-1} + \alpha \cdot (x_t - y_{t-1}) \quad (\alpha = \text{smoothingAlpha})$$
+```text
+  [CSTARTX / Start-Taster]
+             │
+             ▼
+     STATE_GOTO_HOME ──► STATE_WAIT_FOR_HOME (alle 6 Induktivsensoren erreicht)
+                                 │
+                                 ▼
+     STATE_GOTO_NORMAL ──► STATE_GOING_NORMAL ──► STATE_RUNNING (akzeptiert A...-Frames)
+                                                       │
+             ┌─────────────────────────────────────────┘
+             ▼ [CSTOPX / Stop-Taster]
+     STATE_GOTO_BASE ──► STATE_GOING_BASE ──► STATE_AT_BASE (Einstiegsposition)
 
-### B) Bidirektionaler UART-Client: [serial_client.py](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/serial_client.py)
-* Thread-sichere Aussendung mit `threading.Lock()`.
-* Unterstützt **Dry-Run-Modus**: Wenn kein COM-Port angeschlossen ist, stürzt das System nicht ab, sondern simuliert die Datenübertragung.
-* Parst eingehende `STAT:`-Telemetriezeilen in das Objekt [`EspHardwareStatus`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/serial_client.py#L32-L43).
-* Integrierter **CSV-Telemetrie-Logger** ([`startCsvLogging()`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/serial_client.py#L317-L353)): Schreibt Zeitstempel, G-Kräfte, berechnete Posen, gesendete Soll-Winkel und vom ESP32 zurückgemeldete Ist-Winkel in eine CSV-Datei.
+  [E-Stop GPIO 21 (IRAM_ATTR Interrupt)] ──► STATE_ERROR (sofortiger Puls-Stopp)
+```
 
-### C) F1 23 / F1 24 Multi-Packet UDP Telemetrie: [f1_telemetry.py](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/games/f1_telemetry.py)
-* Lauscht im Hintergrund-Thread ([`startBackground()`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/games/f1_telemetry.py)) auf UDP-Port `4123` (`DEFAULT_F1_UDP_PORT`) und spiegelt normalisierte Posen/G-Kräfte zusätzlich per UDP-Mirror auf Port `4124` (`DEFAULT_MIRROR_UDP_PORT`) für den 3D-Visualizer und MATLAB.
-* Gemeinsamer 29-Byte Header (`HEADER_FORMAT = "<HBBBBBQfIIBB"`), unterstützt `packetFormat = 2023` und `2024`:
-  * **Packet 0 (`Motion`):** `gLat`, `gLong`, `gVert`, `yaw`, `pitch`, `roll` und berechnete `yawRate` ($\Delta\text{Yaw}/\Delta t$ inkl. $\pm\pi$-Korrektur) $\rightarrow$ treibt `StewartKinematics` an, sobald `motionStreamingEnabled == True`.
-  * **Packet 1 (`Session`):** `trackId` (aufgelöst über [`F1_TRACK_ID_MAP`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/games/f1_telemetry.py#L22-L47)), `sessionType` und `gamePaused`.
-  * **Packet 2 (`LapData`):** `currentLapNum`, `lastLapTimeMs`, `currentLapTimeMs`, Sektorzeiten (`sector1Ms`..`sector3Ms`), persönliche Bestsektoren (`bestSector1Ms`..`bestSector3Ms`), Live-Delta (`deltaToBestMs`), Track-Limit-Flag (`currentLapInvalid`) und `resultStatus` (DNF/Unfall-Erkennung bei Status `4, 5, 7`).
-  * **Packet 3 (`Event / BUTN`):** `buttonBitmask` zur Lenkradtasten-Erkennung per UDP.
-  * **Packet 6 (`CarTelemetry`):** `speedKmh`, `throttle`, `brake`, `gear`, `engineRpm`, `drsActive`, `revLightsPercent`, `revLightsBitmask` für das 5-Zonen F1 Broadcast HUD.
-  * **Packet 7 (`CarStatus`):** `drsAllowed`, ERS-Speicherstand (`ersPercent` 0–100%).
-* Für Home-Tests ohne echtes Spiel generiert [`F1MockUdpSender`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/games/f1_mock_sender.py) einen realistischen 60-Hz-Stream aus Packet `0, 1, 2, 6, 7`.
+* **`sendStatusTelemetry()`** sendet alle `250 ms` sowie bei jedem Zustandswechsel blockierungsfrei (prüft `Serial.availableForWrite() >= 80`), sodass die serielle Ausgabe niemals die Motor-Timing-Schleife ausbremst.
 
-### D) Profil- & Einstellungs-Manager: [profile_manager.py](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/profile_manager.py)
-* Verwaltet die persistente JSON-Konfiguration in [simulator_config.json](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/simulator_config.json).
-* Änderungen in der GUI aktualisieren die Instanzen von [`HardwareConfig`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/config.py#L55-L103) und [`MotionTuningConfig`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/config.py#L106-L195) in-place. Laufende Telemetrie-Threads greifen unmittelbar auf die neuen Werte zu.
+---
 
-### E) Desktop Control Hub & 6DoF Motion Studio: [control_hub.py](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/gui/control_hub.py) & [app_window.py](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/gui/app_window.py)
-* [`main_controller.py`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/main_controller.py) aktiviert beim Prozessstart Windows Per-Monitor-DPI-Awareness v2 (`enablePerMonitorDpiAwareness()` mit `SetProcessDpiAwareness(2)`), sodass Vollbild-Overlays exakt mit physischen Monitor-Pixeln übereinstimmen.
-* [`HexaDriveControlHubApp`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/gui/control_hub.py) öffnet den 5-Kachel-Launcher inkl. Schnellstart-Leiste, **`🚀 1-KLICK MESSE-START`** (`_runOneClickMesseStart()`), automatischem F1-UDP-Start und Hintergrund-Start des Ngrok-Tunnels (`_autoStartNgrokTunnel()`, hidden `CREATE_NO_WINDOW`) samt Clipboard/Toast-Feedback (`_flashHubFeedback()`).
-* [`SimulatorControlCenterApp`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/gui/app_window.py) läuft als entkoppeltes 4-Tab-SimTools-Fenster über Kachel 1 mit 20-Hz-Pollloop (`_scheduleUiUpdate()`).
+### D) ASCII-UART-Protokoll ([`SerialProtocol.h`](../include/SerialProtocol.h) / [`SerialProtocol.cpp`](../src/SerialProtocol.cpp))
 
-### F) Session-Automation, Vollbild-Overlay, Scan-Code-Makros & Web-Backend
-* **Automatisierte State-Machine ([session_engine.py](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/session_engine.py)):**
-  * [`AutomatedSessionEngine`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/session_engine.py) steuert den End-to-End-Ablauf über [`SessionPhase`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/session_engine.py):
-    `IDLE` $\rightarrow$ `WELCOME_PREP` (Screen 1, kein Zeitdruck, Plattform geparkt) $\rightarrow$ `HOMING_WAIT` (Screen 2 Einweisung + `CSTARTX` Homing) $\rightarrow$ `RACING` (5-Zonen HUD + F1 `ENTER`-Start + Out-Lap-/Invalid-/DNF-Überwachung) $\rightarrow$ `SESSION_END` (`ESC`-Pause + `CSTOPX` Soft-Park + `15 s` Ergebnis-Screen) $\rightarrow$ automatischer Rücksprung in `WELCOME_PREP` für den nächsten Fahrer (über `setAutoCycle()` / `POST /api/admin/session/auto-cycle` pausierbar).
-  * Physischer E-Stop (`eStopActive == True` oder `stateId == 9`) und digitaler Not-Stopp schalten unmittelbar in `EMERGENCY_STOP`.
-* **Vollbild Swiss-Motorsport Overlay ([ingame_overlay.py](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/gui/ingame_overlay.py)):**
-  * [`InGameMiniOverlay`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/gui/ingame_overlay.py) ermittelt per `MonitorFromPoint` / `GetMonitorInfoW` (`getPrimaryMonitorBounds()`) exakt die physischen Koordinaten des Hauptmonitors.
-  * In `WELCOME_PREP`, `HOMING_WAIT`, `SESSION_END` und `EMERGENCY_STOP` läuft ein interaktiver, deckender Vollbild-Screen (inkl. Direkt-Klicks, Tastatur `1–4`/`◀ ▶`/`ENTER` und DirectInput-Lenkradtasten via [`WindowsJoystickReader`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/input_macros.py)).
-  * In `RACING` und `IDLE` setzt `_setClickThroughMode(True)` Chroma-Key `#010203` sowie die Win32-Flags `WS_EX_LAYERED | WS_EX_TRANSPARENT`, sodass Mausklicks transparent an *F1 24* durchgehen und das **5-Zonen F1 Broadcast HUD** (Halo-Bar, Bestzeit, 6DoF/UDP-Status, Sektor-Splits + G-Force-Radar + DRS, 15-LED Shift-Bar + Gang/Speed/Pedale/ERS) ohne Fokusverlust schwebt.
-* **Scan-Code-Makros ([input_macros.py](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/input_macros.py)) & Wheelbase ([wheelbase.py](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/wheelbase.py)):**
-  * [`GameMacroExecutor`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/input_macros.py) sendet DirectX-Hardware-Scan-Codes (`SendInput`). Beim Übergang nach `SESSION_END` drückt `triggerAutoPause()` **`ESC`**, sodass *F1 24* im Pause-Menü bereits auf *„Session neu starten“* steht; beim nächsten Start nach `HOMING_WAIT` genügt in [`GAME_MACRO_PROFILES`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/games/base_game.py) ein einzelnes **`ENTER`**.
-  * [`WheelbaseManager`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/wheelbase.py) ordnet jedem Preset das passende Force-Feedback-Level zu (`40%`, `70%`, `100%`).
-* **FastAPI & WebSocket Backend ([server.py](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/web/server.py)):**
-  * [`HexaDriveWebServer`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/web/server.py) persistiert Queue, Settings und Rundenzeiten in SQLite WAL (`QueueDatabaseManager`), verteilt Live-Updates per [`ws_hub.py`](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/controller/web/ws_hub.py) an `/tv`, `/checkin`, `/ticket/<token>` und das Admin Control Center (`/`) und bietet Live-Slider-APIs (`/api/admin/motion/live`, `/api/admin/motion/save-preset`) sowie den Auto-Zyklus-Schalter (`/api/admin/session/auto-cycle`).
+Alle Befehle laufen über **115200 Baud** und enden mit `X` oder `\n` (Ringpuffer in `pollIncoming()`):
+
+| Richtung | Telegramm | Beispiel | Bedeutung |
+| :--- | :--- | :--- | :--- |
+| **PC → ESP32** | `A<w0>,<w1>,<w2>,<w3>,<w4>,<w5>X` | `A0.1000,0.1250,0.0890,0.1100,0.0950,0.1050X` | 6 Sollwinkel in Radiant (`STATE_RUNNING`). |
+| **PC → ESP32** | `S<runUs>,<transUs>,<homeUs>X` | `S2800,3000,3250X` | Live-Schrittintervalle in Mikrosekunden (kleiner = schneller). |
+| **PC → ESP32** | `P<normRad>,<baseRad>X` | `P0.1000,-0.8500X` | Normal- und untere Einstiegsposition in Radiant. |
+| **PC → ESP32** | `CSTARTX` | `CSTARTX` | Startet Referenzfahrt (`Homing → Normal → Running`). |
+| **PC → ESP32** | `CSTOPX` | `CSTOPX` | Fährt Plattform geordnet in die Einstiegsposition (`Base`). |
+| **PC → ESP32** | `CSTATX` | `CSTATX` | Fordert sofortiges `STAT:`-Telegramm an. |
+| **ESP32 → PC** | `STAT:<id>,<homed>,<estop>,<sens>,<m0>..<m5>` | `STAT:4,1,0,0,0.100,0.100,...` | Zyklischer Hardware-Status (`stateId`, Homed, E-Stop, Sensormaske, 6 Istwinkel). |
+
+---
+
+## 3. Python High-Level Control Layer (`controller/`)
+
+### A) Geometrie, Kinematik & Motion-Cueing ([`controller/kinematics.py`](../controller/kinematics.py), [`controller/config.py`](../controller/config.py))
+
+* **Geometrie-Konstanten:** Ruhedistanz $z_0 = 70{,}0\text{ cm}$, Kurbelarm $a = 37{,}5\text{ cm}$, Koppelstange $d = 72{,}0\text{ cm}$, Kurbelwinkel $\beta = (30^\circ, 90^\circ, 150^\circ, 210^\circ, 270^\circ, 330^\circ)$.
+* **Analytische Inverse Kinematik (`calculateServoAnglesRad(pose)`):**
+  1. Rotationsmatrix $R = R_z(\psi) \cdot R_x(\theta) \cdot R_y(\phi)$ aus Roll $\phi$, Pitch $\theta$, Yaw $\psi$.
+  2. Obere Gelenkpunkte im Basissystem: $P_i = T + R \cdot p_i$ ($i = 0 \dots 5$).
+  3. Analytische Schnittpunktgleichung $\|P_i - A_i(\alpha_i)\|^2 = d^2$ per $\arctan2$ in `_computeSingleServoAngle()`.
+* **Motion-Cueing (`convertTelemetryToPose()`):**
+  * Übersetzt Längs-G ($g_{\text{long}}$), Quer-G ($g_{\text{lat}}$), Vertikal-G ($g_{\text{vert}}$) und Gierrate ($\dot{\psi}$) in sichere Plattform-Posen (**Tilt-Coordination** für anhaltende Brems-/Kurvenkräfte + Tiefpass-Glättung $y_t = y_{t-1} + \alpha(x_t - y_{t-1})$ mit `smoothingAlpha`).
+  * Workspace-Limits: Surge/Sway $\pm 9{,}0\text{ cm}$, Heave $\pm 8{,}0\text{ cm}$, Roll/Pitch/Yaw $\pm 22{,}0^\circ$.
+
+### B) Bidirektionaler UART-Client ([`controller/serial_client.py`](../controller/serial_client.py))
+
+* Thread-sicheres Senden über `threading.Lock()`.
+* **Dry-Run-Modus (`allowDryRun=True`):** Ermöglicht vollständigen Betrieb von GUI, Web-Server und Tests ohne angeschlossenen ESP32.
+* Parst `STAT:`-Antworten in `EspHardwareStatus` (`stateId`, `stateName`, `isHomed`, `eStopActive`, `sensorMask`, `actualAnglesRad`).
+* **CSV-Telemetrie-Logger:** Protokolliert Zeitstempel, G-Kräfte, Posen, Sollwinkel und Istwinkel.
+
+### C) F1 23 / F1 24 Multi-Packet UDP Telemetrie ([`controller/games/f1_telemetry.py`](../controller/games/f1_telemetry.py))
+
+Lauscht im Hintergrund-Thread auf UDP-Port **`4123`** (`DEFAULT_F1_UDP_PORT`) und spiegelt normalisierte Posen/G-Kräfte auf Port **`4124`** (`DEFAULT_MIRROR_UDP_PORT` für 3D-Visualizer und MATLAB). Unterstützt den gemeinsamen 29-Byte-Header (`HEADER_FORMAT = "<HBBBBBQfIIBB"`) für `packetFormat = 2023` und `2024`:
+
+* **Packet `0` (`Motion`):** Extrahiert `gLat`, `gLong`, `gVert`, `yaw`, `pitch`, `roll` und berechnet `yawRate` ($\pm\pi$-korrigiert). Sendet Winkel an den ESP32, sobald `motionStreamingEnabled == True`.
+* **Packet `1` (`Session`):** Extrahiert `trackId` (aufgelöst über `F1_TRACK_ID_MAP`), `trackLengthMeters`, `sessionType` und `gamePaused`. Löscht die Strecken-Referenzkarte `_bestLapDistMap` automatisch bei Streckenwechsel.
+* **Packet `2` (`LapData`):**
+  * Filtert klebrige Vor-Reset-Rundenzeiten (`_staleLastLapMs`) nach Session-Restarts.
+  * Speichert 10m-Distanz-Buckets (`_currentLapDistMap` $\rightarrow$ `_bestLapDistMap`) und aktualisiert Sektor-Splits (`S1`, `S2`, `S3`) nur bei echten Zustandsänderungen (`s1Ms != prevS1` / `s2Ms != prevS2`).
+  * **3-stufiges Live-Delta (`_computeLiveDeltaLocked(refLapMs)`):**
+    1. *Tier 1:* Exakter 10m-Distanz-Bucket-Vergleich skaliert auf `refLapMs` (Session-Best oder Tagesrekord).
+    2. *Tier 2:* Sektor-Split- oder Vorrunden-Delta (`_deltaToBestMs`).
+    3. *Tier 3:* Validierter Runde-1-Live-Pace-Vergleich (nur bei realistischem Rundenfortschritt $22 \le v_{\text{avg}} \le 95\text{ m/s}$, sodass Out-Lap-Anomalien niemals falsche Zahlen erzeugen).
+* **Packet `3` (`Event / BUTN`):** Meldet DirectInput-/UDP-Button-Bitmasken an registrierte Callbacks.
+* **Packet `6` (`CarTelemetry`) & Packet `7` (`CarStatus`):** Liefert `speedKmh`, `throttle`, `brake`, `gear`, `engineRpm`, `revLightsPercent`, `drsActive`, `drsAllowed` und `ersPercent`.
+* **`F1MockUdpSender` ([`f1_mock_sender.py`](../controller/games/f1_mock_sender.py)):** Erzeugt auf Wunsch einen kompletten 60-Hz-Stream aus Packet `0, 1, 2, 6, 7` für Home-Tests ohne *F1 24*.
+
+### D) Automatisierte Session-Engine & Freizeit-Modus ([`controller/session_engine.py`](../controller/session_engine.py))
+
+Die `AutomatedSessionEngine` läuft mit `20 Hz` (`tickOnce`) und verwaltet alle 6 Zustände (`SessionPhase`):
+
+1. **`IDLE`:**
+   * **Freizeit-Modus (`enterFreePlayMode()`, `operatingMode = "FREE_PLAY"`):** Deaktiviert Queue-Auto-Zyklus, aktiviert `motionStreamingEnabled = True`, startet F1-UDP-Listener und sendet `CSTARTX` an den ESP32 – direktes Fahren wie in SimTools ohne Overlay oder Wartezeit.
+   * **Messe-Modus (`enableAutoStartFromIdle()`, `operatingMode = "MESSE"`):** Lädt sofort den nächsten Gast aus der Queue in `WELCOME_PREP` (bzw. wartet automatisch auf den ersten QR-Check-in).
+2. **`WELCOME_PREP` (Screen 1):** Plattform bleibt sicher in Parkposition (`motionStreamingEnabled = False`). Gast wählt per Schaltwippen, Tastatur oder Maus eines der Profile (`Sanft / Besucher`, `Standard`, `Intensiv / Racer`, `Ferner Modus`).
+3. **`HOMING_WAIT` (Screen 2):** Zeigt Sicherheitseinweisung + Not-Stopp-Hinweis, während `CSTARTX` den ESP32 parallel referenziert. Sobald `stateId == 5` (oder Timeout + Bestätigung), erfolgt der Übergang in `RACING`.
+4. **`RACING` (Fahren + 5-Zonen HUD):**
+   * Schaltet Overlay auf Click-Through (`WS_EX_TRANSPARENT`), fokussiert *F1 24* (`focusGameWindow` + `sendMouseLeftClick` + `ENTER`), aktiviert `motionStreamingEnabled = True` und ruft danach `resetSessionCounters()`.
+   * Unterscheidet Out-Lap vs. gezeitete Runden (über `countOutLap`, `finishedLapNum > _initialLapNum` sowie `droveFullLapFromStart`), erkennt Track-Limits (`_prevLapInvalid`) und Terminal-DNF (`resultStatus` `4, 5, 7`).
+5. **`SESSION_END` (`15 s` Ergebnis-Screen):** Sendet einmalig `ESC` (Pause exakt auf *„Session neu starten“*), neutralisiert und senkt die Plattform per `CSTOPX`, speichert die Bestzeit in SQLite und schaltet nach `15 s` bei aktivem `autoCycleEnabled` automatisch zum nächsten Fahrer.
+6. **`EMERGENCY_STOP`:** Sofortiges Stoppen aller Bewegungen, Game-Pause und roter Alarm-Screen bei physischem E-Stop (`GPIO 21` / `stateId == 9`) oder digitalem Not-Stopp.
+
+### E) Win32 Per-Pixel-Alpha Overlay ([`controller/gui/ingame_overlay.py`](../controller/gui/ingame_overlay.py))
+
+* **`_Win32LayeredSurface` (`UpdateLayeredWindow` / `ULW_ALPHA`):** Rendert echte 32-Bit-RGBA-Bilder (Pillow) pixelgenau mit weichem Alpha-Blending und Neon-Glows über *F1 24* – ohne hässliche Chroma-Key-Treppenkanten.
+* **`WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`:** Im Fahrbetrieb (`RACING` / `IDLE`) gehen alle Mausklicks und Tastatureingaben verlustfrei direkt an *F1 24*.
+* **Template-Caching (`_hudTemplateCache`, `_welcomePlateCache`):** Statische Pod-Rahmen und Hintergrundplatten werden gecacht; pro Frame werden nur dynamische Zahlen, Balken und Glows aktualisiert (`60 Hz` ohne UI-Lag).
+* **5-Zonen F1 Broadcast HUD:**
+  1. *Oben Links:* `BEST` & Tages-/Strecken-`RECORD` in abgerundeter dunkler Graphit-Kapsel `(18, 22, 29, 242)`.
+  2. *Oben Mitte:* Halo-Leiste mit rotem Top-Rim-Glow, Fahrername + Preset-Tag (`STD`/`PRO`/`SOFT`/`MAX`), Rundenanzeige (`OUT` bzw. `1/3`), 3-stufiges Live-Delta samt Balken, laufende Rundenzeit (rot + `INVALID` bei Vergehen) und Session-Countdown.
+  3. *Oben Rechts:* `HEXADRIVE 6DoF | <Gain>%` mit leuchtend grünem Status-Punkt.
+  4. *Mitte Links (mit 3D-Cockpit-Neigung):* `SECTOR SPLITS` (`S1` Neon-Grün, `S2` Neon-Cyan, `S3` Neon-Magenta), `DRS`-Indikator und Live-`G-FORCE`-Radar.
+  5. *Unten Rechts (langgestrecktes Cluster mit 3D-Cockpit-Neigung):* **20 Neon-RPM-Shift-LEDs** (mit `engineRpm`-Fallback), großer Gang + `KM/H`, schmale kontraststarke vertikale `THR`- (Neon-Grün) & `BRK`-Balken (Neon-Rot) sowie `ERS`-Balken.
+
+### F) Lenkrad, Force Feedback & Makros ([`controller/input_macros.py`](../controller/input_macros.py), [`controller/wheelbase.py`](../controller/wheelbase.py))
+
+* **`WindowsJoystickReader` (`winmm.joyGetPosEx` über IDs `0..7`):**
+  * Unterstützt nativ **MOZA ES Schaltwippen** (`Button 13` = Bit `12` → `prev`, `Button 14` = Bit `13` → `next`) sowie Standard-Controller-Bits (`0, 4` / `1, 5`), erweiterte Bestätigungstasten (`2, 3, 6, 7, 18..24, 30, 31`) und D-Pad-POV (`27000` / `9000`).
+* **`GameMacroExecutor`:**
+  * `focusGameWindow("F1 24")` nutzt `AttachThreadInput` + `SetForegroundWindow`, um den Fokus trotz Hintergrund-Thread zuverlässig ins Spiel zu holen.
+  * `sendMouseLeftClick()` klickt in die Monitor-Mitte; `sendScanCode()` sendet echte DirectX-Hardware-Scan-Codes (`ESC`, `ENTER`).
+* **`MozaWheelbaseAdapter` (`controller/wheelbase.py`):**
+  * Setzt per Windows **`dinput8.dll`** (`IDirectInput8W::EnumDevices` $\rightarrow$ `SetProperty(DIPROP_FFGAIN=7, gain*100)`) die Hardware-Force-Feedback-Stärke direkt auf angeschlossenen DirectInput-Wheelbases (z. B. MOZA R9) – auch während *MOZA Pit House* läuft.
+
+### G) Web-Backend, Datenbank & Stand-TV ([`controller/web/`](../controller/web/))
+
+* **`QueueDatabaseManager` (`database.py`):** Thread-sichere SQLite-Datenbank im `WAL`-Modus (`queue_entries`, `lap_records`, `system_settings`, `auth_audit_log`). Speichert Admin-PINs mit `120.000` Iterationen `PBKDF2-HMAC-SHA256` und schützt Login-Routen mit IP-Rate-Limiting (`429` nach 5 Fehlversuchen in 10 min).
+* **`HexaDriveWebServer` (`server.py`) & `WebSocketHub` (`ws_hub.py`):** FastAPI + Jinja2-Templates (`/`, `/tv`, `/checkin`, `/ticket/<token>`, `/legal/*`) und getrennte öffentliche/Admin-WebSocket-Kanäle (keine DSGVO-Kontaktdaten in öffentlichen Payloads).
+* **`qr_generator.py` & `share_card.py`:** Komplett offlinefähige QR-Code-Generierung (ReportLab + Pillow), Port-4040-Ngrok-Erkennung und `1080×1920` (9:16) Ergebnis-Share-Card-Generator.

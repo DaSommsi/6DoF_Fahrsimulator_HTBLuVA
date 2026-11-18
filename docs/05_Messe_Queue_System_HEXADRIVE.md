@@ -60,7 +60,7 @@ python main_controller.py --no-web
 * **True-Fullscreen über DPI-Awareness & Win32 `GetMonitorInfoW`:** Skaliert automatisch auf die volle Monitor-Auflösung (`1080p`, `1440p`, `4K`).
 * **Screen 1 – Willkommen & Profilwahl (`WELCOME_PREP`):** 3 klare Karten (**SANFT** `40%`, **STANDARD** `70%`, **RACER** `100%`) plus verstecktem **FERNER MODUS** (`115%`, erreichbar durch Rechts-Navigieren über `RACER` hinaus). Bleibt ohne Zeitdruck stehen, während die Plattform geparkt wartet.
 * **Screen 2 – Sicherheits- & Pedal-Einweisung (`HOMING_WAIT`):** Zeigt **RECHTS: GAS**, **MITTE: BREMSE**, **NICHT SCHALTEN / AUTOMATIK** und den roten Not-Stopp-Hinweis (*„Großen roten Not-Stopp-Knopf rechts“*), während `CSTARTX` im Hintergrund die Plattform nullt.
-* **5-Zonen Click-Through Driving HUD (`RACING` / `IDLE`):** Mit Chroma-Key `#010203` und `WS_EX_TRANSPARENT` über *F1 24* ohne Fokusverlust: Top Halo-Bar (Fahrer, Preset, Lap/Out-Lap, Live-Delta, Rundenzeit rot bei Invalid, Countdown), Top-Left (Best Lap & Strecke), Top-Right (6DoF & UDP Hz), Mid-Left (Sektor-Splits `S1–S3`, G-Force-Radar, `DRS`), Bottom-Right (15-LED Shift-Bar, Gang, `KM/H`, `THR`/`BRK`-Balken, `ERS`).
+* **5-Zonen Click-Through Driving HUD (`RACING` / `IDLE`):** Mit Win32 `UpdateLayeredWindow` (`ULW_ALPHA`) und `WS_EX_TRANSPARENT` über *F1 24* ohne Fokusverlust: Top Halo-Bar (Fahrer, Preset, Lap/Out-Lap, 3-stufiges Live-Delta, Rundenzeit rot bei Invalid, Countdown), Top-Left (Best Lap & Record), Top-Right (6DoF-Gain & grüner Status-Punkt), Mid-Left (Neon-Sektor-Splits `S1–S3`, G-Force-Radar, `DRS`), Bottom-Right (20 Neon-RPM-LEDs, Gang, `KM/H`, schmale kontraststarke `THR`/`BRK`-Balken, `ERS`).
 * **Screen 3 – Ergebnis & Auto-Zyklus (`SESSION_END`):** Zeigt `15 s` lang **TAGES-RANG**, **DEINE BESTZEIT** und **MODUS** (nach automatischem `ESC` + `CSTOPX`), bevor automatisch der nächste Fahrer in Screen 1 geladen wird.
 
 ### Admin-Leitstand (`/` → Tab 2) – Live-Betrieb vs. Debugging:
@@ -74,7 +74,7 @@ python main_controller.py --no-web
 
 Externe Besucher-Smartphones ohne Zugriff auf das lokale Messe-WLAN erreichen das Check-in-Portal über einen Ngrok-Tunnel:
 
-1. **Automatischer Start:** Beim Start von `python main_controller.py` (und per `1-KLICK MESSE-START`) prüft der Control Hub Port `4040` und startet bei Bedarf automatisch `ngrok http --domain=flatfoot-riptide-margarine.ngrok-free.dev <webPort>` verdeckt im Hintergrund (`CREATE_NO_WINDOW`).
+1. **Automatischer Start:** Beim Start von `python main_controller.py` (und bei aktiviertem Messe-Modus) prüft der Control Hub Port `4040` und startet bei Bedarf automatisch `ngrok http <webPort>` verdeckt im Hintergrund (`CREATE_NO_WINDOW`). Ist optional `HEXADRIVE_NGROK_DOMAIN` (oder `hardware.ngrokDomain` in `simulator_config.json`) gesetzt, wird automatisch `--domain=<domain>` übergeben.
 2. **Manuelle Kontrolle / Port 4040:** Im **Control Hub** (Kachel 5) oder **Web Control Center → Tab 3** lässt sich jederzeit **„Ngrok automatisch erkennen (Port 4040)“** ausführen oder die `Public Base URL` manuell setzen.
 3. Sowohl der QR-Code am Stand-TV (`/api/qr.png`) als auch alle Tickets und neuen Share-Cards aktualisieren sich sofort live. Die QR-Erzeugung funktioniert komplett offline ohne externe APIs.
 

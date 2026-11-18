@@ -43,11 +43,12 @@ Beim Start passieren automatisch im Hintergrund:
 * Aktivierung der Windows **Per-Monitor DPI Awareness (`SetProcessDpiAwareness(2)`)** für pixelgenaues Vollbild.
 * Start des **FastAPI/WebSocket-Backends** (Standardport `8000`) und der `AutomatedSessionEngine`.
 * Automatischer Start des **F1 24 UDP-Listeners (Port `4123`)**.
-* Automatischer Hintergrundstart des **Ngrok-Tunnels** (`flatfoot-riptide-margarine.ngrok-free.dev`, verdeckt ohne extra Fenster) inkl. Live-Aktualisierung des QR-Codes.
+* Automatischer Hintergrundstart des **Ngrok-Tunnels** (`ngrok http <webPort>`, optional mit gesetztem `HEXADRIVE_NGROK_DOMAIN`, verdeckt ohne extra Fenster) inkl. Live-Aktualisierung des QR-Codes.
 
-### Schritt 3: 1-Klick Messe-Start & Stand-TV aktivieren
-1. Oben rechts in der blauen Schnellstart-Leiste des Control Hubs auf **`🚀 1-KLICK MESSE-START`** klicken:
-   * Prüft/verbindet ESP32 (`COM`), stellt F1 UDP & Ngrok sicher und aktiviert das **Vollbild-Cockpit-Overlay**.
+### Schritt 3: Betriebsmodus wählen (Freizeit vs. Messe-Modus) & Stand-TV
+1. Oben rechts in der blauen Schnellstart-Leiste des Control Hubs befindet sich der Umschalter **`MESSE-MODUS`**:
+   * **`⚪ MESSE-MODUS: AUS (Freizeit · Klick → AN)`:** Schaltet das System in den freien SimTools-Betrieb (`enterFreePlayMode()`): F1-Telemetrie & ESP32 laufen direkt ohne Gäste-Queue oder Vollbild-Overlay.
+   * **`🟢 MESSE-MODUS: AN (Klick → Freizeit)`:** Verbindet ESP32 (`COM`), stellt F1 UDP & Ngrok sicher, aktiviert das **Vollbild-Cockpit-Overlay**, schaltet Auto-Zyklus an und lädt den ersten wartenden Gast.
 2. In **Kachel 3** auf **„Stand-TV Vollbild öffnen (/tv)“** klicken, das Browser-Fenster auf den **2. Monitor** ziehen und mit **`F11`** auf Vollbild stellen.
 3. Optional in **Kachel 1** auf **„6DoF Motion & Tuning öffnen“** klicken, falls das klassische 4-Tab-SimTools-Fenster separat gebraucht wird.
 
@@ -68,10 +69,10 @@ Sobald sich der erste Gast per QR-Code eingecheckt hat, lädt der Operator ihn i
    * Sobald Plattform bereit (`stateId == 5`) und Einweisung abgeschlossen sind, schaltet das Overlay auf **Click-Through-Transparenz (`WS_EX_TRANSPARENT`)** um und sendet genau ein **`ENTER`** an *F1 24* (da *F1 24* bereits pausiert auf *„Session neu starten“* steht).
    * Auf dem Schirm schwebt das **5-Zonen F1 Broadcast HUD**:
      * *Oben Mitte (Halo-Bar):* Fahrername & Modus, `OUT-LAP` / `LAP X/Y`, Live-Delta, aktuelle Rundenzeit (**rot + INVALID LAP** bei Track-Limits) und Restzeit.
-     * *Oben Links:* `BEST LAP` & aktive Strecke.
-     * *Oben Rechts:* `HEXADRIVE 6DoF` Gain & Live-UDP-Rate (`Hz`).
-     * *Mitte Links:* `SECTOR SPLITS (S1–S3)`, live **G-Force-Radar** und `DRS`-Status.
-     * *Unten Rechts:* **15-LED Shift-Bar**, Gang, `KM/H`, vertikale **BRK / THR**-Balken und `ERS`-Stand.
+     * *Oben Links:* `BEST` & Tages-/Strecken-`RECORD`.
+     * *Oben Rechts:* `HEXADRIVE 6DoF | <Gain>%` & grüne Status-LED.
+     * *Mitte Links:* Neon-`SECTOR SPLITS (S1–S3)`, live **G-Force-Radar** und `DRS`-Status.
+     * *Unten Rechts:* **20 Neon-RPM-LEDs**, Gang, `KM/H`, schmale kontraststarke vertikale **THR / BRK**-Balken und `ERS`-Stand.
    * *Fairness & Schutz:* Out-Lap zählt standardmäßig nicht als gezeitete Runde (`countOutLap = False`); ein Terminal-Crash/DNF (`resultStatus` `4, 5, 7`) oder Slot-/Rundenlimit beendet die Session geordnet.
 4. **Phase 4 — Fahrtende & 15s Ergebnis-Screen (`SESSION_END`):**
    * Nach der letzten Runde (inkl. optional `20 s` Nachlaufzeit für eine laufende fliegende Runde) drückt HEXADRIVE automatisch **`ESC`** (*F1 24* pausiert sofort wieder exakt auf *„Session neu starten“*) und senkt die Plattform per **`CSTOPX`** sanft in die Parkposition ab.
@@ -105,7 +106,7 @@ Im Web Control Center (**Tab 2: Admin-Leitstand**) sind Live-Messebetrieb und Te
 ## 5. Zugriff von Tablet / Handy, Home-Test & Tagesabschluss
 
 ### Zugriff vom Tablet/Smartphone (Admin)
-* **Über Ngrok:** `https://flatfoot-riptide-margarine.ngrok-free.dev/` *(ohne `/checkin`!)* → Tab **„2. Admin-Leitstand“** → **Admin-PIN eingeben** (Standard: **`2026`**).
+* **Über Ngrok:** Die im Control Hub (Kachel 5) angezeigte Ngrok-Basis-URL `https://<deine-ngrok-url>/` *(ohne `/checkin`!)* → Tab **„2. Admin-Leitstand“** → **Admin-PIN eingeben** (Standard: **`2026`**).
 * **Im lokalen WLAN:** `http://<PC-IP>:8000/` (bzw. gewählter `--web-port`) → PIN eingeben.
 * Nach **5 falschen PIN-Versuchen** innerhalb von 10 Minuten sperrt das System die anfragende IP für **15 Minuten** (`429`).
 

@@ -1,6 +1,6 @@
 # 03 — Benutzeranleitung für die Simulator-Steuerung (GUI)
 
-Diese Anleitung führt Schritt für Schritt durch die Bedienung des Fahrsimulators und der dazugehörigen PC-Steuerzentrale ([main_controller.py](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/main_controller.py)).
+Diese Anleitung führt Schritt für Schritt durch die Bedienung des Fahrsimulators und der dazugehörigen PC-Steuerzentrale ([main_controller.py](../main_controller.py)).
 
 ---
 
@@ -74,7 +74,7 @@ Dieses Tab ist die primäre Arbeitsansicht für den Fahrbetrieb.
 
 ## 4. Tab 2: Spiel-Tuning & Profile
 
-Hier kann das Fahrgefühl bis ins kleinste Detail angepasst werden. **Jede Änderung wird sofort live wirksam und in der Datei [simulator_config.json](file:///D:/Schule/Projekte/6DoF_Fahrsimulator_HTBLuVA/simulator_config.json) gespeichert.**
+Hier kann das Fahrgefühl bis ins kleinste Detail angepasst werden. **Jede Änderung wird sofort live wirksam und in der Datei [simulator_config.json](../simulator_config.json) gespeichert.**
 
 ### Wichtige Regler & ihre Bedeutung:
 * **Master-Intensität (0.0 bis 2.0):**
