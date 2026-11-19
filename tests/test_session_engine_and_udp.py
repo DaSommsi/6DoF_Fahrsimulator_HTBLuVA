@@ -965,7 +965,9 @@ def test_headlessMotionStudioAndControlHubOperations(tmp_path, monkeypatch):
 
 
 def test_desktopAppWebEndpointsAndWebsocket(tmp_path, monkeypatch):
-    """Tests /app HTML, static CSS/JS, /api/app/state, /api/app/action, /api/app/config.json, and WS /ws/app."""
+    """Tests /app token & JSON hydration, CSS/JS, every button action in /api/app/action, QR/CSV, and WS /ws/app."""
+    import json
+    import re
     from pathlib import Path
     from fastapi.testclient import TestClient
 
@@ -991,28 +993,47 @@ def test_desktopAppWebEndpointsAndWebsocket(tmp_path, monkeypatch):
                 "simSubManual",
                 "simSubDebug",
                 "messeSubSession",
+                "messeQrImg",
                 "dbSubQueue",
+                "recentHistoryTableBody",
                 "setSubAppearance",
+                "initialAppState",
             ):
                 assert marker in pageRes.text
             assert 'id="settings-dock"' not in pageRes.text
 
+            tokenMatch = re.search(r'data-admin-token="([^"]*)"', pageRes.text)
+            assert tokenMatch is not None
+            extractedToken = tokenMatch.group(1).strip()
+            assert extractedToken != "", "data-admin-token rendered empty in desktop_app.html"
+
+            initMatch = re.search(
+                r'<script id="initialAppState" type="application/json">(.*?)</script>',
+                pageRes.text,
+                re.DOTALL,
+            )
+            assert initMatch is not None
+            initialState = json.loads(initMatch.group(1))
+            assert "Standard" in initialState["studio"]["presetNames"]
+            assert "Intensiv / Racer" in initialState["studio"]["presetNames"]
+            assert initialState["settings"]["activeTrack"]
+            assert "recentHistory" in initialState
+
             cssRes = testClient.get("/static/desktop_app.css")
             jsRes  = testClient.get("/static/desktop_app.js")
             assert cssRes.status_code == 200
-            for cssMarker in ("--color-brand", "Outfit", "JetBrains Mono", "theme-nordic-ice", "theme-light-auto"):
+            for cssMarker in ("--color-brand", "Outfit", "JetBrains Mono", "theme-nordic-ice", "theme-light-auto", "qr-preview-box"):
                 assert cssMarker in cssRes.text
+            assert "filter: drop-shadow" not in cssRes.text
             assert jsRes.status_code == 200 and "/ws/app" in jsRes.text and "switchSubTab" in jsRes.text
 
-            loginRes = testClient.post("/api/admin/login", json={"pin": "2026"})
-            assert loginRes.status_code == 200
-            token   = loginRes.json()["token"]
-            headers = {"Authorization": f"Bearer {token}"}
+            headers = {"Authorization": f"Bearer {extractedToken}"}
 
             stateRes = testClient.get("/api/app/state", headers=headers)
             assert stateRes.status_code == 200
             stateData = stateRes.json()
             assert "studio" in stateData
+            assert "settings" in stateData
             assert "messeMode" in stateData
             assert "session" in stateData
 
@@ -1020,6 +1041,8 @@ def test_desktopAppWebEndpointsAndWebsocket(tmp_path, monkeypatch):
                 ("toggle_messe_mode", {"enabled": False}),
                 ("toggle_messe_mode", {"enabled": True}),
                 ("toggle_f1_udp", {"enabled": False}),
+                ("configure_mock_f1", {"forceInvalid": True, "forceDnf": False}),
+                ("test_restart_macro", {}),
                 ("select_preset", {"presetName": "Standard"}),
                 ("update_tuning", {"key": "masterIntensity", "value": 1.4}),
                 ("toggle_invert", {"key": "pitchDirection", "inverted": True}),
@@ -1032,7 +1055,20 @@ def test_desktopAppWebEndpointsAndWebsocket(tmp_path, monkeypatch):
                 ("set_single_motor", {"motorIdx": 0, "angleRad": 0.2}),
                 ("reset_single_motors", {}),
                 ("update_esp_hardware", {"runningIntervalUs": 1800, "f1UdpPort": 20778}),
-                ("update_hud_settings", {"checkinEnabled": True, "operatingMode": "MESSE", "leaderboardScope": "today"}),
+                (
+                    "update_hud_settings",
+                    {
+                        "checkinEnabled": True,
+                        "operatingMode": "MESSE",
+                        "leaderboardScope": "today",
+                        "changeoverSec": 45,
+                        "countOutLap": True,
+                        "allowInvalidLapsInLeaderboard": False,
+                        "autoEspStopOnComplete": True,
+                        "overlayCountdownSec": 8,
+                        "endScreenDurationSec": 12,
+                    },
+                ),
             ]
             for actionName, payload in actionSequence:
                 actRes = testClient.post(
@@ -1043,9 +1079,14 @@ def test_desktopAppWebEndpointsAndWebsocket(tmp_path, monkeypatch):
                 assert actRes.status_code == 200, f"{actionName} failed: {actRes.text}"
                 assert actRes.json()["status"] == "ok"
 
+            assert stateData["settings"]["autoEspStopOnComplete"] is not None
+            updatedSettings = actRes.json()["state"]["settings"]
+            assert updatedSettings["changeoverSec"] == 45
+            assert actRes.json()["state"]["mockF1ForceInvalid"] is True
+
             addReg = testClient.post(
                 "/api/app/action",
-                json={"action": "queue_add_driver", "payload": {"nickname": "MaxTester", "experiencePreset": "Sport", "isVip": False}},
+                json={"action": "queue_add_driver", "payload": {"nickname": "MaxTester", "experiencePreset": "Intensiv / Racer", "isVip": False}},
                 headers=headers,
             )
             addVip = testClient.post(
@@ -1057,14 +1098,26 @@ def test_desktopAppWebEndpointsAndWebsocket(tmp_path, monkeypatch):
             vipQueue = addVip.json()["state"]["public"]["waitingQueue"]
             assert vipQueue[0]["nickname"] == "VipDriver"
             vipId = vipQueue[0]["id"]
+            regId = vipQueue[1]["id"]
 
-            for rowAction in ("queue_call_id", "queue_requeue_id", "queue_noshow_id"):
+            for rowAction, rowPayload in (
+                ("queue_move_id", {"entryId": vipId, "direction": "down"}),
+                ("queue_move_id", {"entryId": vipId, "direction": "up"}),
+                ("queue_update_preset", {"entryId": vipId, "presetName": "Intensiv / Racer"}),
+                ("queue_call_id", {"entryId": vipId}),
+                ("queue_requeue_id", {"entryId": vipId}),
+                ("queue_start_id", {"entryId": vipId}),
+                ("queue_complete_id", {"entryId": vipId}),
+                ("queue_noshow_id", {"entryId": regId}),
+            ):
                 rowRes = testClient.post(
                     "/api/app/action",
-                    json={"action": rowAction, "payload": {"entryId": vipId}},
+                    json={"action": rowAction, "payload": rowPayload},
                     headers=headers,
                 )
                 assert rowRes.status_code == 200, f"{rowAction} failed: {rowRes.text}"
+
+            assert len(rowRes.json()["state"]["recentHistory"]) >= 1
 
             for maintAction in ("queue_gdpr_anonymize", "queue_reset_daily"):
                 maintRes = testClient.post(
@@ -1073,6 +1126,12 @@ def test_desktopAppWebEndpointsAndWebsocket(tmp_path, monkeypatch):
                     headers=headers,
                 )
                 assert maintRes.status_code == 200, f"{maintAction} failed: {maintRes.text}"
+
+            qrRes = testClient.get("/api/qr.png")
+            assert qrRes.status_code == 200 and qrRes.headers["content-type"] == "image/png"
+
+            csvExportRes = testClient.get("/api/admin/export.csv", headers=headers)
+            assert csvExportRes.status_code == 200 and "VipDriver" in csvExportRes.text
 
             csvStartRes = testClient.post(
                 "/api/app/action",
@@ -1102,7 +1161,7 @@ def test_desktopAppWebEndpointsAndWebsocket(tmp_path, monkeypatch):
             assert cfgImport.status_code == 200
             assert cfgImport.json()["state"]["studio"]["hardware"]["runningIntervalUs"] == 1850
 
-            with testClient.websocket_connect(f"/ws/app?admin_token={token}") as ws:
+            with testClient.websocket_connect(f"/ws/app?admin_token={extractedToken}") as ws:
                 firstMsg = ws.receive_json()
                 assert firstMsg["type"] == "app_state"
                 assert "studio" in firstMsg["data"]
