@@ -843,3 +843,221 @@ def test_macroFocusRecoveryAndWindowTitleMatching():
     clickIdx = macro.executedMacros.index("MOUSE:LEFT_CLICK")
     enterIdx = macro.executedMacros.index("KEY:ENTER")
     assert focusIdx < clickIdx < enterIdx
+
+
+def _setupHeadlessHubForTest(tmpPath, monkeypatch):
+    """Creates an isolated HexaDriveControlHubApp wired to HexaDriveWebServer without desktop side effects."""
+    from controller.gui.control_hub import HexaDriveControlHubApp
+    from controller.web.server import HexaDriveWebServer
+
+    db, profileMgr, _, _, _, _, _, _ = _createTestRig(tmpPath)
+    profileMgr.hardware.serialPort = "COM_MOCK"
+    profileMgr.hardware.f1UdpPort  = 0
+
+    webServer = HexaDriveWebServer(
+        dbManager=db,
+        profileManager=profileMgr,
+        host="127.0.0.1",
+        port=0,
+    )
+    hub = HexaDriveControlHubApp(profileManager=profileMgr, webServer=webServer)
+    hub._macroExec._dryRun = True
+
+    monkeypatch.setattr(hub, "_autoStartNgrokTunnel", lambda: None)
+    monkeypatch.setattr(hub, "_attemptInitialConnection", lambda: None)
+    monkeypatch.setattr(hub, "toggleMiniOverlay", lambda enabled=None: False if enabled is None else bool(enabled))
+    return db, profileMgr, webServer, hub
+
+
+def test_headlessGuiModulesHaveZeroTkinterImports():
+    """Verifies tkinter and ttk imports are completely removed from control_hub.py and app_window.py."""
+    import ast
+    from pathlib import Path
+
+    repoRoot = Path(__file__).resolve().parent.parent
+    for relPath in ("controller/gui/control_hub.py", "controller/gui/app_window.py"):
+        sourceText = (repoRoot / relPath).read_text(encoding="utf-8")
+        tree       = ast.parse(sourceText, filename=relPath)
+        imported   = []
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported.extend(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported.append(node.module)
+
+        forbidden = [
+            name for name in imported
+            if name == "tkinter" or name.startswith("tkinter.") or name == "ttk" or name.startswith("ttk.")
+        ]
+        assert forbidden == [], f"Unexpected Tk imports in {relPath}: {forbidden}"
+
+
+def test_headlessMotionStudioAndControlHubOperations(tmp_path, monkeypatch):
+    """Verifies headless Messe/Free-Play mode switching and integrated SimTools operations."""
+    import time
+
+    db, _, _, hub = _setupHeadlessHubForTest(tmp_path, monkeypatch)
+    csvPath = tmp_path / "studio_test.csv"
+
+    try:
+        resFree = hub.setMesseMode(False)
+        assert resFree["operatingMode"] == "FREE_PLAY"
+        assert hub.isMesseModeActive() is False
+
+        resMesse = hub.setMesseMode(True)
+        assert resMesse["operatingMode"] == "MESSE"
+        assert hub.isMesseModeActive() is True
+
+        studio = hub.motionStudio
+        studio.toggleF1Telemetry(enabled=False)
+
+        assert studio.selectPreset("Sanft (Demo)") is True or studio.selectPreset("Standard") is True
+        tuning = studio.updateTuningParam("masterIntensity", 1.25)
+        assert tuning["masterIntensity"] == 1.25
+
+        inverted = studio.setAxisDirection("surgeDirection", True)
+        assert inverted["surgeDirection"] == -1.0
+
+        poseSnap = studio.setManualPose(surgeCm=3.5, swayCm=-1.2, pitchDeg=4.0)
+        assert poseSnap["pose"]["surgeCm"] == 3.5
+
+        maneuverSnap = studio.runManeuver("full_brake")
+        assert maneuverSnap["pose"]["surgeCm"] == 6.0
+
+        uniformSnap = studio.sendUniformAngleDeg(10.0)
+        assert uniformSnap["lastPacketStr"].startswith("A")
+
+        sineCfg = studio.configureSineGenerator(axis="heaveCm", freqHz=1.2, amp=3.0)
+        assert sineCfg["axis"] == "heaveCm"
+        assert sineCfg["freqHz"] == 1.2
+        assert studio.toggleSineGenerator(enabled=True) is True
+        studio.stepSineGenerator(nowTs=time.time() + 0.25)
+        assert studio.toggleSineGenerator(enabled=False) is False
+
+        motorAngles = studio.setSingleMotorAngle(2, 0.25)
+        assert motorAngles[2] == 0.25
+        neutralAngles = studio.resetAllSingleMotorsNeutral()
+        assert len(neutralAngles) == 6
+
+        hwCfg = studio.updateHardwareConfigLive(runningIntervalUs=1800, baudRate=115200)
+        assert hwCfg["runningIntervalUs"] == 1800
+        clampedHwCfg = studio.updateHardwareConfigLive(runningIntervalUs=420)
+        assert clampedHwCfg["runningIntervalUs"] == 1000
+
+        csvStart = studio.toggleCsvRecording(enabled=True, customPath=str(csvPath))
+        assert csvStart["active"] is True
+        assert csvPath.exists()
+        csvStop = studio.toggleCsvRecording(enabled=False)
+        assert csvStop["active"] is False
+
+        rawSent = studio.sendManualRawCommand("S450")
+        assert rawSent == "S450X"
+
+        fullSnap  = studio.getStudioSnapshot()
+        fastFrame = studio.getFastTelemetryFrame()
+        assert "tuning" in fullSnap and "hardware" in fullSnap
+        assert "cmdAnglesRad" in fastFrame and "espState" in fastFrame
+    finally:
+        hub.shutdown()
+        db.close()
+        csvPath.unlink(missing_ok=True)
+
+
+def test_desktopAppWebEndpointsAndWebsocket(tmp_path, monkeypatch):
+    """Tests /app HTML, static CSS/JS, /api/app/state, /api/app/action, /api/app/config.json, and WS /ws/app."""
+    from pathlib import Path
+    from fastapi.testclient import TestClient
+
+    db, _, webServer, hub = _setupHeadlessHubForTest(tmp_path, monkeypatch)
+    createdCsvPaths = []
+
+    try:
+        with TestClient(webServer.app) as testClient:
+            pageRes = testClient.get("/app")
+            assert pageRes.status_code == 200
+            for marker in ("app-root", "app-nav", "app-header", "app-main", "settings-dock"):
+                assert marker in pageRes.text
+
+            cssRes = testClient.get("/static/desktop_app.css")
+            jsRes  = testClient.get("/static/desktop_app.js")
+            assert cssRes.status_code == 200
+            for cssMarker in ("--color-brand", "Outfit", "JetBrains Mono"):
+                assert cssMarker in cssRes.text
+            assert jsRes.status_code == 200 and "/ws/app" in jsRes.text
+
+            loginRes = testClient.post("/api/admin/login", json={"pin": "2026"})
+            assert loginRes.status_code == 200
+            token   = loginRes.json()["token"]
+            headers = {"Authorization": f"Bearer {token}"}
+
+            stateRes = testClient.get("/api/app/state", headers=headers)
+            assert stateRes.status_code == 200
+            stateData = stateRes.json()
+            assert "studio" in stateData
+            assert "messeMode" in stateData
+            assert "session" in stateData
+
+            actionSequence = [
+                ("toggle_messe_mode", {"enabled": False}),
+                ("toggle_messe_mode", {"enabled": True}),
+                ("toggle_f1_udp", {"enabled": False}),
+                ("select_preset", {"presetName": "Standard"}),
+                ("update_tuning", {"key": "masterIntensity", "value": 1.4}),
+                ("toggle_invert", {"key": "pitchDirection", "inverted": True}),
+                ("set_manual_pose", {"surgeCm": 2.5, "rollDeg": 3.0}),
+                ("run_maneuver", {"maneuverId": "bump_up"}),
+                ("send_uniform_angle", {"deg": 8.0}),
+                ("configure_sine", {"axis": "rollDeg", "freqHz": 1.0, "amp": 4.0}),
+                ("toggle_sine", {"enabled": True}),
+                ("toggle_sine", {"enabled": False}),
+                ("set_single_motor", {"motorIdx": 0, "angleRad": 0.2}),
+                ("reset_single_motors", {}),
+                ("update_esp_hardware", {"runningIntervalUs": 1800, "f1UdpPort": 20778}),
+            ]
+            for actionName, payload in actionSequence:
+                actRes = testClient.post(
+                    "/api/app/action",
+                    json={"action": actionName, "payload": payload},
+                    headers=headers,
+                )
+                assert actRes.status_code == 200, f"{actionName} failed: {actRes.text}"
+                assert actRes.json()["status"] == "ok"
+
+            csvStartRes = testClient.post(
+                "/api/app/action",
+                json={"action": "toggle_csv_logging", "payload": {"enabled": True}},
+                headers=headers,
+            )
+            assert csvStartRes.status_code == 200
+            csvFile = csvStartRes.json()["state"]["studio"]["csv"]["path"]
+            if csvFile:
+                createdCsvPaths.append(csvFile)
+
+            csvStopRes = testClient.post(
+                "/api/app/action",
+                json={"action": "toggle_csv_logging", "payload": {"enabled": False}},
+                headers=headers,
+            )
+            assert csvStopRes.status_code == 200
+            assert csvStopRes.json()["state"]["studio"]["csv"]["active"] is False
+
+            cfgExport = testClient.get("/api/app/config.json", headers=headers)
+            assert cfgExport.status_code == 200
+            cfgJson = cfgExport.json()
+            cfgJson["hardware"]["runningIntervalUs"] = 1850
+            cfgJson["hardware"]["f1UdpPort"] = 0
+
+            cfgImport = testClient.post("/api/app/config.json", json=cfgJson, headers=headers)
+            assert cfgImport.status_code == 200
+            assert cfgImport.json()["state"]["studio"]["hardware"]["runningIntervalUs"] == 1850
+
+            with testClient.websocket_connect(f"/ws/app?admin_token={token}") as ws:
+                firstMsg = ws.receive_json()
+                assert firstMsg["type"] == "app_state"
+                assert "studio" in firstMsg["data"]
+    finally:
+        hub.shutdown()
+        db.close()
+        for pathStr in createdCsvPaths:
+            Path(pathStr).unlink(missing_ok=True)
