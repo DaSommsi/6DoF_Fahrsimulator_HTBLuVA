@@ -17,7 +17,13 @@ class WebSocketHub:
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._publicClients: set[WebSocket] = set()
         self._adminClients: set[WebSocket]  = set()
+        self._appClients: set[WebSocket]    = set()
         self._ticketClients: Dict[WebSocket, str] = {}
+
+    @property
+    def hasAppClients(self) -> bool:
+        """Returns True when at least one Desktop App UI client is connected to /ws/app."""
+        return bool(self._appClients)
 
     def setEventLoop(self, loop: asyncio.AbstractEventLoop) -> None:
         """Captures the FastAPI asyncio event loop for cross-thread broadcasts."""
@@ -28,7 +34,9 @@ class WebSocketHub:
         await websocket.accept()
         self._loop = asyncio.get_running_loop()
 
-        if role == "admin":
+        if role == "app":
+            self._appClients.add(websocket)
+        elif role == "admin":
             self._adminClients.add(websocket)
         elif role == "ticket" and token:
             self._ticketClients[websocket] = token
@@ -39,6 +47,7 @@ class WebSocketHub:
         """Removes a closed WebSocket connection from all subscription pools."""
         self._publicClients.discard(websocket)
         self._adminClients.discard(websocket)
+        self._appClients.discard(websocket)
         self._ticketClients.pop(websocket, None)
 
     async def broadcastAll(
@@ -82,10 +91,23 @@ class WebSocketHub:
         dbManager: QueueDatabaseManager,
         hardwareStatus: Dict[str, Any],
     ) -> None:
-        """Triggers a WebSocket broadcast safely from synchronous background threads (e.g. Tkinter)."""
+        """Triggers a WebSocket broadcast safely from synchronous background threads."""
         if self._loop is not None and not self._loop.is_closed():
             asyncio.run_coroutine_threadsafe(
                 self.broadcastAll(dbManager, hardwareStatus),
+                self._loop,
+            )
+
+    async def broadcastAppFrame(self, payload: Dict[str, Any]) -> None:
+        """Pushes high-rate 30-60 Hz telemetry frames to connected Desktop App (/ws/app) clients."""
+        if self._appClients:
+            await self._sendToSet(self._appClients, payload)
+
+    def scheduleAppBroadcast(self, payload: Dict[str, Any]) -> None:
+        """Schedules an asynchronous /ws/app telemetry push from background supervisor threads."""
+        if self._appClients and self._loop is not None and not self._loop.is_closed():
+            asyncio.run_coroutine_threadsafe(
+                self.broadcastAppFrame(payload),
                 self._loop,
             )
 

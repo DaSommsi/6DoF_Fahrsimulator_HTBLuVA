@@ -138,12 +138,13 @@ def main() -> None:
             serialClient.close()
         return
 
-    webServer = None if args.no_web else HexaDriveWebServer(
+    webHost   = "127.0.0.1" if args.no_web else "0.0.0.0"
+    webServer = HexaDriveWebServer(
         profileManager=profileMgr,
+        host=webHost,
         port=args.web_port,
     )
-    if webServer is not None:
-        webServer.startInBackground()
+    webServer.startInBackground()
 
     hub = HexaDriveControlHubApp(profileManager=profileMgr, webServer=webServer)
     hub.run()

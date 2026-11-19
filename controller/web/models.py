@@ -2,7 +2,7 @@
 
 from enum import Enum
 import re
-from typing import Optional
+from typing import Any, Dict, Optional
 from pydantic import BaseModel, Field
 
 SYSTEM_NAME     = "HEXADRIVE"
@@ -162,6 +162,13 @@ class SettingsUpdateRequest(BaseModel):
     hudShowHexaStatus: Optional[bool] = None
     hudShowLeftSectorsG: Optional[bool] = None
     hudShowRightTelemetry: Optional[bool] = None
+
+
+class AppActionRequest(BaseModel):
+    """Unified Desktop App command payload dispatching Hub and Motion Studio actions."""
+
+    action: str = Field(..., min_length=1, max_length=64)
+    payload: Dict[str, Any] = Field(default_factory=dict)
 
 
 def parseLapTimeToMs(rawInput: Optional[str]) -> Optional[int]:

@@ -5,6 +5,7 @@ visitor QR self-check-in, and real-time smartphone live-tickers.
 
 from contextlib import asynccontextmanager
 import asyncio
+import json
 import os
 import secrets
 import tempfile
@@ -30,6 +31,7 @@ from controller.web.legal_texts import getLegalDocuments
 from controller.web.models import (
     AdminLoginRequest,
     AdminPinChangeRequest,
+    AppActionRequest,
     CheckinRequest,
     CompleteSessionRequest,
     DEFAULT_TRACKS,
@@ -79,6 +81,8 @@ class HexaDriveWebServer:
         self.sessionEngine: Optional[AutomatedSessionEngine] = sessionEngine
         self.f1Module: Optional[F1TelemetryModule] = f1Module
         self.mockSender: Optional[F1MockUdpSender] = mockSender
+        self.motionStudio: Optional[Any] = None
+        self.controlHub: Optional[Any] = None
         self._ownsAutomation: bool = False
         self._liveAxisScale: float = 1.0
 
@@ -104,14 +108,86 @@ class HexaDriveWebServer:
         sessionEngine: AutomatedSessionEngine,
         f1Module: Optional[F1TelemetryModule] = None,
         mockSender: Optional[F1MockUdpSender] = None,
+        motionStudio: Optional[Any] = None,
+        controlHub: Optional[Any] = None,
     ) -> None:
-        """Connects an active AutomatedSessionEngine and telemetry/mock modules to the web server."""
-        self.sessionEngine  = sessionEngine
+        """Connects active SessionEngine, telemetry, mock sender, Motion Studio, and Control Hub."""
+        self.sessionEngine = sessionEngine
         if f1Module is not None:
             self.f1Module = f1Module
         if mockSender is not None:
             self.mockSender = mockSender
+        if motionStudio is not None:
+            self.motionStudio = motionStudio
+        if controlHub is not None:
+            self.controlHub = controlHub
         self._ownsAutomation = False
+
+    def _ensureMotionStudio(self) -> Any:
+        """Returns the attached headless 6DoF Motion Studio or creates one lazily for standalone tests."""
+        if self.motionStudio is not None:
+            return self.motionStudio
+        engine = self._ensureSessionEngine()
+        from controller.gui.app_window import SimulatorControlCenterApp
+
+        self.motionStudio = SimulatorControlCenterApp(
+            profileManager=self.profileMgr,
+            kinematics=self.f1Module._kinematics if self.f1Module is not None else StewartKinematics(self.profileMgr.tuning),
+            serialClient=self.serialClient,
+            f1Module=self.f1Module,
+        )
+        return self.motionStudio
+
+    def getDesktopAppState(self) -> Dict[str, Any]:
+        """Builds complete integrated desktop UI state (Control Hub + SimTools + Queue + Overlay)."""
+        engine   = self._ensureSessionEngine()
+        studio   = self._ensureMotionStudio()
+        hwSnap   = self.getHardwareSnapshot()
+        settings = self.db.getAllSettings()
+        sender   = engine.mockSender or self.mockSender
+        ngrokUrl = (
+            self.controlHub.ngrokUrl
+            if self.controlHub is not None and self.controlHub.ngrokUrl
+            else settings.get("publicBaseUrl", "")
+        )
+        return {
+            "studio": studio.getStudioSnapshot(),
+            "session": engine.getEngineSnapshot(),
+            "motion": self.getMotionSnapshot(),
+            "public": self.db.getPublicState(hardwareStatus=hwSnap),
+            "adminQueue": self.db.getAdminState(hardwareStatus=hwSnap),
+            "hardware": hwSnap,
+            "overlayVisible": bool(self.controlHub.overlayVisible) if self.controlHub is not None else False,
+            "mockF1Running": bool(sender and sender.isRunning),
+            "messeMode": (settings.get("operatingMode", "MESSE") == "MESSE"),
+            "ngrokUrl": ngrokUrl,
+            "localUrls": {
+                "tv": "/tv",
+                "admin": self.getLocalControlCenterUrl(),
+                "checkin": "/checkin",
+            },
+        }
+
+    def scheduleAppTelemetryBroadcast(self) -> None:
+        """Pushes lightweight 30-60 Hz telemetry frames to connected Desktop App (/ws/app) clients."""
+        if not self.wsHub.hasAppClients:
+            return
+        studio   = self._ensureMotionStudio()
+        engine   = self._ensureSessionEngine()
+        settings = self.db.getAllSettings()
+        sender   = engine.mockSender or self.mockSender
+        frame    = studio.getFastTelemetryFrame()
+        frame["sessionPhase"]  = engine.phase.value
+        frame["activeDriver"]  = engine.driverEntry
+        frame["completedLaps"] = engine.completedFlyingLaps
+        frame["targetLaps"]    = int(settings.get("targetLaps", 3))
+        frame["autoCycle"]     = engine.autoCycleEnabled
+        frame["messeMode"]     = (settings.get("operatingMode", "MESSE") == "MESSE")
+        frame["overlayVisible"] = bool(self.controlHub.overlayVisible) if self.controlHub is not None else False
+        frame["mockF1Running"] = bool(sender and sender.isRunning)
+        frame["activePreset"]  = self.profileMgr.activePreset if self.profileMgr else "Standard"
+        frame["wheelbaseFfb"]  = engine.wheelbaseMgr.currentFfbPercent if engine.wheelbaseMgr else 70
+        self.wsHub.scheduleAppBroadcast({"type": "app_telemetry", "data": frame})
 
     def _ensureSessionEngine(self) -> AutomatedSessionEngine:
         """Lazily initializes an isolated SessionEngine for standalone web-only or test runs."""
@@ -299,6 +375,8 @@ class HexaDriveWebServer:
         """Broadcasts updated queue/settings state via WebSockets and notifies local UI callback."""
         self._publicCacheTs = 0.0
         await self.wsHub.broadcastAll(self.db, self.getHardwareSnapshot())
+        if self.wsHub.hasAppClients:
+            await self.wsHub.broadcastAppFrame({"type": "app_state", "data": self.getDesktopAppState()})
         self._invokeLocalStateCallback()
 
     def _syncPresetWithHardware(self, presetName: str) -> None:
@@ -323,7 +401,269 @@ class HexaDriveWebServer:
         """Schedules WebSocket broadcast from synchronous UI threads and triggers local listener."""
         self._publicCacheTs = 0.0
         self.wsHub.scheduleBroadcast(self.db, self.getHardwareSnapshot())
+        if self.wsHub.hasAppClients:
+            self.wsHub.scheduleAppBroadcast({"type": "app_state", "data": self.getDesktopAppState()})
         self._invokeLocalStateCallback()
+
+    def _dispatchAppAction(self, action: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Executes integrated Desktop App / SimTools commands safely and returns feedback message."""
+        engine = self._ensureSessionEngine()
+        studio = self._ensureMotionStudio()
+        hub    = self.controlHub
+
+        if action == "toggle_messe_mode":
+            targetMesse = (self.db.getAllSettings().get("operatingMode", "MESSE") != "MESSE") if payload.get("enabled") is None else bool(payload.get("enabled"))
+            if hub is not None:
+                res = hub.setMesseMode(targetMesse)
+            elif targetMesse:
+                engine.enableAutoStartFromIdle()
+                res = {"messeMode": True}
+            else:
+                engine.enterFreePlayMode()
+                res = {"messeMode": False}
+            return {"message": "Messe-Modus AKTIV (Queue & Overlay)" if res.get("messeMode") else "Freizeit-Modus AKTIV (Direktes 6DoF)"}
+
+        if action == "connect_serial":
+            ok = studio.connectSerial(port=payload.get("port"), baudRate=payload.get("baudRate"))
+            return {"message": f"Verbunden mit {studio._serial.port}" if ok else f"{studio._serial.port} nicht erreichbar (Dry-Run)"}
+
+        if action == "disconnect_serial":
+            studio.disconnectSerial()
+            return {"message": "ESP32 USB getrennt"}
+
+        if action == "scan_ports":
+            return {"message": "COM-Ports aktualisiert"}
+
+        if action == "set_auto_reconnect":
+            on = studio.setAutoReconnect(bool(payload.get("enabled", True)))
+            return {"message": f"Auto-Reconnect {'aktiviert' if on else 'deaktiviert'}"}
+
+        if action == "esp_start":
+            if hub is not None:
+                hub.sendRemoteStart()
+            elif self.serialClient is not None:
+                self.serialClient.sendRemoteStart()
+            return {"message": "ESP32 START (Homing -> Normal -> Aktiv) gesendet"}
+
+        if action == "esp_stop":
+            if hub is not None:
+                hub.sendRemoteStop()
+            elif self.serialClient is not None:
+                self.serialClient.sendRemoteStop()
+            return {"message": "ESP32 STOP / Einstiegsposition gesendet"}
+
+        if action == "trigger_estop":
+            engine.triggerEmergencyStop("Not-Stopp in HEXADRIVE App ausgelöst!")
+            return {"message": "NOT-STOPP AUSGELÖST!"}
+
+        if action == "clear_estop":
+            engine.clearEmergencyStop()
+            return {"message": "Not-Stopp quittiert"}
+
+        if action == "toggle_f1_udp":
+            on = studio.toggleF1Telemetry(enabled=payload.get("enabled"), udpPort=payload.get("udpPort"))
+            return {"message": f"F1 24 UDP {'gestartet' if on else 'gestoppt'}"}
+
+        if action == "set_active_game":
+            game = studio.setActiveGame(str(payload.get("gameName", "F1 24")))
+            return {"message": f"Spiel gesetzt: {game}"}
+
+        if action == "toggle_overlay":
+            if hub is not None:
+                vis = hub.toggleMiniOverlay(enabled=payload.get("enabled"))
+                return {"message": f"In-Game Overlay {'aktiviert' if vis else 'ausgeblendet'}"}
+            return {"message": "Overlay-Steuerung nur im Desktop Hub aktiv"}
+
+        if action == "toggle_mock_f1":
+            on = hub.toggleMockRace(enabled=payload.get("enabled")) if hub is not None else False
+            if hub is None:
+                sender = engine.mockSender or self.mockSender
+                if sender is not None:
+                    on = sender.start() if payload.get("enabled", not sender.isRunning) else (sender.stop() or False)
+            return {"message": f"Mock-F1 60 Hz {'läuft' if on else 'gestoppt'}"}
+
+        if action == "detect_ngrok":
+            url = hub.detectNgrokNow() if hub is not None else detectNgrokPublicUrl(localPort=self._port)
+            if url:
+                self.db.updateSettings({"publicBaseUrl": url})
+                return {"message": f"Ngrok aktiv: {url}"}
+            return {"message": "Ngrok Start / Erkennung läuft im Hintergrund"}
+
+        if action == "select_preset":
+            name = str(payload.get("presetName", "Standard"))
+            studio.selectPreset(name)
+            if engine.wheelbaseMgr is not None:
+                engine.wheelbaseMgr.applyPreset(name)
+            return {"message": f"Preset aktiviert: {name}"}
+
+        if action == "update_tuning":
+            studio.updateTuningParam(str(payload.get("key", "")), float(payload.get("value", 0.0)))
+            return {"message": "Tuning live aktualisiert"}
+
+        if action == "toggle_invert":
+            studio.setAxisDirection(str(payload.get("key", "")), bool(payload.get("inverted", False)))
+            return {"message": "Achsenrichtung aktualisiert"}
+
+        if action == "save_preset":
+            saved = studio.saveCurrentPreset()
+            return {"message": f"Preset '{saved}' gespeichert"}
+
+        if action == "save_new_preset":
+            ok = studio.saveAsNewPreset(str(payload.get("name", "")))
+            if not ok:
+                raise QueueError("Ungültiger Preset-Name.", 400)
+            return {"message": f"Neues Preset '{payload.get('name', '').strip()}' gespeichert"}
+
+        if action == "delete_preset":
+            ok = studio.deleteCustomPreset(str(payload.get("presetName", "")))
+            if not ok:
+                raise QueueError("Eingebautes Werkspreset kann nicht gelöscht werden.", 400)
+            return {"message": "Benutzer-Preset gelöscht"}
+
+        if action == "reset_preset_factory":
+            studio.resetPresetToFactory()
+            return {"message": "Preset auf Werkseinstellungen zurückgesetzt"}
+
+        if action == "set_manual_pose":
+            studio.setManualPose(
+                surgeCm=float(payload.get("surgeCm", studio._currentPose.surgeCm)),
+                swayCm=float(payload.get("swayCm", studio._currentPose.swayCm)),
+                heaveCm=float(payload.get("heaveCm", studio._currentPose.heaveCm)),
+                rollDeg=float(payload.get("rollDeg", studio._currentPose.rollDeg)),
+                pitchDeg=float(payload.get("pitchDeg", studio._currentPose.pitchDeg)),
+                yawDeg=float(payload.get("yawDeg", studio._currentPose.yawDeg)),
+            )
+            return {"message": "Manuelle 6DoF-Pose gesendet"}
+
+        if action == "reset_manual_pose":
+            studio.resetManualPoseToZero()
+            return {"message": "6DoF-Achsen auf 0 zentriert"}
+
+        if action == "run_maneuver":
+            studio.runManeuver(str(payload.get("maneuverId", "")))
+            return {"message": f"Manöver ausgeführt: {payload.get('maneuverId', '')}"}
+
+        if action == "send_uniform_angle":
+            if "deg" in payload:
+                studio.sendUniformAngleDeg(float(payload["deg"]))
+            else:
+                studio.sendUniformAngleRad(float(payload.get("rad", 0.1)))
+            return {"message": "Direktwinkel an M1–M6 gesendet"}
+
+        if action == "configure_sine":
+            studio.configureSineGenerator(
+                axis=payload.get("axis"),
+                freqHz=payload.get("freqHz"),
+                amp=payload.get("amp"),
+            )
+            return {"message": "Sinus-Parameter aktualisiert"}
+
+        if action == "toggle_sine":
+            on = studio.toggleSineGenerator(
+                enabled=payload.get("enabled"),
+                axis=payload.get("axis"),
+                freqHz=payload.get("freqHz"),
+                amp=payload.get("amp"),
+            )
+            return {"message": "Sinus-Test gestartet" if on else (studio._lastTelemetryError or "Sinus-Test gestoppt")}
+
+        if action == "set_single_motor":
+            studio.setSingleMotorAngle(int(payload.get("motorIdx", 0)), float(payload.get("angleRad", 0.1)))
+            return {"message": f"Motor {int(payload.get('motorIdx', 0)) + 1} aktualisiert"}
+
+        if action == "reset_single_motors":
+            studio.resetAllSingleMotorsNeutral()
+            return {"message": "Alle 6 Motoren auf Neutral gesetzt"}
+
+        if action == "update_esp_hardware":
+            studio.updateHardwareConfigLive(
+                runningIntervalUs=payload.get("runningIntervalUs"),
+                transitIntervalUs=payload.get("transitIntervalUs"),
+                homeIntervalUs=payload.get("homeIntervalUs"),
+                normalPositionRad=payload.get("normalPositionRad"),
+                basePositionRad=payload.get("basePositionRad"),
+                baudRate=payload.get("baudRate"),
+                serialPort=payload.get("serialPort"),
+                f1UdpPort=payload.get("f1UdpPort"),
+                autoReconnect=payload.get("autoReconnect"),
+            )
+            return {"message": "ESP32 Hardware-Konfiguration live gesendet & gespeichert"}
+
+        if action == "reset_esp_hardware":
+            studio.resetHardwareConfigDefaults()
+            return {"message": "ESP32 Standardwerte wiederhergestellt & gesendet"}
+
+        if action == "toggle_csv_logging":
+            res = studio.toggleCsvRecording(enabled=payload.get("enabled"))
+            return {"message": f"CSV-Aufnahme {'aktiv' if res['active'] else 'gestoppt'}"}
+
+        if action == "toggle_log_angles":
+            on = studio.setLogPacketTx(bool(payload.get("enabled", False)))
+            return {"message": f"A...X Paket-Logging {'an' if on else 'aus'}"}
+
+        if action == "send_raw_serial":
+            sent = studio.sendManualRawCommand(str(payload.get("command", "")))
+            return {"message": f"Gesendet: {sent}" if sent else "Leerer Befehl ignoriert"}
+
+        if action == "clear_serial_logs":
+            studio.clearSerialTerminal()
+            return {"message": "Serielles Log geleert"}
+
+        if action == "session_prepare_next":
+            entry = engine.prepareNextDriver(payload.get("entryId"))
+            return {"message": f"Fahrer #{entry['ticketNumber']} {entry['nickname']} geladen"}
+
+        if action == "session_confirm":
+            if engine.phase == SessionPhase.HOMING_WAIT:
+                engine.confirmBriefingReady()
+            else:
+                engine.confirmDriverReady(fromFallback=False)
+            return {"message": "Phase bestätigt"}
+
+        if action == "session_abort":
+            engine.abortActiveSession()
+            return {"message": "Session geordnet beendet (ESC + Soft-Park)"}
+
+        if action == "toggle_auto_cycle":
+            on = engine.setAutoCycle(bool(payload.get("enabled", not engine.autoCycleEnabled)))
+            return {"message": f"Auto-Zyklus {'AKTIV' if on else 'PAUSIERT'}"}
+
+        if action == "queue_call_next":
+            entry = self.db.callDriverById(None)
+            return {"message": f"Aufgerufen: #{entry['ticketNumber']} {entry['nickname']}"}
+
+        if action == "queue_start_next":
+            entry = self.db.startDriverSession(None)
+            self._syncPresetWithHardware(entry["experiencePreset"])
+            return {"message": f"Gestartet: #{entry['ticketNumber']} {entry['nickname']}"}
+
+        if action == "queue_complete":
+            entry = self.db.completeDriverSession(entryId=None)
+            self._maybeAutoStopHardware()
+            return {"message": f"Abgeschlossen: #{entry['ticketNumber']} {entry['nickname']}"}
+
+        if action == "update_hud_settings":
+            allowed = {
+                k: payload[k]
+                for k in (
+                    "hudDeltaReference",
+                    "hudShowBestRecord",
+                    "hudShowCenterTiming",
+                    "hudShowHexaStatus",
+                    "hudShowLeftSectorsG",
+                    "hudShowRightTelemetry",
+                    "targetLaps",
+                    "slotDurationSec",
+                    "activeTrack",
+                )
+                if k in payload
+            }
+            if allowed:
+                self.db.updateSettings(allowed)
+                engine.invalidateCaches()
+            return {"message": "HUD / Session-Einstellungen aktualisiert"}
+
+        raise QueueError(f"Unbekannte App-Aktion: {action}", 400)
 
     def triggerCallNext(self) -> Dict[str, Any]:
         """Calls the next waiting driver from synchronous desktop/overlay UI controls."""
@@ -393,6 +733,12 @@ class HexaDriveWebServer:
         # ---------------------------------------------------------------------
         # HTML VIEWS
         # ---------------------------------------------------------------------
+
+        @app.get("/app", response_class=HTMLResponse)
+        async def viewDesktopApp(request: Request):
+            ctx = baseContext(request)
+            ctx["autoAdminToken"] = self._localToken
+            return self._templates.TemplateResponse(request, "desktop_app.html", ctx)
 
         @app.get("/", response_class=HTMLResponse)
         async def viewControlCenter(request: Request, admin_token: Optional[str] = None):
@@ -1033,6 +1379,81 @@ class HexaDriveWebServer:
                 media_type="text/csv; charset=utf-8",
                 headers={"Content-Disposition": f'attachment; filename="{filename}"'},
             )
+
+        # ---------------------------------------------------------------------
+        # DESKTOP APP (/app) INTEGRATED SIMTOOLS + CONTROL HUB APIS & WS
+        # ---------------------------------------------------------------------
+
+        @app.get("/api/app/state")
+        async def apiAppState(
+            authorization: Optional[str] = Header(default=None),
+            admin_token: Optional[str] = Query(default=None),
+            hexadrive_admin: Optional[str] = Cookie(default=None),
+        ):
+            requireAdmin(authorization, admin_token, hexadrive_admin)
+            return self.getDesktopAppState()
+
+        @app.post("/api/app/action")
+        async def apiAppAction(
+            body: AppActionRequest,
+            authorization: Optional[str] = Header(default=None),
+            admin_token: Optional[str] = Query(default=None),
+            hexadrive_admin: Optional[str] = Cookie(default=None),
+        ):
+            requireAdmin(authorization, admin_token, hexadrive_admin)
+            result = self._dispatchAppAction(body.action, body.payload)
+            await self._broadcastChange()
+            return {"status": "ok", "action": body.action, "message": result.get("message", ""), "state": self.getDesktopAppState()}
+
+        @app.get("/api/app/config.json")
+        async def apiAppExportConfig(
+            authorization: Optional[str] = Header(default=None),
+            admin_token: Optional[str] = Query(default=None),
+            hexadrive_admin: Optional[str] = Cookie(default=None),
+        ):
+            requireAdmin(authorization, admin_token, hexadrive_admin)
+            studio  = self._ensureMotionStudio()
+            content = json.dumps(studio.exportConfigDict(), indent=2, ensure_ascii=False)
+            return Response(
+                content=content.encode("utf-8"),
+                media_type="application/json; charset=utf-8",
+                headers={"Content-Disposition": 'attachment; filename="simulator_config_backup.json"'},
+            )
+
+        @app.post("/api/app/config.json")
+        async def apiAppImportConfig(
+            request: Request,
+            authorization: Optional[str] = Header(default=None),
+            admin_token: Optional[str] = Query(default=None),
+            hexadrive_admin: Optional[str] = Cookie(default=None),
+        ):
+            requireAdmin(authorization, admin_token, hexadrive_admin)
+            raw = await request.json()
+            studio = self._ensureMotionStudio()
+            studio.importConfigDict(raw)
+            await self._broadcastChange()
+            return {"status": "ok", "state": self.getDesktopAppState()}
+
+        @app.websocket("/ws/app")
+        async def wsApp(
+            websocket: WebSocket,
+            admin_token: str = Query(default=""),
+        ):
+            if not (admin_token == self._localToken or self.db.isAdminTokenValid(admin_token)):
+                await websocket.close(code=4001)
+                return
+
+            await self.wsHub.connect(websocket, role="app")
+            try:
+                await websocket.send_json({"type": "app_state", "data": self.getDesktopAppState()})
+                while True:
+                    msg = await websocket.receive_text()
+                    if msg == "ping":
+                        await websocket.send_text("pong")
+            except WebSocketDisconnect:
+                pass
+            finally:
+                self.wsHub.disconnect(websocket)
 
         # ---------------------------------------------------------------------
         # REAL-TIME WEBSOCKET ENDPOINT
