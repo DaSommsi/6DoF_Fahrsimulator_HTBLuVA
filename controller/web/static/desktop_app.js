@@ -242,6 +242,7 @@ async function sendAppAction(action, payload = {}) {
     const res = await fetch("/api/app/action", {
       method: "POST",
       headers,
+      credentials: "same-origin",
       body: JSON.stringify({ action, payload }),
     });
     const data = await res.json();
@@ -396,6 +397,8 @@ function applyFastTelemetry(frame) {
   setChecked("f1UdpToggle", frame.udpRunning);
   setChecked("dashMockToggle", frame.mockF1Running);
   setChecked("mockF1Toggle", frame.mockF1Running);
+  if (frame.mockF1ForceInvalid !== undefined) setChecked("mockForceInvalidToggle", frame.mockF1ForceInvalid);
+  if (frame.mockF1ForceDnf !== undefined) setChecked("mockForceDnfToggle", frame.mockF1ForceDnf);
   setChecked("overlayToggle", frame.overlayVisible);
 
   const udpPortNum = frame.udpPort || 4123;
@@ -467,7 +470,8 @@ function applyFullState(state) {
   const session = state.session || {};
   const pub = state.public || {};
   const adminQueue = state.adminQueue || {};
-  const settings = pub.settings || {};
+  const settings = state.settings || adminQueue.settings || pub.settings || {};
+  const recentHistory = state.recentHistory || adminQueue.adminQueue?.recentHistory || adminQueue.recentHistory || [];
   const tuning = studio.tuning || {};
 
   applyFastTelemetry({
@@ -476,6 +480,8 @@ function applyFullState(state) {
     messeMode: state.messeMode,
     overlayVisible: state.overlayVisible,
     mockF1Running: state.mockF1Running,
+    mockF1ForceInvalid: state.mockF1ForceInvalid,
+    mockF1ForceDnf: state.mockF1ForceDnf,
     wheelbaseFfb: session.wheelbaseFfbPercent,
   });
 
@@ -554,7 +560,17 @@ function applyFullState(state) {
 
   syncInputNumber("targetLapsInput", settings.targetLaps);
   syncInputNumber("slotDurationInput", settings.slotDurationSec);
-  syncInputNumber("activeTrackInput", settings.activeTrack);
+  syncInputNumber("changeoverSecInput", settings.changeoverSec);
+  syncInputNumber("overlayCountdownInput", settings.overlayCountdownSec);
+  syncInputNumber("endScreenDurationInput", settings.endScreenDurationSec);
+  const trackList = Array.isArray(settings.availableTracks) && settings.availableTracks.length
+    ? [...settings.availableTracks]
+    : ["Red Bull Ring (Spielberg)"];
+  if (settings.activeTrack && !trackList.includes(settings.activeTrack)) trackList.unshift(settings.activeTrack);
+  syncSelectOptions("activeTrackSelect", trackList, settings.activeTrack);
+  setChecked("countOutLapToggle", settings.countOutLap);
+  setChecked("allowInvalidLapsToggle", settings.allowInvalidLapsInLeaderboard);
+  setChecked("autoEspStopToggle", settings.autoEspStopOnComplete);
 
   syncSelectValue("hudDeltaRefSelect", settings.hudDeltaReference || "session_best");
   setChecked("hudPodCenter", settings.hudShowCenterTiming !== false);
@@ -567,15 +583,22 @@ function applyFullState(state) {
   setChecked("checkinEnabledToggle", settings.checkinEnabled !== false);
   syncSelectValue("leaderboardScopeSelect", settings.leaderboardScope || "today");
 
-  const ngrokBase = state.ngrokUrl || settings.publicBaseUrl || "http://127.0.0.1:8000";
-  setText("ngrokUrlText", `${ngrokBase.replace(/\/$/, "")}/checkin`);
+  const ngrokBase = state.ngrokUrl || settings.publicBaseUrl || location.origin || "http://127.0.0.1:8000";
+  const checkinFullUrl = `${ngrokBase.replace(/\/$/, "")}/checkin`;
+  setText("ngrokUrlText", checkinFullUrl);
+  const qrImg = document.getElementById("messeQrImg");
+  if (qrImg && qrImg.dataset.url !== checkinFullUrl) {
+    qrImg.dataset.url = checkinFullUrl;
+    qrImg.src = `/api/qr.png?url=${encodeURIComponent(checkinFullUrl)}`;
+  }
   const onlineLink = document.getElementById("linkOnlineAdmin");
   if (onlineLink && state.localUrls?.admin) onlineLink.href = state.localUrls.admin;
 
-  // Queue & Leaderboard Tables (Database Tab)
-  renderQueueTable(pub);
+  // Queue, Leaderboard & History Tables (Database Tab)
+  renderQueueTable(pub, studio);
   renderLeaderboardTable(pub);
-  renderDatabaseKpis(pub, adminQueue);
+  renderDatabaseKpis(pub, recentHistory);
+  renderRecentHistoryTable(recentHistory);
 
   // Serial Console & TX log
   setChecked("logTxToggle", studio.logPacketTx);
@@ -587,7 +610,7 @@ function applyFullState(state) {
   }
 }
 
-function renderQueueTable(pub) {
+function renderQueueTable(pub, studio) {
   const rows = [];
   if (pub.activeDriver) rows.push(pub.activeDriver);
   (pub.calledDrivers || []).forEach((d) => rows.push(d));
@@ -602,22 +625,34 @@ function renderQueueTable(pub) {
     return;
   }
 
+  const presetNames = (studio && Array.isArray(studio.presetNames) && studio.presetNames.length)
+    ? studio.presetNames
+    : ["Sanft / Besucher", "Standard", "Intensiv / Racer", "Ferner Modus"];
+
   tbody.innerHTML = rows.map((d) => {
     const vipTag = d.isVip ? ' <span class="header-sub-pill" style="color:var(--color-brand); border-color:var(--color-brand);">VIP</span>' : "";
-    const actionsHtml = (d.status === "WAITING" || d.status === "CALLED")
+    const isEditable = (d.status === "WAITING" || d.status === "CALLED");
+    const presetCell = isEditable
+      ? `<select class="glass-select" style="padding:0.28rem 1.7rem 0.28rem 0.55rem; font-size:0.78rem;" onchange="changeDriverPresetAction(${d.id}, this.value)">${presetNames.map((p) => `<option value="${escapeHtml(p)}"${p === d.experiencePreset ? " selected" : ""}>${escapeHtml(p)}</option>`).join("")}</select>`
+      : escapeHtml(d.experiencePreset);
+
+    const actionsHtml = isEditable
       ? `
+        <button type="button" class="btn-glass btn-sm" title="Nach oben" onclick="moveDriverOrderAction(${d.id}, 'up')">↑</button>
+        <button type="button" class="btn-glass btn-sm" title="Nach unten" onclick="moveDriverOrderAction(${d.id}, 'down')">↓</button>
         <button type="button" class="btn-glass btn-sm" onclick="callDriverByIdAction(${d.id})">Aufrufen</button>
+        <button type="button" class="btn-glass btn-ok btn-sm" onclick="startDriverByIdAction(${d.id})">Start</button>
         <button type="button" class="btn-glass btn-sm" onclick="requeueDriverAction(${d.id})">Ans Ende</button>
-        <button type="button" class="btn-glass btn-danger btn-sm" onclick="removeDriverAction(${d.id})">Entfernen</button>
+        <button type="button" class="btn-glass btn-danger btn-sm" title="Entfernen / No-Show" onclick="removeDriverAction(${d.id})">✕</button>
       `
-      : '<span class="card-subtitle font-mono">Aktiv</span>';
+      : `<button type="button" class="btn-glass btn-accent btn-sm" onclick="completeDriverByIdAction(${d.id})">Abschließen</button>`;
     return `
       <tr>
         <td class="font-mono">#${d.ticketNumber}</td>
         <td>${escapeHtml(d.nickname)}${vipTag}</td>
         <td class="font-mono">${escapeHtml(d.status)}</td>
-        <td>${escapeHtml(d.experiencePreset)}</td>
-        <td style="text-align:right; display:flex; justify-content:flex-end; gap:0.4rem;">${actionsHtml}</td>
+        <td>${presetCell}</td>
+        <td style="text-align:right; display:flex; justify-content:flex-end; gap:0.35rem; flex-wrap:wrap;">${actionsHtml}</td>
       </tr>
     `;
   }).join("");
@@ -642,9 +677,9 @@ function renderLeaderboardTable(pub) {
   `).join("");
 }
 
-function renderDatabaseKpis(pub, adminQueue) {
+function renderDatabaseKpis(pub, recentHistory) {
   const waitingTotal = (pub.waitingQueue || []).length + (pub.calledDrivers || []).length;
-  const recentCompleted = (adminQueue.recentHistory || []).filter((r) => r.status === "COMPLETED").length;
+  const recentCompleted = (recentHistory || []).filter((r) => r.status === "COMPLETED").length;
   const boardCount = (pub.leaderboard || []).length;
   const estMin = Math.round(Number(pub.nextCheckinWaitSec || 0) / 60);
 
@@ -652,6 +687,25 @@ function renderDatabaseKpis(pub, adminQueue) {
   setText("dbStatCompleted", recentCompleted);
   setText("dbStatLeaderboardCount", boardCount);
   setText("dbStatAvgWait", `${estMin} min`);
+}
+
+function renderRecentHistoryTable(recentHistory) {
+  const tbody = document.getElementById("recentHistoryTableBody");
+  if (!tbody) return;
+  const rows = recentHistory || [];
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="5" style="color:var(--color-text-dim); text-align:center;">Noch keine Historie vorhanden</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.map((r) => `
+    <tr>
+      <td class="font-mono">#${r.ticketNumber}</td>
+      <td>${escapeHtml(r.nickname)}</td>
+      <td class="font-mono">${escapeHtml(r.status)}</td>
+      <td class="font-mono text-brand">${escapeHtml(r.bestLapFormatted || "—")}</td>
+      <td>${escapeHtml(r.trackName || "")}</td>
+    </tr>
+  `).join("");
 }
 
 function syncSelectOptions(selectId, values, current) {
@@ -757,12 +811,44 @@ function applyEspHardwareLive() {
   });
 }
 
+function onMockFaultChange() {
+  sendAppAction("configure_mock_f1", {
+    forceInvalid: Boolean(document.getElementById("mockForceInvalidToggle")?.checked),
+    forceDnf: Boolean(document.getElementById("mockForceDnfToggle")?.checked),
+  });
+}
+
 function saveSessionParams() {
   sendAppAction("update_hud_settings", {
     targetLaps: parseInt(document.getElementById("targetLapsInput")?.value || "3", 10),
     slotDurationSec: parseInt(document.getElementById("slotDurationInput")?.value || "300", 10),
-    activeTrack: (document.getElementById("activeTrackInput")?.value || "").trim(),
+    changeoverSec: parseInt(document.getElementById("changeoverSecInput")?.value || "60", 10),
+    activeTrack: (document.getElementById("activeTrackSelect")?.value || "").trim(),
+    overlayCountdownSec: parseInt(document.getElementById("overlayCountdownInput")?.value || "10", 10),
+    endScreenDurationSec: parseInt(document.getElementById("endScreenDurationInput")?.value || "15", 10),
+    countOutLap: Boolean(document.getElementById("countOutLapToggle")?.checked),
+    allowInvalidLapsInLeaderboard: Boolean(document.getElementById("allowInvalidLapsToggle")?.checked),
+    autoEspStopOnComplete: Boolean(document.getElementById("autoEspStopToggle")?.checked),
   });
+}
+
+function copyTextToClipboard(text, successMsg) {
+  if (!text) return;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => showToast(successMsg)).catch(() => showToast(text));
+  } else {
+    showToast(text);
+  }
+}
+
+function copyCheckinUrl() {
+  const txt = document.getElementById("ngrokUrlText")?.textContent?.trim();
+  copyTextToClipboard(txt, "Check-in URL kopiert");
+}
+
+function copyTvUrl() {
+  const tvUrl = `${location.origin}/tv`;
+  copyTextToClipboard(tvUrl, "Stand-TV URL kopiert");
 }
 
 function syncHudPods() {
@@ -801,12 +887,32 @@ function callDriverByIdAction(entryId) {
   sendAppAction("queue_call_id", { entryId });
 }
 
+function startDriverByIdAction(entryId) {
+  sendAppAction("queue_start_id", { entryId });
+}
+
+function completeDriverByIdAction(entryId) {
+  sendAppAction("queue_complete_id", { entryId });
+}
+
+function moveDriverOrderAction(entryId, direction) {
+  sendAppAction("queue_move_id", { entryId, direction });
+}
+
+function changeDriverPresetAction(entryId, presetName) {
+  sendAppAction("queue_update_preset", { entryId, presetName });
+}
+
 function requeueDriverAction(entryId) {
   sendAppAction("queue_requeue_id", { entryId });
 }
 
 function removeDriverAction(entryId) {
   sendAppAction("queue_noshow_id", { entryId });
+}
+
+function exportDatabaseCsv() {
+  window.open(`/api/admin/export.csv?admin_token=${encodeURIComponent(ADMIN_TOKEN)}`, "_blank");
 }
 
 function sendRawSerial() {
@@ -992,8 +1098,17 @@ document.addEventListener("DOMContentLoaded", async () => {
     window.addEventListener("mouseup", () => { isDragging3D = false; });
   }
 
+  const initialJsonEl = document.getElementById("initialAppState");
+  if (initialJsonEl && initialJsonEl.textContent.trim()) {
+    try {
+      applyFullState(JSON.parse(initialJsonEl.textContent));
+    } catch (_err) {
+      // Fallback to HTTP fetch below
+    }
+  }
+
   try {
-    const res = await fetch(`/api/app/state?admin_token=${encodeURIComponent(ADMIN_TOKEN)}`);
+    const res = await fetch(`/api/app/state?admin_token=${encodeURIComponent(ADMIN_TOKEN)}`, { credentials: "same-origin" });
     if (res.ok) applyFullState(await res.json());
   } catch (_err) {
     // WebSocket hydrates live state on connect
