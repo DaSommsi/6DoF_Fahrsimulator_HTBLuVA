@@ -1,17 +1,42 @@
 /**
  * HEXADRIVE Premium Holo-Glass Desktop UI Controller
- * Connects to /ws/app (60 Hz telemetry) and /api/app/* with zero full-DOM re-renders.
+ * Manages domain-grouped tabs, internal sub-tabs, integrated Settings Appearance engine,
+ * SQLite Queue/Leaderboard controls, and 60 Hz /ws/app WebSocket DOM updates.
  */
 
 const ADMIN_TOKEN = document.body.dataset.adminToken || "";
 const THEME_STORAGE_KEY = "hexadrive_desktop_theme";
+const LAYOUT_STORAGE_KEY = "hexadrive_desktop_layout";
+const BLUR_STORAGE_KEY = "hexadrive_desktop_blur";
+const ANIM_STORAGE_KEY = "hexadrive_desktop_anim";
+const SUBTAB_STORAGE_PREFIX = "hexadrive_subtab_";
+
 const TAB_TITLES = {
-  tabDashboard: "Dashboard & 3D Live",
-  tabTuning: "6DoF SimTools Tuning",
-  tabManual: "Manuell, Sinus & Motoren",
-  tabQueue: "Messe-Queue & Stand-TV",
-  tabSettings: "System Setup & ESP32",
+  tabDashboard: "Dashboard Overview",
+  tabSimtools: "SimTools 6DoF Studio",
+  tabMesse: "Messe & Stand-Betrieb",
+  tabDatabase: "SQLite Datenbank & Queue",
+  tabSettings: "App & GUI Settings",
 };
+
+const VALID_THEMES = [
+  "theme-oled",
+  "theme-racing-red",
+  "theme-nordic-ice",
+  "theme-esport-neon",
+  "theme-industrial",
+  "theme-moza",
+  "theme-light-auto",
+];
+
+const VALID_LAYOUTS = [
+  "layout-1",
+  "layout-2",
+  "layout-3",
+  "layout-5",
+  "layout-6",
+  "layout-9",
+];
 
 const BASE_COORDS_CM = [
   [23.0, -38.7, 0.0],
@@ -31,9 +56,12 @@ const PLATFORM_COORDS_CM = [
   [-15.0, -56.8, 0.0],
 ];
 
-const AXIS_TUNING_SPECS = [
+const MASTER_TUNING_SPECS = [
   { key: "masterIntensity", label: "Master-Intensität", min: 0.0, max: 2.0, step: 0.05 },
-  { key: "smoothingAlpha", label: "Glättung (Alpha)", min: 0.05, max: 1.0, step: 0.05 },
+  { key: "smoothingAlpha", label: "EMA Signalglättung (Alpha)", min: 0.05, max: 1.0, step: 0.05 },
+];
+
+const AXIS_TUNING_SPECS = [
   { key: "pitchIntensity", dirKey: "pitchDirection", label: "Pitch (Nicken)", min: 0.0, max: 2.5, step: 0.05 },
   { key: "rollIntensity", dirKey: "rollDirection", label: "Roll (Wanken)", min: 0.0, max: 2.5, step: 0.05 },
   { key: "surgeIntensity", dirKey: "surgeDirection", label: "Surge (Längs)", min: 0.0, max: 2.5, step: 0.05 },
@@ -73,8 +101,18 @@ let lastMouseX = 0;
 let lastMouseY = 0;
 let manualPoseDraft = { surgeCm: 0, swayCm: 0, heaveCm: 0, rollDeg: 0, pitchDeg: 0, yawDeg: 0 };
 
+function setText(id, val) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = String(val ?? "");
+}
+
+function setChecked(id, val) {
+  const el = document.getElementById(id);
+  if (el) el.checked = Boolean(val);
+}
+
 /**
- * Displays a brief floating status notification without altering page layout.
+ * Displays a brief floating status notification toast.
  */
 function showToast(msg) {
   if (!msg) return;
@@ -87,19 +125,19 @@ function showToast(msg) {
 }
 
 /**
- * Switches the active CSS-variable theme class on document.body.
+ * Replays staggered fadeInUp entry animations inside the given container element.
  */
-function applyTheme(themeClass) {
-  document.body.classList.remove("theme-oled", "theme-racing-red", "theme-moza");
-  if (themeClass) document.body.classList.add(themeClass);
-  localStorage.setItem(THEME_STORAGE_KEY, themeClass || "");
-  document.querySelectorAll(".theme-swatch").forEach((btn) => {
-    btn.classList.toggle("active", (btn.dataset.theme || "") === (themeClass || ""));
+function replayContainerAnimations(containerEl) {
+  if (!containerEl) return;
+  containerEl.querySelectorAll(".stagger").forEach((el) => {
+    el.style.animation = "none";
+    void el.offsetHeight;
+    el.style.animation = "";
   });
 }
 
 /**
- * Switches visible main view panel and animates child sections with stagger.
+ * Switches primary sidebar tab and replays entry animations cleanly.
  */
 function switchTab(tabId) {
   document.querySelectorAll("#app-nav .nav-item[data-tab]").forEach((btn) => {
@@ -109,16 +147,93 @@ function switchTab(tabId) {
   document.querySelectorAll(".view-panel").forEach((panel) => {
     const isTarget = panel.id === tabId;
     panel.classList.toggle("active", isTarget);
+    if (isTarget) replayContainerAnimations(panel);
   });
 
-  const titleEl = document.getElementById("hdrViewLabel");
-  if (titleEl && TAB_TITLES[tabId]) {
-    titleEl.textContent = TAB_TITLES[tabId];
-  }
+  setText("hdrViewLabel", TAB_TITLES[tabId] || tabId);
 }
 
 /**
- * Sends an authenticated JSON command to /api/app/action and applies returned state.
+ * Switches internal pill sub-tabs inside grouped domain modules (SimTools, Messe, Database, Settings).
+ */
+function switchSubTab(groupName, subTabId) {
+  document.querySelectorAll(`.subnav-bar[data-subtab-group="${groupName}"] .subnav-btn`).forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.subtab === subTabId);
+  });
+
+  document.querySelectorAll(`.subtab-pane[data-subtab-group="${groupName}"]`).forEach((pane) => {
+    const isTarget = pane.id === subTabId;
+    pane.classList.toggle("active", isTarget);
+    if (isTarget) replayContainerAnimations(pane);
+  });
+
+  localStorage.setItem(`${SUBTAB_STORAGE_PREFIX}${groupName}`, subTabId);
+}
+
+/**
+ * Applies CSS color theme class and updates Settings Appearance picker cards.
+ */
+function applyTheme(themeClass) {
+  VALID_THEMES.forEach((cls) => document.body.classList.remove(cls));
+  const cleanTheme = VALID_THEMES.includes(themeClass) ? themeClass : "";
+  if (cleanTheme) document.body.classList.add(cleanTheme);
+  localStorage.setItem(THEME_STORAGE_KEY, cleanTheme);
+
+  document.querySelectorAll(".theme-picker").forEach((card) => {
+    card.classList.toggle("active", (card.dataset.theme || "") === cleanTheme);
+  });
+}
+
+/**
+ * Switches CSS Grid layout structure while preserving active theme and animation flags.
+ */
+function applyLayout(layoutClass) {
+  VALID_LAYOUTS.forEach((cls) => document.body.classList.remove(cls));
+  const target = VALID_LAYOUTS.includes(layoutClass) ? layoutClass : "layout-1";
+  document.body.classList.add(target);
+  localStorage.setItem(LAYOUT_STORAGE_KEY, target);
+
+  document.querySelectorAll(".layout-picker").forEach((card) => {
+    card.classList.toggle("active", card.dataset.layout === target);
+  });
+}
+
+/**
+ * Updates glassmorphism backdrop blur intensity via CSS root variable.
+ */
+function applyUiBlur(blurPx) {
+  const num = Math.max(8, Math.min(36, parseInt(blurPx || "20", 10)));
+  document.documentElement.style.setProperty("--glass-blur", `${num}px`);
+  localStorage.setItem(BLUR_STORAGE_KEY, String(num));
+
+  const slider = document.getElementById("uiBlurSlider");
+  if (slider && document.activeElement !== slider) slider.value = String(num);
+  setText("uiBlurVal", `${num} px`);
+}
+
+/**
+ * Enables or disables fade-in-up tab animations across the interface.
+ */
+function toggleUiAnimations(enabled) {
+  const on = Boolean(enabled);
+  document.body.classList.toggle("no-animations", !on);
+  localStorage.setItem(ANIM_STORAGE_KEY, on ? "1" : "0");
+  setChecked("uiAnimToggle", on);
+}
+
+/**
+ * Resets GUI Theme, Layout, Glass Blur, and Animations back to Holo Glass defaults.
+ */
+function resetUiAppearanceDefaults() {
+  applyTheme("");
+  applyLayout("layout-1");
+  applyUiBlur(20);
+  toggleUiAnimations(true);
+  showToast("GUI-Erscheinungsbild auf Holo Standard zurückgesetzt");
+}
+
+/**
+ * Sends an authenticated action payload to /api/app/action and applies returned state.
  */
 async function sendAppAction(action, payload = {}) {
   try {
@@ -144,47 +259,65 @@ async function sendAppAction(action, payload = {}) {
 }
 
 /**
- * Generates shared Dashboard motor bars, SimTools tuning sliders, manual pose rows, and single-motor controls once.
+ * Generates dynamic SimTools tuning rows, manual sliders, single-motor sliders, and debug monitors.
  */
 function buildDynamicControls() {
-  const motorList = document.getElementById("dashMotorsList");
-  motorList.innerHTML = Array.from({ length: 6 }, (_, i) => `
-    <div class="motor-row">
-      <span class="font-mono" style="color:var(--color-text-muted); font-size:0.82rem;">M${i + 1}</span>
-      <div class="motor-track"><div id="motorBar${i}" class="motor-fill"></div></div>
-      <span id="motorVal${i}" class="font-mono" style="font-size:0.78rem; text-align:right;">+0.100 rad</span>
-      <span id="sensorBadge${i}" class="sensor-pill font-mono">S${i + 1}</span>
-    </div>
-  `).join("");
+  const masterBox = document.getElementById("masterTuningSliders");
+  if (masterBox) masterBox.innerHTML = MASTER_TUNING_SPECS.map((s) => renderTuningSliderHtml(s, false)).join("");
 
-  document.getElementById("tuningAxisRows").innerHTML = AXIS_TUNING_SPECS.map((s) => renderTuningSliderHtml(s, true)).join("");
-  document.getElementById("tuningCueRows").innerHTML = CUE_TUNING_SPECS.map((s) => renderTuningSliderHtml(s, false)).join("");
+  const axisBox = document.getElementById("axisTuningSliders");
+  if (axisBox) axisBox.innerHTML = AXIS_TUNING_SPECS.map((s) => renderTuningSliderHtml(s, true)).join("");
 
-  document.getElementById("manualPoseRows").innerHTML = MANUAL_POSE_SPECS.map((s) => `
-    <div class="slider-row">
-      <span class="slider-label">${s.label}</span>
-      <input type="range" class="glass-slider" id="pose_${s.key}" min="${s.min}" max="${s.max}" step="${s.step}" value="0"
-        oninput="onManualPoseInput('${s.key}', this.value)" />
-      <span id="poseVal_${s.key}" class="slider-val font-mono">0.0</span>
-    </div>
-  `).join("");
+  const cueBox = document.getElementById("cueingTuningSliders");
+  if (cueBox) cueBox.innerHTML = CUE_TUNING_SPECS.map((s) => renderTuningSliderHtml(s, false)).join("");
 
-  document.getElementById("singleMotorGrid").innerHTML = Array.from({ length: 6 }, (_, i) => `
-    <div class="slider-row">
-      <span class="slider-label font-mono">Motor ${i + 1}</span>
-      <input type="range" class="glass-slider" id="sm_${i}" min="-0.90" max="1.50" step="0.02" value="0.10"
-        oninput="onSingleMotorInput(${i}, this.value)" />
-      <div class="slider-meta">
-        <span id="smVal_${i}" class="slider-val font-mono">+0.10 rad</span>
-        <button type="button" class="btn-glass btn-sm" onclick="onSingleMotorInput(${i}, 0.10)">0.1</button>
+  const poseBox = document.getElementById("manualPoseSliders");
+  if (poseBox) {
+    poseBox.innerHTML = MANUAL_POSE_SPECS.map((s) => `
+      <div class="slider-row">
+        <span class="slider-label">${s.label}</span>
+        <input type="range" class="glass-slider" id="pose_${s.key}" min="${s.min}" max="${s.max}" step="${s.step}" value="0"
+          oninput="onManualPoseInput('${s.key}', this.value)" />
+        <span id="poseVal_${s.key}" class="slider-val font-mono">0.0</span>
       </div>
-    </div>
-  `).join("");
+    `).join("");
+  }
+
+  const singleGrid = document.getElementById("singleMotorsGrid");
+  if (singleGrid) {
+    singleGrid.innerHTML = Array.from({ length: 6 }, (_, i) => `
+      <div class="slider-row">
+        <span class="slider-label font-mono">Motor ${i + 1}</span>
+        <input type="range" class="glass-slider" id="sm_${i}" min="-0.90" max="1.50" step="0.02" value="0.10"
+          oninput="onSingleMotorInput(${i}, this.value)" />
+        <div class="slider-meta">
+          <span id="smVal_${i}" class="slider-val font-mono">+0.10 rad</span>
+          <button type="button" class="btn-glass btn-sm" onclick="onSingleMotorInput(${i}, 0.10)">0.1</button>
+        </div>
+      </div>
+    `).join("");
+  }
+
+  const sensorGrid = document.getElementById("sensorGrid");
+  if (sensorGrid) {
+    sensorGrid.innerHTML = Array.from({ length: 6 }, (_, i) => `
+      <div id="sensorBadge${i}" class="sensor-pill font-mono" style="text-align:center; padding:0.45rem 0.4rem;">H${i + 1}</div>
+    `).join("");
+  }
+
+  const cmdGrid = document.getElementById("cmdAnglesGrid");
+  if (cmdGrid) {
+    cmdGrid.innerHTML = Array.from({ length: 6 }, (_, i) => `
+      <div class="motor-row">
+        <span class="font-mono" style="color:var(--color-text-muted); font-size:0.8rem;">M${i + 1}</span>
+        <div class="motor-track"><div id="motorBar${i}" class="motor-fill"></div></div>
+        <span id="motorVal${i}" class="font-mono" style="font-size:0.76rem; text-align:right;">+0.100 rad</span>
+        <span id="actMotorVal${i}" class="font-mono" style="font-size:0.72rem; color:var(--color-text-dim);">Ist +0.00</span>
+      </div>
+    `).join("");
+  }
 }
 
-/**
- * Renders one slider row template with optional direction inversion toggle.
- */
 function renderTuningSliderHtml(spec, hasDir) {
   const dirHtml = hasDir && spec.dirKey
     ? `<input type="checkbox" id="dir_${spec.dirKey}" class="premium-toggle" title="Invertieren"
@@ -203,116 +336,139 @@ function renderTuningSliderHtml(spec, hasDir) {
   `;
 }
 
-/**
- * Streams live tuning slider changes immediately to the controller.
- */
 function onTuningInput(key, rawVal) {
   const val = parseFloat(rawVal);
-  const valEl = document.getElementById(`tuneVal_${key}`);
-  if (valEl) valEl.textContent = val.toFixed(2);
+  setText(`tuneVal_${key}`, val.toFixed(2));
+  if (key === "masterIntensity") {
+    const pct = `${Math.round(val * 100)}%`;
+    setText("tuningMasterPctBadge", pct);
+    setText("dashMasterBadge", pct);
+  }
   sendAppAction("update_tuning", { key, value: val });
 }
 
-/**
- * Updates manual pose draft and pushes inverse kinematics targets to ESP32.
- */
 function onManualPoseInput(key, rawVal) {
   const val = parseFloat(rawVal);
   manualPoseDraft[key] = val;
-  const valEl = document.getElementById(`poseVal_${key}`);
-  if (valEl) valEl.textContent = val.toFixed(1);
+  setText(`poseVal_${key}`, val.toFixed(1));
   sendAppAction("set_manual_pose", manualPoseDraft);
 }
 
-/**
- * Updates single motor slider and sends updated 6-motor target array.
- */
 function onSingleMotorInput(idx, rawVal) {
   const val = parseFloat(rawVal);
   const slider = document.getElementById(`sm_${idx}`);
-  const valEl = document.getElementById(`smVal_${idx}`);
   if (slider && document.activeElement !== slider) slider.value = val;
-  if (valEl) valEl.textContent = `${val >= 0 ? "+" : ""}${val.toFixed(2)} rad`;
+  setText(`smVal_${idx}`, `${val >= 0 ? "+" : ""}${val.toFixed(2)} rad`);
   sendAppAction("set_single_motor", { motorIdx: idx, angleRad: val });
 }
 
+function formatCountdownSec(secVal) {
+  const sec = Math.max(0, Math.round(Number(secVal || 0)));
+  const m = String(Math.floor(sec / 60)).padStart(2, "0");
+  const s = String(sec % 60).padStart(2, "0");
+  return `${m}:${s}`;
+}
+
 /**
- * Updates only lightweight telemetry DOM elements (font-mono nodes, bars, 3D canvas) at 30-60 Hz.
+ * Updates high-frequency 60 Hz DOM elements, status indicators, and 3D canvas without DOM rebuilds.
  */
 function applyFastTelemetry(frame) {
   latestTelemetry = frame;
   const esp = frame.espState || {};
   const g = frame.gForces || {};
   const p = frame.pose || {};
-
-  const comDot = document.getElementById("hdrComDot");
-  const comText = document.getElementById("hdrComText");
   const estopLatched = Boolean(esp.eStopActive || esp.stateId === 9 || frame.sessionPhase === "EMERGENCY_STOP");
 
-  if (comDot) {
-    comDot.className = "pulse-dot" + (estopLatched ? " alarm" : esp.connected ? " online" : "");
-  }
-  if (comText) {
-    comText.textContent = esp.connected ? `COM: ${esp.port}` : "COM: DRY-RUN";
-  }
-
-  document.getElementById("hdrEspState").textContent = `ESP32: ${esp.stateName || "WARTET"}`;
-  document.getElementById("hdrUdpBadge").textContent = `UDP: ${Number(frame.udpRateHz || 0).toFixed(1)} Hz`;
+  const comDot = document.getElementById("headerComDot");
+  if (comDot) comDot.className = "pulse-dot" + (estopLatched ? " alarm" : esp.connected ? " online" : "");
+  setText("headerComText", esp.connected ? `COM: ${esp.port}` : "COM: DRY-RUN");
+  setText("headerEspState", `ESP32: ${esp.stateName || "WARTET"}`);
+  setText("headerUdpBadge", `UDP: ${Number(frame.udpRateHz || 0).toFixed(1)} Hz`);
+  if (frame.sessionPhase) setText("headerPhaseBadge", frame.sessionPhase);
 
   const navEstop = document.getElementById("navEstopBtn");
-  const navEstopTip = document.getElementById("navEstopTip");
   if (navEstop) navEstop.classList.toggle("estop-latched", estopLatched);
-  if (navEstopTip) navEstopTip.textContent = estopLatched ? "NOT-STOPP QUITT." : "NOT-STOPP AUSLÖSEN";
+  setText("navEstopTip", estopLatched ? "NOT-STOPP QUITT." : "NOT-STOPP AUSLÖSEN");
 
-  const udpBtn = document.getElementById("dashUdpBtn");
-  if (udpBtn) udpBtn.textContent = frame.udpRunning ? "Stoppen" : "Starten";
+  setChecked("headerMesseToggle", frame.messeMode);
+  setText("hdrMesseLbl", frame.messeMode ? "MESSE" : "FREIZEIT");
+  setChecked("dashUdpToggle", frame.udpRunning);
+  setChecked("f1UdpToggle", frame.udpRunning);
+  setChecked("dashMockToggle", frame.mockF1Running);
+  setChecked("mockF1Toggle", frame.mockF1Running);
+  setChecked("overlayToggle", frame.overlayVisible);
 
-  document.getElementById("dashOverlayToggle").checked = Boolean(frame.overlayVisible);
-  document.getElementById("dashMockToggle").checked = Boolean(frame.mockF1Running);
-  document.getElementById("hdrMesseToggle").checked = Boolean(frame.messeMode);
-  document.getElementById("hdrMesseLbl").textContent = frame.messeMode ? "MESSE" : "FREIZEIT";
+  const udpPortNum = frame.udpPort || 4123;
+  setText("dashUdpPort", udpPortNum);
+  const udpDescEl = document.getElementById("dashUdpDesc");
+  if (udpDescEl) {
+    const rate = Number(frame.udpRateHz || 0).toFixed(1);
+    udpDescEl.textContent = frame.udpRunning
+      ? `UDP Port ${udpPortNum} aktiv · ${rate} Hz`
+      : `UDP Port ${udpPortNum} pausiert · ${rate} Hz`;
+  }
 
-  document.getElementById("valGLong").textContent = `${Number(g.long || 0) >= 0 ? "+" : ""}${Number(g.long || 0).toFixed(2)} G`;
-  document.getElementById("valGLat").textContent = `${Number(g.lat || 0) >= 0 ? "+" : ""}${Number(g.lat || 0).toFixed(2)} G`;
-  document.getElementById("valGVert").textContent = `${Number(g.vert || 0) >= 0 ? "+" : ""}${Number(g.vert || 0).toFixed(2)} G`;
-  document.getElementById("valRotPose").textContent = `${Number(p.pitchDeg || 0).toFixed(1)} / ${Number(p.rollDeg || 0).toFixed(1)} / ${Number(p.yawDeg || 0).toFixed(1)}°`;
-  document.getElementById("valTransPose").textContent = `${Number(p.surgeCm || 0).toFixed(1)} / ${Number(p.swayCm || 0).toFixed(1)} / ${Number(p.heaveCm || 0).toFixed(1)} cm`;
-  document.getElementById("valSessionFfb").textContent = `${frame.wheelbaseFfb ?? 70}% · ${frame.sessionPhase || "IDLE"}`;
-  document.getElementById("dashPacketStr").textContent = frame.lastPacketStr || "";
+  setText("dashEngineDesc", esp.connected
+    ? `ESP32 (${esp.port}) Status: ${esp.stateName || "BEREIT"}`
+    : `Simulation / Dry-Run · Status: ${esp.stateName || "WARTET"}`);
 
-  const angles = frame.cmdAnglesRad || [0.1, 0.1, 0.1, 0.1, 0.1, 0.1];
+  const heroTitle = document.getElementById("dashHeroTitle");
+  if (heroTitle) {
+    if (estopLatched) {
+      heroTitle.innerHTML = 'Emergency <span class="text-brand" style="font-weight:500;">Stop</span>';
+    } else if (frame.sessionPhase === "ACTIVE_DRIVING" || frame.udpReceiving) {
+      heroTitle.innerHTML = 'Motion <span class="text-brand" style="font-weight:500;">Live</span>';
+    } else {
+      heroTitle.innerHTML = 'Ready to <span class="text-brand" style="font-weight:500;">Drive</span>';
+    }
+  }
+
+  setText("gLongVal", `${Number(g.long || 0) >= 0 ? "+" : ""}${Number(g.long || 0).toFixed(2)}`);
+  setText("gLatVal", `${Number(g.lat || 0) >= 0 ? "+" : ""}${Number(g.lat || 0).toFixed(2)}`);
+  setText("gVertVal", `${Number(g.vert || 0) >= 0 ? "+" : ""}${Number(g.vert || 0).toFixed(2)}`);
+  setText("lastPacketBadge", frame.lastPacketStr || "");
+
+  setText("setComStatus", `${esp.port || "COM6"} · ${esp.baudRate || 115200}`);
+  setText("setUdpStatus", `${udpPortNum} · ${Number(frame.udpRateHz || 0).toFixed(1)} Hz`);
+  if (frame.wheelbaseFfb !== undefined && frame.wheelbaseFfb !== null) {
+    setText("setWheelbaseStatus", `${frame.wheelbaseFfb}%`);
+  }
+
+  const cmdAngles = frame.cmdAnglesRad || [0.1, 0.1, 0.1, 0.1, 0.1, 0.1];
+  const actAngles = frame.actAnglesRad || [0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
   const sensors = frame.sensors || [false, false, false, false, false, false];
   for (let i = 0; i < 6; i++) {
-    const rad = Number(angles[i] ?? 0.1);
+    const rad = Number(cmdAngles[i] ?? 0.1);
+    const act = Number(actAngles[i] ?? 0.0);
     const pct = Math.max(0, Math.min(100, ((rad - (-0.9)) / (1.5 - (-0.9))) * 100));
     const bar = document.getElementById(`motorBar${i}`);
-    const valEl = document.getElementById(`motorVal${i}`);
     const sensEl = document.getElementById(`sensorBadge${i}`);
     if (bar) bar.style.width = `${pct.toFixed(1)}%`;
-    if (valEl) valEl.textContent = `${rad >= 0 ? "+" : ""}${rad.toFixed(3)} rad`;
+    setText(`motorVal${i}`, `${rad >= 0 ? "+" : ""}${rad.toFixed(3)} rad`);
+    setText(`actMotorVal${i}`, `Ist ${act >= 0 ? "+" : ""}${act.toFixed(2)}`);
     if (sensEl) sensEl.classList.toggle("homed", Boolean(sensors[i]));
   }
 
   const csvInfo = frame.csv || {};
-  const dockCsv = document.getElementById("dockCsvBtn");
-  const cfgCsvToggle = document.getElementById("cfgCsvToggle");
-  const cfgCsvStatus = document.getElementById("cfgCsvStatus");
-  if (dockCsv) dockCsv.classList.toggle("btn-accent", Boolean(csvInfo.active));
-  if (cfgCsvToggle) cfgCsvToggle.checked = Boolean(csvInfo.active);
-  if (cfgCsvStatus) cfgCsvStatus.textContent = csvInfo.active ? `AKTIV (${csvInfo.rows || 0})` : "Inaktiv";
+  const csvBtn = document.getElementById("csvToggleBtn");
+  if (csvBtn) csvBtn.textContent = csvInfo.active ? "CSV Stoppen" : "CSV Starten";
+  setText("csvStatusText", csvInfo.active ? `AKTIV (${csvInfo.rows || 0} Zeilen)` : "Inaktiv");
+  setText("csvPathText", csvInfo.path || "Keine aktive Datei");
 
-  renderHexapod3D(p, angles);
+  renderHexapod3D(p, cmdAngles);
 }
 
 /**
- * Hydrates presets, sliders, queue table, setup fields, and console logs cleanly.
+ * Hydrates presets, sliders, queue, leaderboard, settings, and serial logs cleanly.
  */
 function applyFullState(state) {
   latestState = state;
   const studio = state.studio || {};
   const session = state.session || {};
   const pub = state.public || {};
+  const adminQueue = state.adminQueue || {};
   const settings = pub.settings || {};
+  const tuning = studio.tuning || {};
 
   applyFastTelemetry({
     ...studio,
@@ -323,96 +479,179 @@ function applyFullState(state) {
     wheelbaseFfb: session.wheelbaseFfbPercent,
   });
 
+  // Dashboard Driver & Presets
   syncSelectOptions("dashPresetSelect", studio.presetNames || [], studio.activePreset);
-  syncSelectOptions("tuningPresetSelect", studio.presetNames || [], studio.activePreset);
+  syncSelectOptions("presetSelect", studio.presetNames || [], studio.activePreset);
+  syncSelectOptions("dbNewDriverPreset", studio.presetNames || [], "Standard");
+  syncSelectOptions("dashGameSelect", studio.availableGames || ["F1 24"], studio.selectedGame);
+  syncSelectOptions("gameSelect", studio.availableGames || ["F1 24"], studio.selectedGame);
 
-  const tuning = studio.tuning || {};
-  AXIS_TUNING_SPECS.forEach((spec) => {
+  setText("dashPresetName", studio.activePreset || "Standard");
+  const masterPct = `${Math.round(Number(tuning.masterIntensity ?? 1.0) * 100)}%`;
+  setText("dashMasterBadge", masterPct);
+  setText("tuningMasterPctBadge", masterPct);
+
+  const driver = session.driver || pub.activeDriver;
+  const driverLabel = driver ? `#${driver.ticketNumber} ${driver.nickname}` : (state.messeMode ? "Bereit für nächsten Fahrer" : "Freizeit Direktbetrieb");
+  setText("dashDriverName", driverLabel);
+  setText("dashSessionPhase", `Phase: ${session.phase || "IDLE"} · FFB ${session.wheelbaseFfbPercent ?? 70}%`);
+  setText("dashLapProgress", `${session.completedFlyingLaps ?? 0} / ${session.targetLaps ?? settings.targetLaps ?? 3}`);
+  setText("dashTimeLeft", formatCountdownSec(session.raceRemainingSec));
+  setText("dashQueueCount", String(pub.queueCount ?? (pub.waitingQueue || []).length));
+
+  // Hero subtitle reflects active mode
+  setText("dashHeroSub", state.messeMode
+    ? "Messe-Autopilot aktiv — Warteschlange, F1 UDP & In-Game Overlay gekoppelt."
+    : "Freizeit-Modus aktiv — Uneingeschränktes direktes 6DoF Fahren.");
+
+  // Tuning sliders
+  [...MASTER_TUNING_SPECS, ...AXIS_TUNING_SPECS, ...CUE_TUNING_SPECS].forEach((spec) => {
     syncSliderValue(`tune_${spec.key}`, `tuneVal_${spec.key}`, tuning[spec.key], 2);
     if (spec.dirKey) {
-      const chk = document.getElementById(`dir_${spec.dirKey}`);
-      if (chk) chk.checked = Number(tuning[spec.dirKey] || 1) < 0;
+      setChecked(`dir_${spec.dirKey}`, Number(tuning[spec.dirKey] || 1) < 0);
     }
   });
-  CUE_TUNING_SPECS.forEach((spec) => {
-    syncSliderValue(`tune_${spec.key}`, `tuneVal_${spec.key}`, tuning[spec.key], 2);
-  });
 
+  // Single motors & Sine state
   const singleMotors = studio.singleMotorsRad || [0.1, 0.1, 0.1, 0.1, 0.1, 0.1];
   for (let i = 0; i < 6; i++) {
-    const slider = document.getElementById(`sm_${i}`);
-    const valEl = document.getElementById(`smVal_${i}`);
     const rad = Number(singleMotors[i] ?? 0.1);
+    const slider = document.getElementById(`sm_${i}`);
     if (slider && document.activeElement !== slider) slider.value = rad;
-    if (valEl) valEl.textContent = `${rad >= 0 ? "+" : ""}${rad.toFixed(2)} rad`;
+    setText(`smVal_${i}`, `${rad >= 0 ? "+" : ""}${rad.toFixed(2)} rad`);
   }
 
   const sine = studio.sine || {};
-  const sineBtn = document.getElementById("sineToggleBtn");
-  if (sineBtn) sineBtn.textContent = sine.active ? "Sinus STOPPEN" : "Sinus STARTEN";
+  setText("sineToggleBtn", sine.active ? "Sinus STOPPEN" : "Sinus STARTEN");
+  syncSelectValue("sineAxisSelect", sine.axis || "heaveCm");
+  syncSliderValue("sineFreqSlider", "sineFreqVal", sine.freqHz, 1, " Hz");
+  syncSliderValue("sineAmpSlider", "sineAmpVal", sine.amp, 1);
 
-  // Hardware & System Setup controls
+  // Hardware Config
   const hw = studio.hardware || {};
   const comOpts = (studio.comPorts || []).map((c) => c.port);
   if (hw.serialPort && !comOpts.includes(hw.serialPort)) comOpts.unshift(hw.serialPort);
-  syncSelectOptions("cfgComSelect", comOpts, hw.serialPort);
-  const baudSel = document.getElementById("cfgBaudSelect");
-  if (baudSel && document.activeElement !== baudSel) baudSel.value = String(hw.baudRate || 115200);
-  const autoRec = document.getElementById("cfgAutoReconnect");
-  if (autoRec) autoRec.checked = Boolean(hw.autoReconnect);
-
+  syncSelectOptions("comPortSelect", comOpts, hw.serialPort);
+  syncSelectValue("baudRateSelect", String(hw.baudRate || 115200));
+  setChecked("autoReconnectToggle", hw.autoReconnect);
+  setChecked("setAutoReconnectToggle", hw.autoReconnect);
   syncInputNumber("hwRunUs", hw.runningIntervalUs);
-  syncInputNumber("hwTransUs", hw.transitIntervalUs);
+  syncInputNumber("hwTransitUs", hw.transitIntervalUs);
   syncInputNumber("hwHomeUs", hw.homeIntervalUs);
-  syncInputNumber("hwUdpPort", hw.f1UdpPort);
-  syncInputNumber("hwNormRad", hw.normalPositionRad);
+  syncInputNumber("udpPortInput", hw.f1UdpPort);
+  syncInputNumber("hwNormalRad", hw.normalPositionRad);
   syncInputNumber("hwBaseRad", hw.basePositionRad);
 
-  const udpPortSpan = document.getElementById("dashUdpPort");
-  if (udpPortSpan) udpPortSpan.textContent = String(hw.f1UdpPort || 4123);
-
-  // Queue & Booth Automation
-  const autoCycleChk = document.getElementById("queueAutoCycleToggle");
-  if (autoCycleChk) autoCycleChk.checked = Boolean(session.autoCycleEnabled);
+  // Messe & Session Controls
+  setChecked("autoCycleToggle", session.autoCycleEnabled);
   document.querySelectorAll("#sessionStepper .step-node").forEach((node) => {
     node.classList.toggle("active", node.dataset.step === session.phase);
   });
+  setText("sessionDriverText", driver ? `#${driver.ticketNumber} ${driver.nickname}` : "Kein Fahrer");
+  setText("sessionPhaseText", session.phase || "IDLE");
+  setText("sessionLapText", `${session.completedFlyingLaps ?? 0} / ${session.targetLaps ?? settings.targetLaps ?? 3}`);
+  setText("sessionTimeText", formatCountdownSec(session.raceRemainingSec));
 
+  syncInputNumber("targetLapsInput", settings.targetLaps);
+  syncInputNumber("slotDurationInput", settings.slotDurationSec);
+  syncInputNumber("activeTrackInput", settings.activeTrack);
+
+  syncSelectValue("hudDeltaRefSelect", settings.hudDeltaReference || "session_best");
+  setChecked("hudPodCenter", settings.hudShowCenterTiming !== false);
+  setChecked("hudPodLeft", settings.hudShowLeftSectorsG !== false);
+  setChecked("hudPodRight", settings.hudShowRightTelemetry !== false);
+  setChecked("hudPodRecord", settings.hudShowBestRecord !== false);
+  setChecked("hudPodStatus", settings.hudShowHexaStatus !== false);
+
+  syncSelectValue("operatingModeSelect", settings.operatingMode || "MESSE");
+  setChecked("checkinEnabledToggle", settings.checkinEnabled !== false);
+  syncSelectValue("leaderboardScopeSelect", settings.leaderboardScope || "today");
+
+  const ngrokBase = state.ngrokUrl || settings.publicBaseUrl || "http://127.0.0.1:8000";
+  setText("ngrokUrlText", `${ngrokBase.replace(/\/$/, "")}/checkin`);
+  const onlineLink = document.getElementById("linkOnlineAdmin");
+  if (onlineLink && state.localUrls?.admin) onlineLink.href = state.localUrls.admin;
+
+  // Queue & Leaderboard Tables (Database Tab)
+  renderQueueTable(pub);
+  renderLeaderboardTable(pub);
+  renderDatabaseKpis(pub, adminQueue);
+
+  // Serial Console & TX log
+  setChecked("logTxToggle", studio.logPacketTx);
+  const consoleEl = document.getElementById("serialConsoleBox");
+  if (consoleEl && Array.isArray(studio.serialLogs)) {
+    const prevAtBottom = consoleEl.scrollHeight - consoleEl.scrollTop <= consoleEl.clientHeight + 24;
+    consoleEl.textContent = studio.serialLogs.length ? studio.serialLogs.join("\n") : "Keine seriellen Ausgaben.";
+    if (prevAtBottom) consoleEl.scrollTop = consoleEl.scrollHeight;
+  }
+}
+
+function renderQueueTable(pub) {
   const rows = [];
   if (pub.activeDriver) rows.push(pub.activeDriver);
   (pub.calledDrivers || []).forEach((d) => rows.push(d));
   (pub.waitingQueue || []).forEach((d) => rows.push(d));
-  document.getElementById("queueCountsBadge").textContent = `${(pub.waitingQueue || []).length} wartend · ${(pub.calledDrivers || []).length} aufgerufen`;
-  document.getElementById("queueTableBody").innerHTML = rows.length
-    ? rows.map((d) => `
-        <tr>
-          <td class="font-mono">#${d.ticketNumber}</td>
-          <td>${escapeHtml(d.nickname)}</td>
-          <td class="font-mono">${escapeHtml(d.status)}</td>
-          <td>${escapeHtml(d.experiencePreset)}</td>
-        </tr>
-      `).join("")
-    : '<tr><td colspan="4" style="color:var(--color-text-dim); text-align:center;">Warteschlange leer</td></tr>';
 
-  const qrUrlEl = document.getElementById("appNgrokUrl");
-  if (qrUrlEl && state.ngrokUrl) qrUrlEl.textContent = `${state.ngrokUrl.replace(/\/$/, "")}/checkin`;
-  const onlineLink = document.getElementById("linkOnlineAdmin");
-  if (onlineLink && state.localUrls?.admin) onlineLink.href = state.localUrls.admin;
+  setText("queueCountsBadge", `${(pub.waitingQueue || []).length} wartend · ${(pub.calledDrivers || []).length} aufgerufen`);
+  const tbody = document.getElementById("queueTableBody");
+  if (!tbody) return;
 
-  // HUD pods & Serial Console
-  document.getElementById("hudPodBest").checked = settings.hudShowBestRecord !== false;
-  document.getElementById("hudPodCenter").checked = settings.hudShowCenterTiming !== false;
-  document.getElementById("hudPodHexa").checked = settings.hudShowHexaStatus !== false;
-  document.getElementById("hudPodLeft").checked = settings.hudShowLeftSectorsG !== false;
-  document.getElementById("hudPodRight").checked = settings.hudShowRightTelemetry !== false;
-  document.getElementById("cfgLogTxToggle").checked = Boolean(studio.logPacketTx);
-
-  const consoleEl = document.getElementById("serialConsoleBox");
-  if (consoleEl && Array.isArray(studio.serialLogs)) {
-    const prevAtBottom = consoleEl.scrollHeight - consoleEl.scrollTop <= consoleEl.clientHeight + 24;
-    consoleEl.textContent = studio.serialLogs.length ? studio.serialLogs.join("\n") : "Keine Log-Einträge.";
-    if (prevAtBottom) consoleEl.scrollTop = consoleEl.scrollHeight;
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="5" style="color:var(--color-text-dim); text-align:center;">Warteschlange leer</td></tr>';
+    return;
   }
+
+  tbody.innerHTML = rows.map((d) => {
+    const vipTag = d.isVip ? ' <span class="header-sub-pill" style="color:var(--color-brand); border-color:var(--color-brand);">VIP</span>' : "";
+    const actionsHtml = (d.status === "WAITING" || d.status === "CALLED")
+      ? `
+        <button type="button" class="btn-glass btn-sm" onclick="callDriverByIdAction(${d.id})">Aufrufen</button>
+        <button type="button" class="btn-glass btn-sm" onclick="requeueDriverAction(${d.id})">Ans Ende</button>
+        <button type="button" class="btn-glass btn-danger btn-sm" onclick="removeDriverAction(${d.id})">Entfernen</button>
+      `
+      : '<span class="card-subtitle font-mono">Aktiv</span>';
+    return `
+      <tr>
+        <td class="font-mono">#${d.ticketNumber}</td>
+        <td>${escapeHtml(d.nickname)}${vipTag}</td>
+        <td class="font-mono">${escapeHtml(d.status)}</td>
+        <td>${escapeHtml(d.experiencePreset)}</td>
+        <td style="text-align:right; display:flex; justify-content:flex-end; gap:0.4rem;">${actionsHtml}</td>
+      </tr>
+    `;
+  }).join("");
+}
+
+function renderLeaderboardTable(pub) {
+  const tbody = document.getElementById("leaderboardTableBody");
+  if (!tbody) return;
+  const rows = pub.leaderboard || [];
+  if (!rows.length) {
+    tbody.innerHTML = '<tr><td colspan="5" style="color:var(--color-text-dim); text-align:center;">Noch keine validen Rundenzeiten erfasst</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.map((r) => `
+    <tr>
+      <td class="font-mono">#${r.rank}</td>
+      <td>${escapeHtml(r.nickname)}</td>
+      <td class="font-mono text-brand">${escapeHtml(r.lapTimeFormatted)}</td>
+      <td>${escapeHtml(r.experiencePreset)}</td>
+      <td>${escapeHtml(r.trackName)}</td>
+    </tr>
+  `).join("");
+}
+
+function renderDatabaseKpis(pub, adminQueue) {
+  const waitingTotal = (pub.waitingQueue || []).length + (pub.calledDrivers || []).length;
+  const recentCompleted = (adminQueue.recentHistory || []).filter((r) => r.status === "COMPLETED").length;
+  const boardCount = (pub.leaderboard || []).length;
+  const estMin = Math.round(Number(pub.nextCheckinWaitSec || 0) / 60);
+
+  setText("dbStatWaiting", waitingTotal);
+  setText("dbStatCompleted", recentCompleted);
+  setText("dbStatLeaderboardCount", boardCount);
+  setText("dbStatAvgWait", `${estMin} min`);
 }
 
 function syncSelectOptions(selectId, values, current) {
@@ -426,20 +665,22 @@ function syncSelectOptions(selectId, values, current) {
   if (current) sel.value = current;
 }
 
-function syncSliderValue(sliderId, valId, value, decimals) {
+function syncSelectValue(selectId, value) {
+  const sel = document.getElementById(selectId);
+  if (sel && value !== undefined && document.activeElement !== sel) sel.value = String(value);
+}
+
+function syncSliderValue(sliderId, valId, value, decimals, suffix = "") {
   if (value === undefined || value === null) return;
   const num = Number(value);
   const sEl = document.getElementById(sliderId);
-  const vEl = document.getElementById(valId);
   if (sEl && document.activeElement !== sEl) sEl.value = num;
-  if (vEl) vEl.textContent = num.toFixed(decimals);
+  setText(valId, `${num.toFixed(decimals)}${suffix}`);
 }
 
 function syncInputNumber(inputId, value) {
   const el = document.getElementById(inputId);
-  if (el && value !== undefined && document.activeElement !== el) {
-    el.value = value;
-  }
+  if (el && value !== undefined && document.activeElement !== el) el.value = value;
 }
 
 function escapeHtml(txt) {
@@ -448,59 +689,124 @@ function escapeHtml(txt) {
   }[ch]));
 }
 
-/**
- * Triggers interactive actions from UI controls.
- */
+/* ============================================================================
+   UI ACTION HANDLERS
+   ============================================================================ */
+
 function handleEstopButton() {
   const esp = latestTelemetry?.espState || {};
   const estopActive = Boolean(esp.eStopActive || esp.stateId === 9 || latestTelemetry?.sessionPhase === "EMERGENCY_STOP");
   sendAppAction(estopActive ? "clear_estop" : "trigger_estop");
 }
 
-function promptSaveNewPreset() {
-  const name = window.prompt("Name für das neue 6DoF Tuning-Preset:");
-  if (name && name.trim()) sendAppAction("save_new_preset", { name: name.trim() });
+function createCustomPreset() {
+  const inp = document.getElementById("newPresetNameInput");
+  const name = inp ? inp.value.trim() : "";
+  if (!name) {
+    showToast("Bitte einen Namen für das neue Preset eingeben");
+    return;
+  }
+  sendAppAction("save_new_preset", { name });
+  inp.value = "";
 }
 
 function deleteSelectedPreset() {
-  const sel = document.getElementById("tuningPresetSelect");
+  const sel = document.getElementById("presetSelect");
   if (sel && sel.value) sendAppAction("delete_preset", { presetName: sel.value });
+}
+
+function onSineParamInput() {
+  const freq = parseFloat(document.getElementById("sineFreqSlider")?.value || "0.8");
+  const amp = parseFloat(document.getElementById("sineAmpSlider")?.value || "4.0");
+  setText("sineFreqVal", `${freq.toFixed(1)} Hz`);
+  setText("sineAmpVal", amp.toFixed(1));
+  configureSineLive();
+}
+
+function configureSineLive() {
+  sendAppAction("configure_sine", {
+    axis: document.getElementById("sineAxisSelect")?.value || "heaveCm",
+    freqHz: parseFloat(document.getElementById("sineFreqSlider")?.value || "0.8"),
+    amp: parseFloat(document.getElementById("sineAmpSlider")?.value || "4.0"),
+  });
 }
 
 function toggleSineTest() {
   sendAppAction("toggle_sine", {
-    axis: document.getElementById("sineAxisSelect").value,
-    freqHz: parseFloat(document.getElementById("sineFreqInput").value || "0.8"),
-    amp: parseFloat(document.getElementById("sineAmpInput").value || "4.0"),
+    axis: document.getElementById("sineAxisSelect")?.value || "heaveCm",
+    freqHz: parseFloat(document.getElementById("sineFreqSlider")?.value || "0.8"),
+    amp: parseFloat(document.getElementById("sineAmpSlider")?.value || "4.0"),
   });
 }
 
 function connectConfiguredSerial() {
   sendAppAction("connect_serial", {
-    port: document.getElementById("cfgComSelect").value,
-    baudRate: parseInt(document.getElementById("cfgBaudSelect").value, 10),
+    port: document.getElementById("comPortSelect")?.value,
+    baudRate: parseInt(document.getElementById("baudRateSelect")?.value || "115200", 10),
   });
 }
 
 function applyEspHardwareLive() {
   sendAppAction("update_esp_hardware", {
-    runningIntervalUs: parseInt(document.getElementById("hwRunUs").value, 10),
-    transitIntervalUs: parseInt(document.getElementById("hwTransUs").value, 10),
-    homeIntervalUs: parseInt(document.getElementById("hwHomeUs").value, 10),
-    f1UdpPort: parseInt(document.getElementById("hwUdpPort").value, 10),
-    normalPositionRad: parseFloat(document.getElementById("hwNormRad").value),
-    basePositionRad: parseFloat(document.getElementById("hwBaseRad").value),
+    runningIntervalUs: parseInt(document.getElementById("hwRunUs")?.value || "1800", 10),
+    transitIntervalUs: parseInt(document.getElementById("hwTransitUs")?.value || "2500", 10),
+    homeIntervalUs: parseInt(document.getElementById("hwHomeUs")?.value || "4000", 10),
+    f1UdpPort: parseInt(document.getElementById("udpPortInput")?.value || "4123", 10),
+    normalPositionRad: parseFloat(document.getElementById("hwNormalRad")?.value || "0.10"),
+    basePositionRad: parseFloat(document.getElementById("hwBaseRad")?.value || "-0.45"),
+  });
+}
+
+function saveSessionParams() {
+  sendAppAction("update_hud_settings", {
+    targetLaps: parseInt(document.getElementById("targetLapsInput")?.value || "3", 10),
+    slotDurationSec: parseInt(document.getElementById("slotDurationInput")?.value || "300", 10),
+    activeTrack: (document.getElementById("activeTrackInput")?.value || "").trim(),
   });
 }
 
 function syncHudPods() {
   sendAppAction("update_hud_settings", {
-    hudShowBestRecord: document.getElementById("hudPodBest").checked,
-    hudShowCenterTiming: document.getElementById("hudPodCenter").checked,
-    hudShowHexaStatus: document.getElementById("hudPodHexa").checked,
-    hudShowLeftSectorsG: document.getElementById("hudPodLeft").checked,
-    hudShowRightTelemetry: document.getElementById("hudPodRight").checked,
+    hudDeltaReference: document.getElementById("hudDeltaRefSelect")?.value || "session_best",
+    hudShowBestRecord: Boolean(document.getElementById("hudPodRecord")?.checked),
+    hudShowCenterTiming: Boolean(document.getElementById("hudPodCenter")?.checked),
+    hudShowHexaStatus: Boolean(document.getElementById("hudPodStatus")?.checked),
+    hudShowLeftSectorsG: Boolean(document.getElementById("hudPodLeft")?.checked),
+    hudShowRightTelemetry: Boolean(document.getElementById("hudPodRight")?.checked),
   });
+}
+
+function syncBoothDisplaySettings() {
+  sendAppAction("update_hud_settings", {
+    operatingMode: document.getElementById("operatingModeSelect")?.value || "MESSE",
+    checkinEnabled: Boolean(document.getElementById("checkinEnabledToggle")?.checked),
+  });
+}
+
+function submitNewQueueDriver() {
+  const nameEl = document.getElementById("dbNewDriverName");
+  const nickname = nameEl ? nameEl.value.trim() : "";
+  if (!nickname) {
+    showToast("Bitte einen Fahrernamen eingeben");
+    return;
+  }
+  const preset = document.getElementById("dbNewDriverPreset")?.value || "Standard";
+  const isVip = Boolean(document.getElementById("dbNewDriverVipToggle")?.checked);
+  sendAppAction("queue_add_driver", { nickname, experiencePreset: preset, isVip });
+  nameEl.value = "";
+  setChecked("dbNewDriverVipToggle", false);
+}
+
+function callDriverByIdAction(entryId) {
+  sendAppAction("queue_call_id", { entryId });
+}
+
+function requeueDriverAction(entryId) {
+  sendAppAction("queue_requeue_id", { entryId });
+}
+
+function removeDriverAction(entryId) {
+  sendAppAction("queue_noshow_id", { entryId });
 }
 
 function sendRawSerial() {
@@ -518,12 +824,11 @@ function toggleKioskFullscreen() {
   }
 }
 
-async function exportConfigFile() {
-  const url = `/api/app/config.json?admin_token=${encodeURIComponent(ADMIN_TOKEN)}`;
-  window.open(url, "_blank");
+function exportConfigJson() {
+  window.open(`/api/app/config.json?admin_token=${encodeURIComponent(ADMIN_TOKEN)}`, "_blank");
 }
 
-async function importConfigFile(input) {
+async function importConfigJson(input) {
   const file = input.files?.[0];
   if (!file) return;
   try {
@@ -543,9 +848,10 @@ async function importConfigFile(input) {
   }
 }
 
-/**
- * Renders the 3D Stewart Platform wireframe and crank arms onto #hexapodCanvas.
- */
+/* ============================================================================
+   3D STEWART HEXAPOD CANVAS RENDERER
+   ============================================================================ */
+
 function renderHexapod3D(pose, anglesRad) {
   const canvas = document.getElementById("hexapodCanvas");
   if (!canvas) return;
@@ -554,7 +860,7 @@ function renderHexapod3D(pose, anglesRad) {
   const h = canvas.height;
   ctx.clearRect(0, 0, w, h);
 
-  const brand = getComputedStyle(document.body).getPropertyValue("--color-brand").trim() || "#8b5cf6";
+  const brand = getComputedStyle(document.body).getPropertyValue("--color-brand").trim() || "#a855f7";
   const proj = (pt) => project3D(pt, camYawDeg, camPitchDeg, w * 0.5, h * 0.62, 2.35);
 
   const yaw = (Number(pose.yawDeg || 0) * Math.PI) / 180;
@@ -584,16 +890,16 @@ function renderHexapod3D(pose, anglesRad) {
   }
 
   ctx.strokeStyle = brand;
-  ctx.lineWidth = 2.4;
+  ctx.lineWidth = 2.5;
   ctx.shadowColor = brand;
   ctx.shadowBlur = 12;
   drawPolygon(ctx, topProj);
   ctx.shadowBlur = 0;
 
   topProj.forEach(([px, py], i) => {
-    ctx.fillStyle = anglesRad[i] > 0.25 ? brand : "#f8fafc";
+    ctx.fillStyle = (anglesRad[i] || 0) > 0.25 ? brand : "#f8fafc";
     ctx.beginPath();
-    ctx.arc(px, py, 3.6, 0, Math.PI * 2);
+    ctx.arc(px, py, 3.8, 0, Math.PI * 2);
     ctx.fill();
   });
 }
@@ -627,9 +933,10 @@ function drawPolygon(ctx, pts) {
   ctx.stroke();
 }
 
-/**
- * Connects high-rate /ws/app WebSocket with automatic reconnect on drop.
- */
+/* ============================================================================
+   WEBSOCKET CONNECTION & BOOTSTRAP
+   ============================================================================ */
+
 function connectAppWebSocket() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const url = `${proto}://${location.host}/ws/app?admin_token=${encodeURIComponent(ADMIN_TOKEN)}`;
@@ -648,24 +955,23 @@ function connectAppWebSocket() {
     }
   };
 
-  wsSocket.onclose = () => {
-    setTimeout(connectAppWebSocket, 1500);
-  };
+  wsSocket.onclose = () => setTimeout(connectAppWebSocket, 1500);
 }
 
-/**
- * Bootstraps initial theme, sidebar tabs, 3D orbit drag, and WebSocket telemetry.
- */
 document.addEventListener("DOMContentLoaded", async () => {
   applyTheme(localStorage.getItem(THEME_STORAGE_KEY) || "");
+  applyLayout(localStorage.getItem(LAYOUT_STORAGE_KEY) || "layout-1");
+  applyUiBlur(localStorage.getItem(BLUR_STORAGE_KEY) || "20");
+  toggleUiAnimations(localStorage.getItem(ANIM_STORAGE_KEY) !== "0");
   buildDynamicControls();
+
+  ["simtools", "messe", "database", "settings"].forEach((group) => {
+    const saved = localStorage.getItem(`${SUBTAB_STORAGE_PREFIX}${group}`);
+    if (saved) switchSubTab(group, saved);
+  });
 
   document.querySelectorAll("#app-nav .nav-item[data-tab]").forEach((btn) => {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
-  });
-
-  document.querySelectorAll(".theme-swatch").forEach((btn) => {
-    btn.addEventListener("click", () => applyTheme(btn.dataset.theme || ""));
   });
 
   const canvas = document.getElementById("hexapodCanvas");
@@ -690,7 +996,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const res = await fetch(`/api/app/state?admin_token=${encodeURIComponent(ADMIN_TOKEN)}`);
     if (res.ok) applyFullState(await res.json());
   } catch (_err) {
-    // WebSocket will hydrate state once server responds
+    // WebSocket hydrates live state on connect
   }
 
   connectAppWebSocket();

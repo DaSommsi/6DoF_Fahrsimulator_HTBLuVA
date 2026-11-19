@@ -3,480 +3,1118 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>HEXADRIVE · 6DoF Studio &amp; Hub</title>
+  <title>HEXADRIVE · 6DoF Control Hub &amp; SimTools</title>
   <link rel="stylesheet" href="/static/desktop_app.css" />
 </head>
-<body data-admin-token="{{ autoAdminToken }}">
+<body data-admin-token="{{ADMIN_TOKEN}}" class="layout-1">
   <div id="app-root">
-    <!-- LEFT ICON-ONLY SIDEBAR (#app-nav) -->
+    <!-- SIDEBAR NAVIGATION (#app-nav) -->
     <aside id="app-nav" aria-label="Hauptnavigation">
-      <div class="brand-emblem" title="HEXADRIVE 6DoF">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-          <polygon points="12 2 21 7 21 17 12 22 3 17 3 7"></polygon>
-          <polygon points="12 7 17 10 17 14 12 17 7 14 7 10"></polygon>
-        </svg>
+      <div class="brand-row" title="HEXADRIVE 6DoF">
+        <div class="brand-emblem">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="12 2 21 7 21 17 12 22 3 17 3 7"></polygon>
+            <polygon points="12 7 16.5 9.8 16.5 14.2 12 17 7.5 14.2 7.5 9.8"></polygon>
+          </svg>
+        </div>
+        <span class="brand-title-expanded">HEXADRIVE</span>
       </div>
 
-      <nav class="nav-stack">
+      <nav class="nav-stack" aria-label="Bereiche">
         <button type="button" class="nav-item active" data-tab="tabDashboard" aria-label="Dashboard">
-          <svg viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16">
-            <rect x="40" y="40" width="76" height="76" rx="14"></rect>
-            <rect x="140" y="40" width="76" height="76" rx="14"></rect>
-            <rect x="40" y="140" width="76" height="76" rx="14"></rect>
-            <rect x="140" y="140" width="76" height="76" rx="14"></rect>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="7.5" height="7.5" rx="2"></rect>
+            <rect x="13.5" y="3" width="7.5" height="7.5" rx="2"></rect>
+            <rect x="3" y="13.5" width="7.5" height="7.5" rx="2"></rect>
+            <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"></rect>
           </svg>
-          <span class="glass-tooltip">Dashboard &amp; 3D Live</span>
+          <span class="nav-inline-label">Dashboard</span>
+          <span class="glass-tooltip">Dashboard Overview</span>
         </button>
 
-        <button type="button" class="nav-item" data-tab="tabTuning" aria-label="6DoF Tuning">
-          <svg viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16">
-            <line x1="128" y1="108" x2="128" y2="216"></line>
-            <line x1="128" y1="40" x2="128" y2="68"></line>
-            <circle cx="128" cy="88" r="20"></circle>
-            <line x1="200" y1="188" x2="200" y2="216"></line>
-            <line x1="200" y1="40" x2="200" y2="148"></line>
-            <circle cx="200" cy="168" r="20"></circle>
-            <line x1="56" y1="156" x2="56" y2="216"></line>
-            <line x1="56" y1="40" x2="56" y2="116"></line>
-            <circle cx="56" cy="136" r="20"></circle>
+        <button type="button" class="nav-item" data-tab="tabSimtools" aria-label="SimTools Studio">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="4" y1="7" x2="20" y2="7"></line>
+            <circle cx="9" cy="7" r="2.5"></circle>
+            <line x1="4" y1="12" x2="20" y2="12"></line>
+            <circle cx="15" cy="12" r="2.5"></circle>
+            <line x1="4" y1="17" x2="20" y2="17"></line>
+            <circle cx="10" cy="17" r="2.5"></circle>
           </svg>
-          <span class="glass-tooltip">6DoF SimTools Tuning</span>
+          <span class="nav-inline-label">SimTools Studio</span>
+          <span class="glass-tooltip">SimTools · Ports · Presets · Debug</span>
         </button>
 
-        <button type="button" class="nav-item" data-tab="tabManual" aria-label="Manueller Test">
-          <svg viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16">
-            <circle cx="128" cy="128" r="96"></circle>
-            <circle cx="128" cy="128" r="28"></circle>
-            <line x1="36" y1="104" x2="104" y2="118"></line>
-            <line x1="220" y1="104" x2="152" y2="118"></line>
-            <line x1="128" y1="156" x2="128" y2="224"></line>
+        <button type="button" class="nav-item" data-tab="tabMesse" aria-label="Messe &amp; Betrieb">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 17a7 7 0 1 1 14 0"></path>
+            <path d="M12 13l3.5-3.5"></path>
+            <circle cx="12" cy="13" r="1.5"></circle>
+            <rect x="3" y="17" width="18" height="4" rx="1.5"></rect>
           </svg>
-          <span class="glass-tooltip">Manuell, Sinus &amp; Motoren</span>
+          <span class="nav-inline-label">Messe &amp; HUD</span>
+          <span class="glass-tooltip">Messe · Autopilot · HUD &amp; QR</span>
         </button>
 
-        <button type="button" class="nav-item" data-tab="tabQueue" aria-label="Messe Queue">
-          <svg viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16">
-            <circle cx="96" cy="108" r="36"></circle>
-            <path d="M32 200c12-30 38-46 64-46s52 16 64 46"></path>
-            <circle cx="172" cy="100" r="26"></circle>
-            <path d="M172 146c22 0 42 12 52 38"></path>
+        <button type="button" class="nav-item" data-tab="tabDatabase" aria-label="Datenbank &amp; Queue">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+            <ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"></ellipse>
+            <path d="M4.5 5.5v6.5c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8V5.5"></path>
+            <path d="M4.5 12v6.5c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8V12"></path>
           </svg>
-          <span class="glass-tooltip">Messe-Queue &amp; Stand-TV</span>
+          <span class="nav-inline-label">Datenbank</span>
+          <span class="glass-tooltip">Datenbank · Queue · Rekorde</span>
         </button>
       </nav>
 
-      <div class="nav-stack">
-        <button type="button" class="nav-item" data-tab="tabSettings" aria-label="System Setup">
-          <svg viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="16">
-            <circle cx="128" cy="128" r="40"></circle>
-            <path d="M196 128a68 68 0 0 0-3-20l22-17-20-34-26 10a68 68 0 0 0-34-20l-4-28H105l-4 28a68 68 0 0 0-34 20L41 57 21 91l22 17a68 68 0 0 0 0 40l-22 17 20 34 26-10a68 68 0 0 0 34 20l4 28h26l4-28a68 68 0 0 0 34-20l26 10 20-34-22-17a68 68 0 0 0 3-20Z"></path>
+      <div class="nav-bottom">
+        <button type="button" class="nav-item" data-tab="tabSettings" aria-label="App &amp; GUI Settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3.2"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"></path>
           </svg>
-          <span class="glass-tooltip">System Setup &amp; ESP32</span>
+          <span class="nav-inline-label">Settings</span>
+          <span class="glass-tooltip">App-Settings &amp; GUI Design</span>
         </button>
 
-        <button type="button" id="navEstopBtn" class="nav-item nav-estop" onclick="handleEstopButton()" aria-label="E-STOP">
-          <svg viewBox="0 0 256 256" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="18">
-            <polygon points="78 32 178 32 224 78 224 178 178 224 78 224 32 178 32 78"></polygon>
-            <line x1="128" y1="84" x2="128" y2="140"></line>
-            <circle cx="128" cy="174" r="7" fill="currentColor"></circle>
+        <button type="button" id="navEstopBtn" class="nav-item nav-estop" onclick="handleEstopButton()" aria-label="Not-Stopp">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"></polygon>
+            <line x1="12" y1="8" x2="12" y2="12.5"></line>
+            <circle cx="12" cy="16" r="1"></circle>
           </svg>
+          <span class="nav-inline-label">NOT-STOPP</span>
           <span id="navEstopTip" class="glass-tooltip">NOT-STOPP AUSLÖSEN</span>
         </button>
       </div>
     </aside>
 
-    <!-- ALWAYS-VISIBLE HEADER (#app-header) -->
+    <!-- GLOBAL STICKY HEADER (#app-header) -->
     <header id="app-header">
       <div class="header-left">
-        <h1 class="app-title">HEXADRIVE</h1>
-        <span id="hdrViewLabel" class="header-sub-pill">Dashboard &amp; Telemetrie</span>
-        <span id="hdrEspState" class="header-sub-pill font-mono">ESP32: WARTET</span>
+        <h1 class="app-title"><strong>HEXA</strong>DRIVE</h1>
+        <span id="hdrViewLabel" class="header-sub-pill">Dashboard Overview</span>
+        <span id="headerPhaseBadge" class="header-sub-pill font-mono">IDLE</span>
       </div>
 
       <div class="header-right">
-        <div class="status-pill" title="ESP32 COM-Port Status">
-          <span id="hdrComDot" class="pulse-dot"></span>
-          <span id="hdrComText" class="font-mono">COM: GETRENNT</span>
+        <div class="status-pill">
+          <span id="headerComDot" class="pulse-dot"></span>
+          <span id="headerComText" class="font-mono">COM: DRY-RUN</span>
         </div>
-
-        <span id="hdrUdpBadge" class="status-pill font-mono">UDP: 0.0 Hz</span>
-
-        <button type="button" class="btn-glass btn-ok btn-sm" onclick="sendAppAction('esp_start')">ESP START</button>
-        <button type="button" class="btn-glass btn-danger btn-sm" onclick="sendAppAction('esp_stop')">ESP STOP</button>
-
-        <label class="messe-switch-wrap" title="Umschalten zwischen Messe-Betrieb (Queue + Overlay) und Freizeit-Fahren">
-          <span id="hdrMesseLbl" class="messe-switch-label">FREIZEIT</span>
-          <input id="hdrMesseToggle" type="checkbox" class="premium-toggle" onchange="sendAppAction('toggle_messe_mode', { enabled: this.checked })" />
+        <div id="headerEspState" class="status-pill font-mono">ESP32: WARTET</div>
+        <div id="headerUdpBadge" class="status-pill font-mono">UDP: 0.0 Hz</div>
+        <label class="messe-switch-wrap" title="Messe Modus vs. Freizeit Direkt-6DoF">
+          <span id="hdrMesseLbl" class="messe-switch-label">MESSE</span>
+          <input type="checkbox" id="headerMesseToggle" class="premium-toggle" checked
+            onchange="sendAppAction('toggle_messe_mode', { enabled: this.checked })" />
         </label>
       </div>
     </header>
 
-    <!-- SCROLLABLE MAIN CONTENT AREA (#app-main) -->
+    <!-- MAIN CONTENT CONTAINER (#app-main) -->
     <main id="app-main">
       <div class="main-container">
-        <!-- TAB 1: DASHBOARD & LIVE 3D STEWART ENGINE -->
+
+        <!-- ================================================================
+             TAB 1: DASHBOARD OVERVIEW (Zen Hero + 3 Cards + Driver Strip)
+             ================================================================ -->
         <section id="tabDashboard" class="view-panel active">
+          <div class="hero-status-header stagger">
+            <div class="hero-kicker">System Status</div>
+            <h2 id="dashHeroTitle" class="hero-headline">Ready to <span class="text-brand" style="font-weight:500;">Drive</span></h2>
+            <p id="dashHeroSub" class="hero-subline">HEXADRIVE 6DoF Simulator bereit — Telemetrie &amp; Plattform-Hub aktiv.</p>
+          </div>
+
           <div class="grid-3 stagger">
-            <div class="glass-card">
-              <div class="card-header">
-                <h2 class="card-title">F1 24 Telemetrie &amp; Cockpit</h2>
-                <span id="dashGameBadge" class="header-sub-pill">F1 24</span>
+            <!-- Hero Card 1: Telemetry -->
+            <div class="glass-card hero-card">
+              <div>
+                <div class="hero-card-top">
+                  <div class="hero-icon-box">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+                      <line x1="6" y1="12" x2="10" y2="12"></line>
+                      <line x1="8" y1="10" x2="8" y2="14"></line>
+                      <circle cx="15.5" cy="13" r="1"></circle>
+                      <circle cx="17.5" cy="11" r="1"></circle>
+                      <rect x="2" y="6" width="20" height="12" rx="4"></rect>
+                    </svg>
+                  </div>
+                  <input type="checkbox" id="dashUdpToggle" class="premium-toggle"
+                    onchange="sendAppAction('toggle_f1_udp', { enabled: this.checked })" title="F1 UDP Listener umschalten" />
+                </div>
+                <h3 class="card-title" style="font-size:1.12rem; margin-bottom:0.35rem;">F1 24 Telemetrie</h3>
+                <p id="dashUdpDesc" class="card-subtitle font-mono">UDP Port <span id="dashUdpPort">4123</span> · 0.0 Hz</p>
               </div>
-              <div style="display:flex; flex-direction:column; gap:0.75rem;">
-                <div style="display:flex; align-items:center; justify-content:space-between;">
-                  <span class="card-subtitle">UDP Listener (Port <span id="dashUdpPort" class="font-mono">4123</span>)</span>
-                  <button type="button" id="dashUdpBtn" class="btn-glass btn-accent btn-sm" onclick="sendAppAction('toggle_f1_udp')">Starten</button>
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:0.65rem; margin-top:1.15rem; padding-top:0.85rem; border-top:1px solid var(--color-border);">
+                <select id="dashGameSelect" class="glass-select" style="flex:1;"
+                  onchange="sendAppAction('set_active_game', { gameName: this.value })"></select>
+                <label style="display:inline-flex; align-items:center; gap:0.45rem; font-size:0.75rem; color:var(--color-text-muted);">
+                  <span>Mock</span>
+                  <input type="checkbox" id="dashMockToggle" class="premium-toggle"
+                    onchange="sendAppAction('toggle_mock_f1', { enabled: this.checked })" />
+                </label>
+              </div>
+            </div>
+
+            <!-- Hero Card 2: 6DoF Motion Engine -->
+            <div class="glass-card hero-card">
+              <div>
+                <div class="hero-card-top">
+                  <div class="hero-icon-box">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+                      <polygon points="12 2 21 7 21 17 12 22 3 17 3 7"></polygon>
+                      <polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
+                      <line x1="12" y1="22.08" x2="12" y2="12"></line>
+                    </svg>
+                  </div>
+                  <div style="display:flex; gap:0.45rem;">
+                    <button type="button" class="btn-glass btn-ok btn-sm" onclick="sendAppAction('esp_start')">START</button>
+                    <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('esp_stop')">PARK</button>
+                  </div>
                 </div>
-                <div style="display:flex; align-items:center; justify-content:space-between;">
-                  <span class="card-subtitle">In-Game HUD Overlay</span>
-                  <input id="dashOverlayToggle" type="checkbox" class="premium-toggle" onchange="sendAppAction('toggle_overlay', { enabled: this.checked })" />
+                <h3 class="card-title" style="font-size:1.12rem; margin-bottom:0.35rem;">6DoF Motion Engine</h3>
+                <p id="dashEngineDesc" class="card-subtitle">Plattform geparkt · ESP32 bereit.</p>
+              </div>
+              <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:0.5rem; margin-top:1.15rem; padding-top:0.85rem; border-top:1px solid var(--color-border);">
+                <div>
+                  <div class="stat-label" style="margin-bottom:0.1rem;">G Long</div>
+                  <div id="gLongVal" class="font-mono" style="font-size:0.9rem;">+0.00</div>
                 </div>
-                <div style="display:flex; align-items:center; justify-content:space-between;">
-                  <span class="card-subtitle">Home-Test Mock F1 Stream</span>
-                  <input id="dashMockToggle" type="checkbox" class="premium-toggle" onchange="sendAppAction('toggle_mock_f1', { enabled: this.checked })" />
+                <div>
+                  <div class="stat-label" style="margin-bottom:0.1rem;">G Lat</div>
+                  <div id="gLatVal" class="font-mono" style="font-size:0.9rem;">+0.00</div>
                 </div>
-                <div style="display:flex; align-items:center; justify-content:space-between; padding-top:0.35rem;">
-                  <span class="card-subtitle">Aktives Preset</span>
-                  <select id="dashPresetSelect" class="glass-select" onchange="sendAppAction('select_preset', { presetName: this.value })"></select>
+                <div>
+                  <div class="stat-label" style="margin-bottom:0.1rem;">G Vert</div>
+                  <div id="gVertVal" class="font-mono" style="font-size:0.9rem;">+0.00</div>
                 </div>
               </div>
             </div>
 
-            <div class="glass-card" style="grid-column: span 2;">
-              <div class="card-header">
-                <h2 class="card-title">Live G-Kräfte &amp; 6DoF Plattform-Pose</h2>
-                <span id="dashPacketStr" class="card-subtitle font-mono">A0.1000...X</span>
+            <!-- Hero Card 3: Preset & Feel -->
+            <div class="glass-card hero-card">
+              <div>
+                <div class="hero-card-top">
+                  <div class="hero-icon-box">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+                      <circle cx="12" cy="12" r="9"></circle>
+                      <circle cx="12" cy="12" r="2.2"></circle>
+                      <line x1="12" y1="3" x2="12" y2="9.8"></line>
+                      <line x1="3.8" y1="15.5" x2="10.1" y2="12.9"></line>
+                      <line x1="20.2" y1="15.5" x2="13.9" y2="12.9"></line>
+                    </svg>
+                  </div>
+                  <span id="dashMasterBadge" class="header-sub-pill font-mono">100%</span>
+                </div>
+                <h3 class="card-title" style="font-size:1.12rem; margin-bottom:0.35rem;">Preset: <span id="dashPresetName" class="text-brand">Standard</span></h3>
+                <p class="card-subtitle">Aktives 6DoF &amp; FFB Profil im Simulator.</p>
               </div>
-              <div class="grid-3">
-                <div class="stat-tile">
-                  <div class="stat-label">Längs-G (Surge)</div>
-                  <div id="valGLong" class="stat-value font-mono">+0.00 G</div>
-                </div>
-                <div class="stat-tile">
-                  <div class="stat-label">Quer-G (Sway)</div>
-                  <div id="valGLat" class="stat-value font-mono">+0.00 G</div>
-                </div>
-                <div class="stat-tile">
-                  <div class="stat-label">Vertikal-G (Heave)</div>
-                  <div id="valGVert" class="stat-value font-mono">+0.00 G</div>
-                </div>
-                <div class="stat-tile">
-                  <div class="stat-label">Pitch / Roll / Yaw</div>
-                  <div id="valRotPose" class="stat-value font-mono" style="font-size:1.05rem;">+0.0 / +0.0 / +0.0°</div>
-                </div>
-                <div class="stat-tile">
-                  <div class="stat-label">Surge / Sway / Heave</div>
-                  <div id="valTransPose" class="stat-value font-mono" style="font-size:1.05rem;">+0.0 / +0.0 / +0.0 cm</div>
-                </div>
-                <div class="stat-tile">
-                  <div class="stat-label">MOZA FFB / Phase</div>
-                  <div id="valSessionFfb" class="stat-value font-mono" style="font-size:1.05rem;">70% · IDLE</div>
-                </div>
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:0.65rem; margin-top:1.15rem; padding-top:0.85rem; border-top:1px solid var(--color-border);">
+                <select id="dashPresetSelect" class="glass-select" style="flex:1;"
+                  onchange="sendAppAction('select_preset', { presetName: this.value })"></select>
+                <button type="button" class="btn-glass btn-sm"
+                  onclick="switchTab('tabSimtools'); switchSubTab('simtools', 'simSubPresets');">Tuning</button>
               </div>
             </div>
           </div>
 
-          <div class="grid-2 stagger">
-            <div class="glass-card">
-              <div class="card-header">
-                <h2 class="card-title">3D Stewart Hexapod Vorschau</h2>
-                <span class="card-subtitle">Ziehen zum Drehen</span>
+          <!-- Active Driver / Session Overview Bar -->
+          <div class="glass-card driver-footer-bar stagger">
+            <div style="display:flex; align-items:center; gap:1.1rem;">
+              <div class="hero-icon-box" style="border-radius:50%;">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                  <circle cx="12" cy="7" r="4"></circle>
+                </svg>
               </div>
-              <canvas id="hexapodCanvas" class="hexapod-stage" width="520" height="290"></canvas>
+              <div>
+                <div class="stat-label" style="margin-bottom:0.2rem;">Aktiver Fahrer / Betrieb</div>
+                <div id="dashDriverName" style="font-size:1.2rem; font-weight:500;">Kein aktiver Fahrer</div>
+                <div id="dashSessionPhase" class="card-subtitle font-mono">Phase: IDLE</div>
+              </div>
             </div>
 
-            <div class="glass-card">
-              <div class="card-header">
-                <h2 class="card-title">6DoF Servo-Winkel &amp; Endschalter</h2>
-                <span class="card-subtitle font-mono">M1 – M6 [rad]</span>
+            <div style="display:flex; flex-wrap:wrap; align-items:center; gap:1.5rem;">
+              <div style="text-align:right;">
+                <div class="stat-label" style="margin-bottom:0.15rem;">Runden</div>
+                <div id="dashLapProgress" class="font-mono" style="font-size:1.18rem;">0 / 3</div>
               </div>
-              <div id="dashMotorsList"></div>
+              <div style="text-align:right;">
+                <div class="stat-label" style="margin-bottom:0.15rem;">Restzeit</div>
+                <div id="dashTimeLeft" class="font-mono" style="font-size:1.18rem;">00:00</div>
+              </div>
+              <div style="text-align:right;">
+                <div class="stat-label" style="margin-bottom:0.15rem;">Queue</div>
+                <div id="dashQueueCount" class="font-mono" style="font-size:1.18rem;">0</div>
+              </div>
+              <div style="display:flex; gap:0.55rem;">
+                <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('session_prepare_next')">Nächster</button>
+                <button type="button" class="btn-glass btn-accent btn-sm" onclick="sendAppAction('session_confirm')">Bestätigen</button>
+                <button type="button" class="btn-glass btn-danger btn-sm" onclick="sendAppAction('session_abort')">Beenden</button>
+              </div>
             </div>
           </div>
         </section>
 
-        <!-- TAB 2: INTEGRATED SIMTOOLS 6DOF TUNING & PRESETS -->
-        <section id="tabTuning" class="view-panel">
-          <div class="glass-card stagger">
-            <div class="card-header">
-              <h2 class="card-title">Profil- &amp; Preset-Verwaltung</h2>
-              <span class="card-subtitle">Speichert automatisch in simulator_config.json</span>
+        <!-- ================================================================
+             TAB 2: SIMTOOLS STUDIO (Port, Presets & Tuning, 3D/Manual, Debug)
+             ================================================================ -->
+        <section id="tabSimtools" class="view-panel">
+          <div class="domain-header stagger">
+            <div>
+              <div class="domain-kicker">6DoF Motion Studio</div>
+              <h2 class="domain-title">SimTools Studio</h2>
+              <p class="domain-subtitle">Ports, ESP32-Hardware, Presets, Physik-Cueing, 3D-Kinematik und Live-Debugging</p>
             </div>
-            <div style="display:flex; flex-wrap:wrap; align-items:center; gap:0.65rem;">
-              <select id="tuningPresetSelect" class="glass-select" onchange="sendAppAction('select_preset', { presetName: this.value })"></select>
-              <button type="button" class="btn-glass btn-accent btn-sm" onclick="sendAppAction('save_preset')">Speichern</button>
-              <button type="button" class="btn-glass btn-sm" onclick="promptSaveNewPreset()">Als neues Preset...</button>
-              <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('reset_preset_factory')">Werkswerte</button>
-              <button type="button" class="btn-glass btn-danger btn-sm" onclick="deleteSelectedPreset()">Löschen</button>
-              <div style="margin-left:auto; display:flex; gap:0.5rem;">
-                <button type="button" class="btn-glass btn-sm" onclick="exportConfigFile()">JSON Export</button>
-                <label class="btn-glass btn-sm" style="cursor:pointer;">
-                  JSON Import
-                  <input type="file" id="importJsonFile" accept=".json" class="hidden" onchange="importConfigFile(this)" />
+            <div class="subnav-bar" data-subtab-group="simtools">
+              <button type="button" class="subnav-btn active" data-subtab="simSubHardware"
+                onclick="switchSubTab('simtools', 'simSubHardware')">1. Port &amp; Hardware</button>
+              <button type="button" class="subnav-btn" data-subtab="simSubPresets"
+                onclick="switchSubTab('simtools', 'simSubPresets')">2. Presets &amp; 6DoF Tuning</button>
+              <button type="button" class="subnav-btn" data-subtab="simSubManual"
+                onclick="switchSubTab('simtools', 'simSubManual')">3. 3D, Manuell &amp; Motoren</button>
+              <button type="button" class="subnav-btn" data-subtab="simSubDebug"
+                onclick="switchSubTab('simtools', 'simSubDebug')">4. Debugging &amp; Konsole</button>
+            </div>
+          </div>
+
+          <!-- Sub-Tab 2.1: Port & Hardware -->
+          <div id="simSubHardware" class="subtab-pane active" data-subtab-group="simtools">
+            <div class="grid-2">
+              <div class="glass-card stagger">
+                <div class="card-header">
+                  <div>
+                    <h3 class="card-title">ESP32 COM-Port &amp; Verbindung</h3>
+                    <span class="card-subtitle">Serielle Motion-Bridge &amp; Homing-Kommandos</span>
+                  </div>
+                  <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('scan_ports')">Ports scannen</button>
+                </div>
+                <div style="display:flex; flex-direction:column; gap:1rem;">
+                  <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.75rem;">
+                    <label style="display:flex; flex-direction:column; gap:0.3rem;">
+                      <span class="stat-label">COM Port</span>
+                      <select id="comPortSelect" class="glass-select"></select>
+                    </label>
+                    <label style="display:flex; flex-direction:column; gap:0.3rem;">
+                      <span class="stat-label">Baudrate</span>
+                      <select id="baudRateSelect" class="glass-select">
+                        <option value="115200">115200 Baud</option>
+                        <option value="230400">230400 Baud</option>
+                        <option value="460800">460800 Baud</option>
+                        <option value="921600">921600 Baud</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div style="display:flex; align-items:center; justify-content:space-between;">
+                    <span class="slider-label">Auto-Reconnect bei Trennung</span>
+                    <input type="checkbox" id="autoReconnectToggle" class="premium-toggle"
+                      onchange="sendAppAction('set_auto_reconnect', { enabled: this.checked })" />
+                  </div>
+                  <div style="display:flex; gap:0.6rem; flex-wrap:wrap;">
+                    <button type="button" class="btn-glass btn-accent" onclick="connectConfiguredSerial()">Verbinden</button>
+                    <button type="button" class="btn-glass" onclick="sendAppAction('disconnect_serial')">Trennen</button>
+                    <button type="button" class="btn-glass btn-ok" onclick="sendAppAction('esp_start')">ESP START (Homing)</button>
+                    <button type="button" class="btn-glass btn-danger" onclick="sendAppAction('esp_stop')">ESP STOP (Park)</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="glass-card stagger">
+                <div class="card-header">
+                  <div>
+                    <h3 class="card-title">Telemetrie-Quelle &amp; UDP-Port</h3>
+                    <span class="card-subtitle">Live-Spielempfänger &amp; 60 Hz Prüfgenerator</span>
+                  </div>
+                </div>
+                <div style="display:flex; flex-direction:column; gap:1rem;">
+                  <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.75rem;">
+                    <label style="display:flex; flex-direction:column; gap:0.3rem;">
+                      <span class="stat-label">Aktives Spiel</span>
+                      <select id="gameSelect" class="glass-select"
+                        onchange="sendAppAction('set_active_game', { gameName: this.value })"></select>
+                    </label>
+                    <label style="display:flex; flex-direction:column; gap:0.3rem;">
+                      <span class="stat-label">UDP Port</span>
+                      <input type="number" id="udpPortInput" class="glass-input font-mono" value="4123" />
+                    </label>
+                  </div>
+                  <div style="display:flex; align-items:center; justify-content:space-between;">
+                    <span class="slider-label">F1 23/24 UDP Listener aktiv</span>
+                    <input type="checkbox" id="f1UdpToggle" class="premium-toggle"
+                      onchange="sendAppAction('toggle_f1_udp', { enabled: this.checked, udpPort: parseInt(document.getElementById('udpPortInput').value || '4123', 10) })" />
+                  </div>
+                  <div style="display:flex; align-items:center; justify-content:space-between;">
+                    <span class="slider-label">60 Hz Mock-F1 Sinus-Teststream</span>
+                    <input type="checkbox" id="mockF1Toggle" class="premium-toggle"
+                      onchange="sendAppAction('toggle_mock_f1', { enabled: this.checked })" />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="glass-card stagger">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">ESP32 Stepper-Timings &amp; Mechanische Grenzen</h3>
+                  <span class="card-subtitle">Live über Serielle Kommandos ohne Neuflashen konfigurieren</span>
+                </div>
+                <div style="display:flex; gap:0.6rem;">
+                  <button type="button" class="btn-glass btn-accent btn-sm" onclick="applyEspHardwareLive()">An ESP32 senden</button>
+                  <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('reset_esp_hardware')">Werkswerte</button>
+                </div>
+              </div>
+              <div class="grid-3">
+                <label style="display:flex; flex-direction:column; gap:0.3rem;">
+                  <span class="stat-label">Running Interval (µs)</span>
+                  <input type="number" id="hwRunUs" class="glass-input font-mono" min="1000" max="30000" />
+                </label>
+                <label style="display:flex; flex-direction:column; gap:0.3rem;">
+                  <span class="stat-label">Transit Interval (µs)</span>
+                  <input type="number" id="hwTransitUs" class="glass-input font-mono" min="1200" max="30000" />
+                </label>
+                <label style="display:flex; flex-direction:column; gap:0.3rem;">
+                  <span class="stat-label">Home Interval (µs)</span>
+                  <input type="number" id="hwHomeUs" class="glass-input font-mono" min="2000" max="30000" />
+                </label>
+                <label style="display:flex; flex-direction:column; gap:0.3rem;">
+                  <span class="stat-label">Normal Position (rad)</span>
+                  <input type="number" id="hwNormalRad" class="glass-input font-mono" step="0.01" />
+                </label>
+                <label style="display:flex; flex-direction:column; gap:0.3rem;">
+                  <span class="stat-label">Base / Park Position (rad)</span>
+                  <input type="number" id="hwBaseRad" class="glass-input font-mono" step="0.01" />
                 </label>
               </div>
             </div>
           </div>
 
-          <div class="grid-2 stagger">
-            <div class="theme-panel">
-              <div class="card-header">
-                <h2 class="card-title">Achsen-Intensität &amp; Invertierung</h2>
-                <span class="card-subtitle">SimTools Axis Assignments</span>
-              </div>
-              <div id="tuningAxisRows"></div>
-            </div>
-
-            <div class="theme-panel">
-              <div class="card-header">
-                <h2 class="card-title">Physik &amp; G-Kraft Motion-Cueing</h2>
-                <span class="card-subtitle">Tilt-Coordination pro G</span>
-              </div>
-              <div id="tuningCueRows"></div>
-            </div>
-          </div>
-        </section>
-
-        <!-- TAB 3: MANUAL POSE TEST, MANEUVERS, SINE GENERATOR & SINGLE MOTOR LAB -->
-        <section id="tabManual" class="view-panel">
-          <div class="grid-2 stagger">
-            <div class="glass-card">
-              <div class="card-header">
-                <h2 class="card-title">6DoF Pose-Steuerung</h2>
-                <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('reset_manual_pose')">Alle auf 0</button>
-              </div>
-              <div id="manualPoseRows"></div>
-              <div style="display:flex; flex-wrap:wrap; align-items:center; gap:0.65rem; margin-top:1.1rem; padding-top:1rem; border-top:1px solid var(--color-border);">
-                <span class="card-subtitle">Direkt M1–M6 (rad):</span>
-                <input id="directRadInput" type="number" step="0.05" min="-0.9" max="1.5" value="0.10" class="glass-input font-mono" style="width:5.5rem;" />
-                <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('send_uniform_angle', { rad: parseFloat(document.getElementById('directRadInput').value) })">Senden</button>
-              </div>
-            </div>
-
-            <div class="glass-card">
-              <div class="card-header">
-                <h2 class="card-title">Fahr-Manöver Schnelltest</h2>
-                <span class="card-subtitle">Richtungs- &amp; Auslenkungsprüfung</span>
-              </div>
-              <div class="grid-2" style="gap:0.7rem;">
-                <button type="button" class="btn-glass" onclick="sendAppAction('run_maneuver', { maneuverId: 'full_brake' })">Vollbremsung</button>
-                <button type="button" class="btn-glass" onclick="sendAppAction('run_maneuver', { maneuverId: 'launch_accel' })">Vollgas / Launch</button>
-                <button type="button" class="btn-glass" onclick="sendAppAction('run_maneuver', { maneuverId: 'turn_left' })">Linkskurve</button>
-                <button type="button" class="btn-glass" onclick="sendAppAction('run_maneuver', { maneuverId: 'turn_right' })">Rechtskurve</button>
-                <button type="button" class="btn-glass" onclick="sendAppAction('run_maneuver', { maneuverId: 'bump_up' })">Bodenwelle (+6 cm)</button>
-                <button type="button" class="btn-glass" onclick="sendAppAction('run_maneuver', { maneuverId: 'dip_down' })">Kompression (-6 cm)</button>
-                <button type="button" class="btn-glass btn-ok" onclick="sendAppAction('run_maneuver', { maneuverId: 'neutral_pos' })">Neutralposition</button>
-                <button type="button" class="btn-glass btn-danger" onclick="sendAppAction('run_maneuver', { maneuverId: 'entry_base' })">Einstieg (Unten)</button>
-              </div>
-
-              <div style="margin-top:1.35rem; padding-top:1.1rem; border-top:1px solid var(--color-border);">
-                <div class="card-header" style="margin-bottom:0.8rem;">
-                  <h3 class="card-title">Sinus- / Vibrations-Generator</h3>
-                  <button type="button" id="sineToggleBtn" class="btn-glass btn-accent btn-sm" onclick="toggleSineTest()">Sinus STARTEN</button>
+          <!-- Sub-Tab 2.2: Presets & 6DoF Tuning -->
+          <div id="simSubPresets" class="subtab-pane" data-subtab-group="simtools">
+            <div class="glass-card stagger">
+              <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:0.85rem;">
+                <div style="display:flex; flex-wrap:wrap; align-items:center; gap:0.65rem;">
+                  <select id="presetSelect" class="glass-select"
+                    onchange="sendAppAction('select_preset', { presetName: this.value })"></select>
+                  <button type="button" class="btn-glass btn-accent btn-sm" onclick="sendAppAction('save_preset')">Speichern</button>
+                  <button type="button" class="btn-glass btn-sm" onclick="deleteSelectedPreset()">Löschen</button>
+                  <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('reset_preset_factory')">Werkswerte</button>
                 </div>
-                <div class="grid-3" style="gap:0.7rem;">
-                  <select id="sineAxisSelect" class="glass-select">
-                    <option value="heaveCm">Heave (cm)</option>
-                    <option value="pitchDeg">Pitch (°)</option>
-                    <option value="rollDeg">Roll (°)</option>
-                    <option value="surgeCm">Surge (cm)</option>
-                    <option value="swayCm">Sway (cm)</option>
-                    <option value="yawDeg">Yaw (°)</option>
-                  </select>
-                  <input id="sineFreqInput" type="number" step="0.1" min="0.1" max="4.0" value="0.8" class="glass-input font-mono" title="Frequenz Hz" />
-                  <input id="sineAmpInput" type="number" step="0.5" min="0.5" max="15.0" value="4.0" class="glass-input font-mono" title="Amplitude" />
+                <div style="display:flex; align-items:center; gap:0.5rem;">
+                  <input type="text" id="newPresetNameInput" class="glass-input" placeholder="Neuer Preset-Name..." style="width:12.5rem;" />
+                  <button type="button" class="btn-glass btn-sm" onclick="createCustomPreset()">+ Erstellen</button>
                 </div>
               </div>
             </div>
-          </div>
 
-          <div class="glass-card stagger">
-            <div class="card-header">
-              <h2 class="card-title">Einzel-Motor-Test (M1 – M6)</h2>
-              <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('reset_single_motors')">Alle auf Neutral</button>
-            </div>
-            <div class="grid-2" id="singleMotorGrid"></div>
-          </div>
-        </section>
-
-        <!-- TAB 4: MESSE AUTOMATION, QUEUE & EXTERNAL PORTALS -->
-        <section id="tabQueue" class="view-panel">
-          <div class="glass-card stagger">
-            <div class="card-header">
-              <h2 class="card-title">Messe-Automation &amp; Zyklus</h2>
-              <div style="display:flex; align-items:center; gap:0.65rem;">
-                <span class="card-subtitle">Auto-Zyklus</span>
-                <input id="queueAutoCycleToggle" type="checkbox" class="premium-toggle" onchange="sendAppAction('toggle_auto_cycle', { enabled: this.checked })" />
-              </div>
-            </div>
-
-            <div class="stepper" id="sessionStepper">
-              <div class="step-node active" data-step="IDLE">1. Bereit</div>
-              <div class="step-node" data-step="WELCOME_PREP">2. Profilwahl</div>
-              <div class="step-node" data-step="HOMING_WAIT">3. Einweisung</div>
-              <div class="step-node" data-step="RACING">4. Rennen</div>
-              <div class="step-node" data-step="SESSION_END">5. Ergebnis (15s)</div>
-            </div>
-
-            <div style="display:flex; flex-wrap:wrap; gap:0.75rem;">
-              <button type="button" class="btn-glass btn-accent" onclick="sendAppAction('session_prepare_next')">1. Nächsten laden</button>
-              <button type="button" class="btn-glass btn-ok" onclick="sendAppAction('session_confirm')">2. Bestätigen / Start</button>
-              <button type="button" class="btn-glass btn-danger" onclick="sendAppAction('session_abort')">Session beenden</button>
-              <div style="margin-left:auto; display:flex; gap:0.55rem;">
-                <a id="linkStandTv" href="/tv" target="_blank" class="btn-glass">Stand-TV (/tv) ↗</a>
-                <a id="linkOnlineAdmin" href="/" target="_blank" class="btn-glass">Web-Panel (/) ↗</a>
-              </div>
-            </div>
-          </div>
-
-          <div class="grid-3 stagger">
-            <div class="glass-card" style="grid-column: span 2;">
-              <div class="card-header">
-                <h2 class="card-title">Warteschlange &amp; Aktiver Fahrer</h2>
-                <span id="queueCountsBadge" class="card-subtitle font-mono">0 wartend</span>
-              </div>
-              <table class="queue-table">
-                <thead>
-                  <tr>
-                    <th>Ticket</th>
-                    <th>Fahrer</th>
-                    <th>Status</th>
-                    <th>Preset</th>
-                  </tr>
-                </thead>
-                <tbody id="queueTableBody"></tbody>
-              </table>
-            </div>
-
-            <div class="glass-card" style="display:flex; flex-direction:column; align-items:center; justify-content:space-between; text-align:center;">
-              <div class="card-header" style="width:100%;">
-                <h2 class="card-title">Check-in QR &amp; Ngrok</h2>
-                <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('detect_ngrok')">Erkennen</button>
-              </div>
-              <img id="appQrPreview" src="/api/qr.png" alt="Check-in QR" style="width:150px; height:150px; border-radius:0.85rem; background:#fff; padding:6px;" />
-              <div id="appNgrokUrl" class="card-subtitle font-mono" style="margin-top:0.7rem; word-break:break-all; font-size:0.74rem;">http://127.0.0.1:8000/checkin</div>
-            </div>
-          </div>
-        </section>
-
-        <!-- TAB 5: SYSTEM SETUP & HARDWARE SETTINGS (SECTION 4.2) -->
-        <section id="tabSettings" class="view-panel">
-          <div class="grid-2 stagger">
-            <div class="theme-panel">
-              <div class="card-header">
-                <h2 class="card-title">Hardware &amp; Port-Settings</h2>
-                <span class="card-subtitle">ESP32 Seriell &amp; Auto-Reconnect</span>
-              </div>
-              <div style="display:flex; flex-direction:column; gap:0.85rem;">
-                <div style="display:grid; grid-template-columns:1fr 1fr auto; gap:0.6rem; align-items:center;">
-                  <select id="cfgComSelect" class="glass-select font-mono"></select>
-                  <select id="cfgBaudSelect" class="glass-select font-mono">
-                    <option value="115200">115200 Baud</option>
-                    <option value="230400">230400 Baud</option>
-                    <option value="250000">250000 Baud</option>
-                  </select>
-                  <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('scan_ports')">Scan</button>
+            <div class="glass-card stagger" style="border-color: var(--color-brand); background: linear-gradient(120deg, var(--color-brand-soft), var(--color-surface));">
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:1.5rem; flex-wrap:wrap;">
+                <div style="flex:1; min-width:240px;">
+                  <div class="card-title" style="margin-bottom:0.25rem;">Master &amp; Signalfilter</div>
+                  <div id="masterTuningSliders"></div>
                 </div>
-                <div style="display:flex; gap:0.65rem;">
-                  <button type="button" class="btn-glass btn-accent" style="flex:1;" onclick="connectConfiguredSerial()">Verbinden</button>
-                  <button type="button" class="btn-glass" onclick="sendAppAction('disconnect_serial')">Trennen</button>
+                <div style="text-align:right; min-width:110px;">
+                  <div class="stat-label">Master Gain</div>
+                  <div id="tuningMasterPctBadge" class="font-mono text-brand" style="font-size:2.1rem; font-weight:600;">100%</div>
                 </div>
-                <div style="display:flex; align-items:center; justify-content:space-between; padding-top:0.4rem;">
-                  <span class="card-subtitle">Auto-Reconnect (alle 3 s)</span>
-                  <input id="cfgAutoReconnect" type="checkbox" class="premium-toggle" onchange="sendAppAction('set_auto_reconnect', { enabled: this.checked })" />
-                </div>
-                <div style="display:flex; align-items:center; justify-content:space-between;">
-                  <span class="card-subtitle">CSV-Telemetrie-Aufnahme</span>
-                  <div style="display:flex; align-items:center; gap:0.7rem;">
-                    <span id="cfgCsvStatus" class="card-subtitle font-mono">Inaktiv</span>
-                    <input id="cfgCsvToggle" type="checkbox" class="premium-toggle" onchange="sendAppAction('toggle_csv_logging', { enabled: this.checked })" />
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="glass-card stagger">
+                <div class="card-header">
+                  <div>
+                    <h3 class="card-title">Achsen-Intensitäten &amp; Invertierung</h3>
+                    <span class="card-subtitle">6DoF-Skalierung und Richtungs-Umkehr</span>
                   </div>
                 </div>
-                <div style="display:flex; align-items:center; justify-content:space-between;">
-                  <span class="card-subtitle">App im Kiosk-Vollbild</span>
-                  <button type="button" class="btn-glass btn-sm" onclick="toggleKioskFullscreen()">Vollbild (F11 / Kiosk)</button>
-                </div>
+                <div id="axisTuningSliders"></div>
               </div>
-            </div>
 
-            <div class="theme-panel">
-              <div class="card-header">
-                <h2 class="card-title">ESP32 Geschwindigkeiten &amp; Positionen</h2>
-                <span class="card-subtitle">Live im RAM ohne Neu-Flashen</span>
-              </div>
-              <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:0.75rem;">
-                <div>
-                  <div class="stat-label">Running Intervall (µs)</div>
-                  <input id="hwRunUs" type="number" class="glass-input font-mono" style="width:100%;" min="1000" max="20000" step="100" />
+              <div class="glass-card stagger">
+                <div class="card-header">
+                  <div>
+                    <h3 class="card-title">Physik &amp; G-Kraft Cueing-Gains</h3>
+                    <span class="card-subtitle">Neigungs- und Schubempfindlichkeit (°/G &amp; cm/G)</span>
+                  </div>
                 </div>
-                <div>
-                  <div class="stat-label">Transit Intervall (µs)</div>
-                  <input id="hwTransUs" type="number" class="glass-input font-mono" style="width:100%;" min="1200" max="20000" step="100" />
-                </div>
-                <div>
-                  <div class="stat-label">Homing Intervall (µs)</div>
-                  <input id="hwHomeUs" type="number" class="glass-input font-mono" style="width:100%;" min="2000" max="20000" step="100" />
-                </div>
-                <div>
-                  <div class="stat-label">F1 UDP Port</div>
-                  <input id="hwUdpPort" type="number" class="glass-input font-mono" style="width:100%;" min="1024" max="65535" />
-                </div>
-                <div>
-                  <div class="stat-label">Normal Position (rad)</div>
-                  <input id="hwNormRad" type="number" class="glass-input font-mono" style="width:100%;" min="-0.5" max="0.8" step="0.05" />
-                </div>
-                <div>
-                  <div class="stat-label">Base Einstieg (rad)</div>
-                  <input id="hwBaseRad" type="number" class="glass-input font-mono" style="width:100%;" min="-0.88" max="0.2" step="0.05" />
-                </div>
-              </div>
-              <div style="display:flex; gap:0.65rem; margin-top:1rem;">
-                <button type="button" class="btn-glass btn-accent" style="flex:1;" onclick="applyEspHardwareLive()">Live an ESP32 senden</button>
-                <button type="button" class="btn-glass" onclick="sendAppAction('reset_esp_hardware')">Standard</button>
+                <div id="cueingTuningSliders"></div>
               </div>
             </div>
           </div>
 
-          <div class="glass-card stagger">
-            <details>
-              <summary class="disclosure-summary">
-                <span>HUD-Zonen &amp; Serielles ESP32 Live-Terminal (Experten)</span>
-                <span class="card-subtitle">Klicken zum Aufklappen</span>
-              </summary>
-              <div style="margin-top:1.15rem; display:flex; flex-direction:column; gap:1rem;">
-                <div class="grid-3">
-                  <label style="display:flex; justify-content:space-between; align-items:center;"><span class="card-subtitle">Best / Record Pod</span><input id="hudPodBest" type="checkbox" class="premium-toggle" onchange="syncHudPods()" /></label>
-                  <label style="display:flex; justify-content:space-between; align-items:center;"><span class="card-subtitle">Top Halo-Leiste</span><input id="hudPodCenter" type="checkbox" class="premium-toggle" onchange="syncHudPods()" /></label>
-                  <label style="display:flex; justify-content:space-between; align-items:center;"><span class="card-subtitle">HEXADRIVE Status</span><input id="hudPodHexa" type="checkbox" class="premium-toggle" onchange="syncHudPods()" /></label>
-                  <label style="display:flex; justify-content:space-between; align-items:center;"><span class="card-subtitle">Sektoren &amp; G-Radar</span><input id="hudPodLeft" type="checkbox" class="premium-toggle" onchange="syncHudPods()" /></label>
-                  <label style="display:flex; justify-content:space-between; align-items:center;"><span class="card-subtitle">RPM &amp; Pedale Cluster</span><input id="hudPodRight" type="checkbox" class="premium-toggle" onchange="syncHudPods()" /></label>
-                  <label style="display:flex; justify-content:space-between; align-items:center;"><span class="card-subtitle">A...X Pakete loggen</span><input id="cfgLogTxToggle" type="checkbox" class="premium-toggle" onchange="sendAppAction('toggle_log_angles', { enabled: this.checked })" /></label>
+          <!-- Sub-Tab 2.3: 3D Hexapod, Manual & Single Motors -->
+          <div id="simSubManual" class="subtab-pane" data-subtab-group="simtools">
+            <div class="grid-2">
+              <div class="glass-card stagger">
+                <div class="card-header">
+                  <div>
+                    <h3 class="card-title">3D Stewart-Hexapod &amp; Manöver</h3>
+                    <span class="card-subtitle">Drehen per Maus-Drag · Echtzeit-IK-Kurbelwinkel</span>
+                  </div>
+                  <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('reset_manual_pose')">Alle 0</button>
+                </div>
+                <canvas id="hexapodCanvas" width="540" height="290" class="hexapod-stage"></canvas>
+
+                <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:0.5rem; margin-top:1rem;">
+                  <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('run_maneuver', { maneuverId: 'full_brake' })">Vollbremsung</button>
+                  <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('run_maneuver', { maneuverId: 'launch_accel' })">Start-Beschl.</button>
+                  <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('run_maneuver', { maneuverId: 'turn_left' })">Linkskurve</button>
+                  <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('run_maneuver', { maneuverId: 'turn_right' })">Rechtskurve</button>
+                  <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('run_maneuver', { maneuverId: 'bump_up' })">Hub Hoch</button>
+                  <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('run_maneuver', { maneuverId: 'dip_down' })">Hub Runter</button>
+                  <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('run_maneuver', { maneuverId: 'neutral_pos' })">Neutral-Pos</button>
+                  <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('run_maneuver', { maneuverId: 'entry_base' })">Park-Pos</button>
                 </div>
 
-                <div id="serialConsoleBox" class="serial-console">Warte auf ESP32-Log...</div>
-
-                <div style="display:flex; gap:0.65rem;">
-                  <input id="rawSerialInput" type="text" class="glass-input font-mono" style="flex:1;" placeholder="Rohbefehl z.B. CSTATX oder S2800,3000,3250X" onkeydown="if(event.key==='Enter'){sendRawSerial();}" />
-                  <button type="button" class="btn-glass btn-accent" onclick="sendRawSerial()">Senden</button>
-                  <button type="button" class="btn-glass" onclick="sendAppAction('clear_serial_logs')">Leeren</button>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.75rem; margin-top:1rem; padding-top:0.85rem; border-top:1px solid var(--color-border);">
+                  <div style="display:flex; gap:0.45rem; align-items:center;">
+                    <input type="number" id="uniformDegInput" class="glass-input font-mono" value="10" step="1" style="width:5.5rem;" />
+                    <button type="button" class="btn-glass btn-sm"
+                      onclick="sendAppAction('send_uniform_angle', { deg: parseFloat(document.getElementById('uniformDegInput').value || '0') })">Grad M1–M6</button>
+                  </div>
+                  <div style="display:flex; gap:0.45rem; align-items:center;">
+                    <input type="number" id="uniformRadInput" class="glass-input font-mono" value="0.10" step="0.05" style="width:5.5rem;" />
+                    <button type="button" class="btn-glass btn-sm"
+                      onclick="sendAppAction('send_uniform_angle', { rad: parseFloat(document.getElementById('uniformRadInput').value || '0.1') })">Rad M1–M6</button>
+                  </div>
                 </div>
               </div>
-            </details>
+
+              <div style="display:flex; flex-direction:column; gap:1.35rem;">
+                <div class="glass-card stagger">
+                  <div class="card-header">
+                    <h3 class="card-title">Manuelle 6DoF-Sollpose</h3>
+                    <span class="card-subtitle font-mono">Direkte IK</span>
+                  </div>
+                  <div id="manualPoseSliders"></div>
+                </div>
+
+                <div class="glass-card stagger">
+                  <div class="card-header">
+                    <div>
+                      <h3 class="card-title">Sinus-Wellengenerator</h3>
+                      <span class="card-subtitle">Kontinuierlicher Achsen-Dauertest</span>
+                    </div>
+                    <button type="button" id="sineToggleBtn" class="btn-glass btn-accent btn-sm" onclick="toggleSineTest()">Sinus STARTEN</button>
+                  </div>
+                  <div style="display:flex; flex-direction:column; gap:0.8rem;">
+                    <label style="display:flex; justify-content:space-between; align-items:center;">
+                      <span class="slider-label">Test-Achse</span>
+                      <select id="sineAxisSelect" class="glass-select" onchange="configureSineLive()">
+                        <option value="heaveCm">Heave (Vertikal cm)</option>
+                        <option value="surgeCm">Surge (Längs cm)</option>
+                        <option value="swayCm">Sway (Quer cm)</option>
+                        <option value="pitchDeg">Pitch (Nicken °)</option>
+                        <option value="rollDeg">Roll (Wanken °)</option>
+                        <option value="yawDeg">Yaw (Gieren °)</option>
+                      </select>
+                    </label>
+                    <div class="slider-row">
+                      <span class="slider-label">Frequenz (Hz)</span>
+                      <input type="range" id="sineFreqSlider" class="glass-slider" min="0.1" max="3.0" step="0.1" value="0.8"
+                        oninput="onSineParamInput()" />
+                      <span id="sineFreqVal" class="slider-val font-mono">0.8 Hz</span>
+                    </div>
+                    <div class="slider-row">
+                      <span class="slider-label">Amplitude</span>
+                      <input type="range" id="sineAmpSlider" class="glass-slider" min="0.5" max="15.0" step="0.5" value="4.0"
+                        oninput="onSineParamInput()" />
+                      <span id="sineAmpVal" class="slider-val font-mono">4.0</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="glass-card stagger">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Einzelmotor-Prüfung (M1–M6)</h3>
+                  <span class="card-subtitle">Direkte Vorgabe pro Kurbelachse in Radiant (-0.90 bis +1.50 rad)</span>
+                </div>
+                <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('reset_single_motors')">Alle Neutral</button>
+              </div>
+              <div id="singleMotorsGrid" class="grid-2"></div>
+            </div>
+          </div>
+
+          <!-- Sub-Tab 2.4: Debugging & Serial Console -->
+          <div id="simSubDebug" class="subtab-pane" data-subtab-group="simtools">
+            <div class="grid-2">
+              <div class="glass-card stagger">
+                <div class="card-header">
+                  <div>
+                    <h3 class="card-title">Induktive Endschalter H1–H6</h3>
+                    <span class="card-subtitle">Live-Rückmeldung aus dem ESP32-Statuspaket</span>
+                  </div>
+                  <span id="lastPacketBadge" class="header-sub-pill font-mono">A0.1000,...X</span>
+                </div>
+                <div id="sensorGrid" style="display:grid; grid-template-columns:repeat(6, 1fr); gap:0.55rem;"></div>
+                <div style="margin-top:1.15rem;">
+                  <div class="stat-label" style="margin-bottom:0.5rem;">Soll- vs. Ist-Motorwinkel M1–M6 (rad)</div>
+                  <div id="cmdAnglesGrid"></div>
+                </div>
+              </div>
+
+              <div class="glass-card stagger">
+                <div class="card-header">
+                  <div>
+                    <h3 class="card-title">CSV-Telemetrie &amp; Paket-Logging</h3>
+                    <span class="card-subtitle">Rohdaten-Aufzeichnung für Diagnose &amp; Auswertung</span>
+                  </div>
+                  <button type="button" id="csvToggleBtn" class="btn-glass btn-accent btn-sm"
+                    onclick="sendAppAction('toggle_csv_logging')">CSV Starten</button>
+                </div>
+                <div style="display:flex; flex-direction:column; gap:0.85rem;">
+                  <div class="stat-tile">
+                    <div class="stat-label">CSV-Status</div>
+                    <div id="csvStatusText" class="stat-value font-mono" style="font-size:1.05rem;">Inaktiv</div>
+                    <div id="csvPathText" class="card-subtitle font-mono" style="margin-top:0.25rem; word-break:break-all;">Keine aktive Datei</div>
+                  </div>
+                  <div style="display:flex; align-items:center; justify-content:space-between;">
+                    <span class="slider-label">Serielles A...X Paket-Log in Konsole drucken</span>
+                    <input type="checkbox" id="logTxToggle" class="premium-toggle"
+                      onchange="sendAppAction('toggle_log_angles', { enabled: this.checked })" />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="glass-card stagger">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Serielle Live-Konsole (ESP32 ASCII)</h3>
+                  <span class="card-subtitle">Manuelle Kommandos werden automatisch mit Frame-Ende 'X' terminiert</span>
+                </div>
+                <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('clear_serial_logs')">Log leeren</button>
+              </div>
+              <pre id="serialConsoleBox" class="serial-console">Warte auf serielle Ausgaben...</pre>
+              <div style="display:flex; gap:0.65rem; margin-top:0.9rem;">
+                <input type="text" id="rawSerialInput" class="glass-input font-mono" style="flex:1;"
+                  placeholder="Kommando an ESP32 (z.B. S500, H, B0.12)..."
+                  onkeydown="if(event.key==='Enter') sendRawSerial();" />
+                <button type="button" class="btn-glass btn-accent" onclick="sendRawSerial()">Senden</button>
+              </div>
+            </div>
           </div>
         </section>
+
+        <!-- ================================================================
+             TAB 3: MESSE & BETRIEB (Autopilot, HUD Overlay, QR/Ngrok)
+             ================================================================ -->
+        <section id="tabMesse" class="view-panel">
+          <div class="domain-header stagger">
+            <div>
+              <div class="domain-kicker">Event &amp; Stand-Steuerung</div>
+              <h2 class="domain-title">Messe &amp; Betrieb</h2>
+              <p class="domain-subtitle">Session-Autopilot, Win32 In-Game HUD Overlay und Stand-TV / Check-in Portale</p>
+            </div>
+            <div class="subnav-bar" data-subtab-group="messe">
+              <button type="button" class="subnav-btn active" data-subtab="messeSubSession"
+                onclick="switchSubTab('messe', 'messeSubSession')">1. Session &amp; Autopilot</button>
+              <button type="button" class="subnav-btn" data-subtab="messeSubHud"
+                onclick="switchSubTab('messe', 'messeSubHud')">2. In-Game HUD &amp; Overlay</button>
+              <button type="button" class="subnav-btn" data-subtab="messeSubDisplays"
+                onclick="switchSubTab('messe', 'messeSubDisplays')">3. QR, Ngrok &amp; Screens</button>
+            </div>
+          </div>
+
+          <!-- Sub-Tab 3.1: Session & Autopilot -->
+          <div id="messeSubSession" class="subtab-pane active" data-subtab-group="messe">
+            <div class="glass-card stagger">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Messe Session State-Machine</h3>
+                  <span class="card-subtitle">Geführter Ablauf vom Aufruf bis zum Soft-Park</span>
+                </div>
+                <label style="display:inline-flex; align-items:center; gap:0.6rem;">
+                  <span class="slider-label">Auto-Zyklus</span>
+                  <input type="checkbox" id="autoCycleToggle" class="premium-toggle"
+                    onchange="sendAppAction('toggle_auto_cycle', { enabled: this.checked })" />
+                </label>
+              </div>
+
+              <div id="sessionStepper" class="stepper">
+                <div class="step-node font-mono" data-step="IDLE">1. IDLE</div>
+                <div class="step-node font-mono" data-step="CALLED">2. AUFGERUFEN</div>
+                <div class="step-node font-mono" data-step="HOMING_WAIT">3. BRIEFING</div>
+                <div class="step-node font-mono" data-step="ACTIVE_DRIVING">4. FAHRT AKTIV</div>
+                <div class="step-node font-mono" data-step="FINISHED_PARKING">5. PARKEN</div>
+              </div>
+
+              <div class="grid-4" style="margin-bottom:1.15rem;">
+                <div class="stat-tile">
+                  <div class="stat-label">Fahrer</div>
+                  <div id="sessionDriverText" class="stat-value" style="font-size:1.1rem;">Kein Fahrer</div>
+                </div>
+                <div class="stat-tile">
+                  <div class="stat-label">Phase</div>
+                  <div id="sessionPhaseText" class="stat-value font-mono" style="font-size:1.05rem;">IDLE</div>
+                </div>
+                <div class="stat-tile">
+                  <div class="stat-label">Runden</div>
+                  <div id="sessionLapText" class="stat-value font-mono" style="font-size:1.1rem;">0 / 3</div>
+                </div>
+                <div class="stat-tile">
+                  <div class="stat-label">Restzeit</div>
+                  <div id="sessionTimeText" class="stat-value font-mono" style="font-size:1.1rem;">00:00</div>
+                </div>
+              </div>
+
+              <div style="display:flex; flex-wrap:wrap; gap:0.7rem;">
+                <button type="button" class="btn-glass" onclick="sendAppAction('session_prepare_next')">Nächsten Fahrer laden</button>
+                <button type="button" class="btn-glass btn-accent" onclick="sendAppAction('session_confirm')">Phase bestätigen / Start</button>
+                <button type="button" class="btn-glass btn-danger" onclick="sendAppAction('session_abort')">Session abbrechen (ESC + Park)</button>
+              </div>
+            </div>
+
+            <div class="glass-card stagger">
+              <div class="card-header">
+                <h3 class="card-title">Runden-, Zeit- &amp; Strecken-Vorgaben</h3>
+                <button type="button" class="btn-glass btn-accent btn-sm" onclick="saveSessionParams()">Vorgaben speichern</button>
+              </div>
+              <div class="grid-3">
+                <label style="display:flex; flex-direction:column; gap:0.35rem;">
+                  <span class="stat-label">Zielrunden pro Fahrt</span>
+                  <input type="number" id="targetLapsInput" class="glass-input font-mono" min="1" max="20" value="3" />
+                </label>
+                <label style="display:flex; flex-direction:column; gap:0.35rem;">
+                  <span class="stat-label">Zeitlimit (Sekunden)</span>
+                  <input type="number" id="slotDurationInput" class="glass-input font-mono" min="60" max="1200" step="30" value="300" />
+                </label>
+                <label style="display:flex; flex-direction:column; gap:0.35rem;">
+                  <span class="stat-label">Aktive Strecke</span>
+                  <input type="text" id="activeTrackInput" class="glass-input" value="Red Bull Ring (Spielberg)" />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-Tab 3.2: In-Game HUD & Overlay -->
+          <div id="messeSubHud" class="subtab-pane" data-subtab-group="messe">
+            <div class="glass-card stagger">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Win32 In-Game Cockpit Overlay</h3>
+                  <span class="card-subtitle">Klick-transparente Broadcast-Anzeige direkt über F1 24</span>
+                </div>
+                <label style="display:inline-flex; align-items:center; gap:0.6rem;">
+                  <span class="slider-label">Overlay sichtbar</span>
+                  <input type="checkbox" id="overlayToggle" class="premium-toggle"
+                    onchange="sendAppAction('toggle_overlay', { enabled: this.checked })" />
+                </label>
+              </div>
+
+              <div class="slider-row">
+                <span class="slider-label">Live Delta Referenzmodus</span>
+                <select id="hudDeltaRefSelect" class="glass-select" onchange="syncHudPods()">
+                  <option value="session_best">Stand-Tagesrekord</option>
+                  <option value="personal_best">Eigene Bestrunde</option>
+                  <option value="off">Ausgeblendet</option>
+                </select>
+                <span></span>
+              </div>
+
+              <div class="grid-2" style="margin-top:0.85rem;">
+                <label style="display:flex; justify-content:space-between; align-items:center; padding:0.5rem 0;">
+                  <span class="slider-label">Center Timing &amp; Schaltpunkt Pod</span>
+                  <input type="checkbox" id="hudPodCenter" class="premium-toggle" checked onchange="syncHudPods()" />
+                </label>
+                <label style="display:flex; justify-content:space-between; align-items:center; padding:0.5rem 0;">
+                  <span class="slider-label">Sektoren &amp; G-Kräfte Pod (Links)</span>
+                  <input type="checkbox" id="hudPodLeft" class="premium-toggle" checked onchange="syncHudPods()" />
+                </label>
+                <label style="display:flex; justify-content:space-between; align-items:center; padding:0.5rem 0;">
+                  <span class="slider-label">Telemetrie, Gang &amp; RPM Pod (Rechts)</span>
+                  <input type="checkbox" id="hudPodRight" class="premium-toggle" checked onchange="syncHudPods()" />
+                </label>
+                <label style="display:flex; justify-content:space-between; align-items:center; padding:0.5rem 0;">
+                  <span class="slider-label">Strecken-Rekord Plakette</span>
+                  <input type="checkbox" id="hudPodRecord" class="premium-toggle" checked onchange="syncHudPods()" />
+                </label>
+                <label style="display:flex; justify-content:space-between; align-items:center; padding:0.5rem 0;">
+                  <span class="slider-label">HEXADRIVE COM / FFB Status-Pill</span>
+                  <input type="checkbox" id="hudPodStatus" class="premium-toggle" checked onchange="syncHudPods()" />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-Tab 3.3: QR, Ngrok & Booth Displays -->
+          <div id="messeSubDisplays" class="subtab-pane" data-subtab-group="messe">
+            <div class="grid-2">
+              <div class="glass-card stagger">
+                <div class="card-header">
+                  <div>
+                    <h3 class="card-title">Öffentliche Check-in URL &amp; Ngrok</h3>
+                    <span class="card-subtitle">Besucher-QR Zieladresse für Smartphones</span>
+                  </div>
+                  <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('detect_ngrok')">Ngrok prüfen</button>
+                </div>
+                <div class="stat-tile">
+                  <div class="stat-label">Check-in Tunnel URL</div>
+                  <div id="ngrokUrlText" class="font-mono" style="font-size:0.9rem; word-break:break-all;">http://127.0.0.1:8000/checkin</div>
+                </div>
+                <div style="display:flex; gap:0.65rem; flex-wrap:wrap; margin-top:1rem;">
+                  <a href="/tv" target="_blank" class="btn-glass btn-accent btn-sm">Stand-TV Display (/tv)</a>
+                  <a href="/checkin" target="_blank" class="btn-glass btn-sm">Besucher Check-in (/checkin)</a>
+                  <a id="linkOnlineAdmin" href="/" target="_blank" class="btn-glass btn-sm">Online Web-Panel (/)</a>
+                </div>
+              </div>
+
+              <div class="glass-card stagger">
+                <div class="card-header">
+                  <div>
+                    <h3 class="card-title">Stand-Betriebsmodus &amp; Check-in</h3>
+                    <span class="card-subtitle">Warteschlangen-Annahme &amp; Modus steuern</span>
+                  </div>
+                </div>
+                <div style="display:flex; flex-direction:column; gap:1rem;">
+                  <label style="display:flex; justify-content:space-between; align-items:center;">
+                    <span class="slider-label">Betriebsmodus</span>
+                    <select id="operatingModeSelect" class="glass-select" onchange="syncBoothDisplaySettings()">
+                      <option value="MESSE">MESSE (Queue &amp; Overlay)</option>
+                      <option value="FREE_PLAY">FREE_PLAY (Freizeit 6DoF)</option>
+                      <option value="WARTUNG">WARTUNG (Gesperrt)</option>
+                    </select>
+                  </label>
+                  <label style="display:flex; justify-content:space-between; align-items:center;">
+                    <span class="slider-label">Neuer Smartphone-Check-in erlaubt</span>
+                    <input type="checkbox" id="checkinEnabledToggle" class="premium-toggle" checked onchange="syncBoothDisplaySettings()" />
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             TAB 4: DATENBANK & QUEUE (Queue CRUD, Leaderboard, DSGVO/Stats)
+             ================================================================ -->
+        <section id="tabDatabase" class="view-panel">
+          <div class="domain-header stagger">
+            <div>
+              <div class="domain-kicker">SQLite WAL · Besucher &amp; Rekorde</div>
+              <h2 class="domain-title">Datenbank &amp; Queue</h2>
+              <p class="domain-subtitle">Warteschlange verwalten, VIPs einfügen, Bestzeiten prüfen und DSGVO-Bereinigung ausführen</p>
+            </div>
+            <div class="subnav-bar" data-subtab-group="database">
+              <button type="button" class="subnav-btn active" data-subtab="dbSubQueue"
+                onclick="switchSubTab('database', 'dbSubQueue')">1. Warteschlange &amp; VIP</button>
+              <button type="button" class="subnav-btn" data-subtab="dbSubLeaderboard"
+                onclick="switchSubTab('database', 'dbSubLeaderboard')">2. Leaderboard &amp; Rekorde</button>
+              <button type="button" class="subnav-btn" data-subtab="dbSubMaintenance"
+                onclick="switchSubTab('database', 'dbSubMaintenance')">3. DSGVO &amp; Pflege</button>
+            </div>
+          </div>
+
+          <!-- Sub-Tab 4.1: Queue & VIP Entry -->
+          <div id="dbSubQueue" class="subtab-pane active" data-subtab-group="database">
+            <div class="glass-card stagger">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Fahrer oder VIP manuell einbuchen</h3>
+                  <span class="card-subtitle">Direkter Eintrag in die SQLite-Warteschlange ohne Smartphone</span>
+                </div>
+                <span id="queueCountsBadge" class="header-sub-pill font-mono">0 wartend</span>
+              </div>
+              <div style="display:flex; flex-wrap:wrap; align-items:center; gap:0.75rem;">
+                <input type="text" id="dbNewDriverName" class="glass-input" placeholder="Fahrer-Nickname..." style="flex:1; min-width:160px;"
+                  onkeydown="if(event.key==='Enter') submitNewQueueDriver();" />
+                <select id="dbNewDriverPreset" class="glass-select">
+                  <option value="Sanft (Demo)">Sanft (Demo)</option>
+                  <option value="Standard" selected>Standard</option>
+                  <option value="Sport">Sport</option>
+                  <option value="F1 Intensiv">F1 Intensiv</option>
+                </select>
+                <label style="display:inline-flex; align-items:center; gap:0.5rem;">
+                  <span class="slider-label">VIP #1</span>
+                  <input type="checkbox" id="dbNewDriverVipToggle" class="premium-toggle" />
+                </label>
+                <button type="button" class="btn-glass btn-accent" onclick="submitNewQueueDriver()">In Queue eintragen</button>
+              </div>
+            </div>
+
+            <div class="glass-card stagger">
+              <div class="card-header">
+                <h3 class="card-title">Aktive Warteschlange</h3>
+                <div style="display:flex; gap:0.55rem; flex-wrap:wrap;">
+                  <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('queue_call_next')">Nächsten aufrufen</button>
+                  <button type="button" class="btn-glass btn-ok btn-sm" onclick="sendAppAction('queue_start_next')">Fahrt starten</button>
+                  <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('queue_complete')">Fahrt abschließen</button>
+                </div>
+              </div>
+              <div style="overflow-x:auto;">
+                <table class="queue-table">
+                  <thead>
+                    <tr>
+                      <th>Ticket</th>
+                      <th>Fahrer</th>
+                      <th>Status</th>
+                      <th>Preset</th>
+                      <th style="text-align:right;">Aktionen</th>
+                    </tr>
+                  </thead>
+                  <tbody id="queueTableBody">
+                    <tr><td colspan="5" style="color:var(--color-text-dim); text-align:center;">Keine Einträge</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-Tab 4.2: Leaderboard -->
+          <div id="dbSubLeaderboard" class="subtab-pane" data-subtab-group="database">
+            <div class="glass-card stagger">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">SQLite Rundenzeiten-Leaderboard</h3>
+                  <span class="card-subtitle">Valide Bestzeiten für die aktive Rennstrecke</span>
+                </div>
+                <select id="leaderboardScopeSelect" class="glass-select"
+                  onchange="sendAppAction('update_hud_settings', { leaderboardScope: this.value })">
+                  <option value="today">Tages-Bestzeiten</option>
+                  <option value="all_time">Allzeit-Rekorde</option>
+                </select>
+              </div>
+              <div style="overflow-x:auto;">
+                <table class="queue-table">
+                  <thead>
+                    <tr>
+                      <th>Rang</th>
+                      <th>Fahrer</th>
+                      <th>Rundenzeit</th>
+                      <th>Preset</th>
+                      <th>Strecke</th>
+                    </tr>
+                  </thead>
+                  <tbody id="leaderboardTableBody">
+                    <tr><td colspan="5" style="color:var(--color-text-dim); text-align:center;">Noch keine Rundenzeiten erfasst</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-Tab 4.3: Maintenance & GDPR -->
+          <div id="dbSubMaintenance" class="subtab-pane" data-subtab-group="database">
+            <div class="grid-4 stagger">
+              <div class="stat-tile">
+                <div class="stat-label">Wartende Tickets</div>
+                <div id="dbStatWaiting" class="stat-value font-mono">0</div>
+              </div>
+              <div class="stat-tile">
+                <div class="stat-label">Abgeschlossen (Historie)</div>
+                <div id="dbStatCompleted" class="stat-value font-mono">0</div>
+              </div>
+              <div class="stat-tile">
+                <div class="stat-label">Leaderboard Einträge</div>
+                <div id="dbStatLeaderboardCount" class="stat-value font-mono">0</div>
+              </div>
+              <div class="stat-tile">
+                <div class="stat-label">Wartezeit Prognose</div>
+                <div id="dbStatAvgWait" class="stat-value font-mono">0 min</div>
+              </div>
+            </div>
+
+            <div class="grid-2 stagger">
+              <div class="glass-card">
+                <h3 class="card-title" style="margin-bottom:0.4rem;">Tages-Warteschlange zurücksetzen</h3>
+                <p class="card-subtitle" style="margin-bottom:1.1rem;">Markiert alle noch offenen Tickets (WAITING / CALLED / ACTIVE) für einen sauberen Messetag als CANCELLED.</p>
+                <button type="button" class="btn-glass btn-danger" onclick="sendAppAction('queue_reset_daily')">Tages-Queue leeren</button>
+              </div>
+              <div class="glass-card">
+                <h3 class="card-title" style="margin-bottom:0.4rem;">DSGVO-Kontaktdaten anonymisieren</h3>
+                <p class="card-subtitle" style="margin-bottom:1.1rem;">Entfernt E-Mail, Telefon und IP-Adressen aus abgeschlossenen Tickets, während Leaderboard-Rekorde erhalten bleiben.</p>
+                <button type="button" class="btn-glass btn-accent" onclick="sendAppAction('queue_gdpr_anonymize')">DSGVO Anonymisierung ausführen</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             TAB 5: APP & GUI SETTINGS (Appearance, Automation, Backup)
+             ================================================================ -->
+        <section id="tabSettings" class="view-panel">
+          <div class="domain-header stagger">
+            <div>
+              <div class="domain-kicker">Personalisierung &amp; Konfig</div>
+              <h2 class="domain-title">App &amp; GUI Settings</h2>
+              <p class="domain-subtitle">Theme-Engine, Layout-Struktur, Glas-Effekte und Konfigurations-Backups</p>
+            </div>
+            <div class="subnav-bar" data-subtab-group="settings">
+              <button type="button" class="subnav-btn active" data-subtab="setSubAppearance"
+                onclick="switchSubTab('settings', 'setSubAppearance')">1. GUI &amp; Erscheinungsbild</button>
+              <button type="button" class="subnav-btn" data-subtab="setSubAutomation"
+                onclick="switchSubTab('settings', 'setSubAutomation')">2. System &amp; Sync</button>
+              <button type="button" class="subnav-btn" data-subtab="setSubBackup"
+                onclick="switchSubTab('settings', 'setSubBackup')">3. Backup &amp; Reset</button>
+            </div>
+          </div>
+
+          <!-- Sub-Tab 5.1: GUI & Appearance (Replaces Floating Dock) -->
+          <div id="setSubAppearance" class="subtab-pane active" data-subtab-group="settings">
+            <div class="glass-card stagger">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Farb-Theme auswählen (Holo-Glass Engine)</h3>
+                  <span class="card-subtitle">Dynamischer Wechsel aller CSS-Variablen &amp; Lichtakzente</span>
+                </div>
+              </div>
+              <div class="theme-card-grid">
+                <button type="button" class="picker-card theme-picker active" data-theme="" onclick="applyTheme('')">
+                  <span class="picker-dot" style="background: radial-gradient(circle, #a855f7 0%, #1e0a3c 100%);"></span>
+                  <span class="picker-title">Holo Glass</span>
+                  <span class="picker-desc">Standard · Violett &amp; Tiefblau</span>
+                </button>
+                <button type="button" class="picker-card theme-picker" data-theme="theme-oled" onclick="applyTheme('theme-oled')">
+                  <span class="picker-dot" style="background: linear-gradient(135deg, #000000 45%, #00e5ff 55%);"></span>
+                  <span class="picker-title">OLED Neon</span>
+                  <span class="picker-desc">Tiefschwarz &amp; Cyan</span>
+                </button>
+                <button type="button" class="picker-card theme-picker" data-theme="theme-racing-red" onclick="applyTheme('theme-racing-red')">
+                  <span class="picker-dot" style="background: linear-gradient(135deg, #111111 45%, #ff2a2a 55%);"></span>
+                  <span class="picker-title">Racing Red</span>
+                  <span class="picker-desc">Motorsport Rot-Akzent</span>
+                </button>
+                <button type="button" class="picker-card theme-picker" data-theme="theme-nordic-ice" onclick="applyTheme('theme-nordic-ice')">
+                  <span class="picker-dot" style="background: linear-gradient(135deg, #0b1120 45%, #38bdf8 55%);"></span>
+                  <span class="picker-title">Nordic Ice</span>
+                  <span class="picker-desc">Arktisches Eisblau</span>
+                </button>
+                <button type="button" class="picker-card theme-picker" data-theme="theme-esport-neon" onclick="applyTheme('theme-esport-neon')">
+                  <span class="picker-dot" style="background: linear-gradient(135deg, #0a0514 45%, #d946ef 55%);"></span>
+                  <span class="picker-title">Esport Neon</span>
+                  <span class="picker-desc">Magenta High-Contrast</span>
+                </button>
+                <button type="button" class="picker-card theme-picker" data-theme="theme-industrial" onclick="applyTheme('theme-industrial')">
+                  <span class="picker-dot" style="background: linear-gradient(135deg, #1a1c19 45%, #fbbf24 55%);"></span>
+                  <span class="picker-title">Industrial</span>
+                  <span class="picker-desc">Technik-Amber &amp; Graphit</span>
+                </button>
+                <button type="button" class="picker-card theme-picker" data-theme="theme-light-auto" onclick="applyTheme('theme-light-auto')">
+                  <span class="picker-dot" style="background: linear-gradient(135deg, #ffffff 45%, #dc2626 55%);"></span>
+                  <span class="picker-title">Auto Light</span>
+                  <span class="picker-desc">Helle Tageslicht-Oberfläche</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="glass-card stagger">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Layout-Paradigma &amp; Navigation</h3>
+                  <span class="card-subtitle">CSS-Grid Struktur umschalten</span>
+                </div>
+              </div>
+              <div class="layout-card-grid">
+                <button type="button" class="picker-card layout-picker active" data-layout="layout-1" onclick="applyLayout('layout-1')">
+                  <span class="picker-title">Left Sidebar</span>
+                  <span class="picker-desc">Minimalistisch Icon-Only</span>
+                </button>
+                <button type="button" class="picker-card layout-picker" data-layout="layout-6" onclick="applyLayout('layout-6')">
+                  <span class="picker-title">Expanded Pro</span>
+                  <span class="picker-desc">Sidebar mit Klartext</span>
+                </button>
+                <button type="button" class="picker-card layout-picker" data-layout="layout-2" onclick="applyLayout('layout-2')">
+                  <span class="picker-title">Right Sidebar</span>
+                  <span class="picker-desc">Navigation rechts</span>
+                </button>
+                <button type="button" class="picker-card layout-picker" data-layout="layout-3" onclick="applyLayout('layout-3')">
+                  <span class="picker-title">Top Navigation</span>
+                  <span class="picker-desc">Klassische Kopfleiste</span>
+                </button>
+                <button type="button" class="picker-card layout-picker" data-layout="layout-5" onclick="applyLayout('layout-5')">
+                  <span class="picker-title">Windowed Glass</span>
+                  <span class="picker-desc">Schwebender Fensterrahmen</span>
+                </button>
+                <button type="button" class="picker-card layout-picker" data-layout="layout-9" onclick="applyLayout('layout-9')">
+                  <span class="picker-title">Bento Box</span>
+                  <span class="picker-desc">Abgerundete Module</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="glass-card stagger">
+              <div class="card-header">
+                <h3 class="card-title">Glas-Feinabstimmung &amp; Anzeige</h3>
+                <button type="button" class="btn-glass btn-sm" onclick="toggleKioskFullscreen()">Kiosk Vollbild umschalten</button>
+              </div>
+              <div class="slider-row">
+                <span class="slider-label">Holo-Glas Unschärfe (Blur)</span>
+                <input type="range" id="uiBlurSlider" class="glass-slider" min="8" max="36" step="2" value="20"
+                  oninput="applyUiBlur(this.value)" />
+                <span id="uiBlurVal" class="slider-val font-mono">20 px</span>
+              </div>
+              <div style="display:flex; align-items:center; justify-content:space-between; padding-top:0.75rem;">
+                <span class="slider-label">Weiche Fade-In-Up Tab-Animationen</span>
+                <input type="checkbox" id="uiAnimToggle" class="premium-toggle" checked
+                  onchange="toggleUiAnimations(this.checked)" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-Tab 5.2: System & Sync -->
+          <div id="setSubAutomation" class="subtab-pane" data-subtab-group="settings">
+            <div class="grid-3 stagger">
+              <div class="stat-tile">
+                <div class="stat-label">ESP32 COM / Baud</div>
+                <div id="setComStatus" class="stat-value font-mono" style="font-size:1.05rem;">COM6 · 115200</div>
+              </div>
+              <div class="stat-tile">
+                <div class="stat-label">F1 UDP / Rate</div>
+                <div id="setUdpStatus" class="stat-value font-mono" style="font-size:1.05rem;">4123 · 0.0 Hz</div>
+              </div>
+              <div class="stat-tile">
+                <div class="stat-label">Wheelbase FFB Sync</div>
+                <div id="setWheelbaseStatus" class="stat-value font-mono" style="font-size:1.05rem;">70%</div>
+              </div>
+            </div>
+
+            <div class="glass-card stagger">
+              <div class="card-header">
+                <h3 class="card-title">Sicherheit &amp; Schnellfunktionen</h3>
+              </div>
+              <div style="display:flex; flex-direction:column; gap:0.9rem;">
+                <label style="display:flex; justify-content:space-between; align-items:center;">
+                  <span class="slider-label">Seriellen Port automatisch wiederverbinden</span>
+                  <input type="checkbox" id="setAutoReconnectToggle" class="premium-toggle"
+                    onchange="sendAppAction('set_auto_reconnect', { enabled: this.checked })" />
+                </label>
+                <div style="display:flex; gap:0.7rem; flex-wrap:wrap; padding-top:0.35rem;">
+                  <button type="button" class="btn-glass btn-ok btn-sm" onclick="sendAppAction('clear_estop')">E-STOP Quittieren</button>
+                  <button type="button" class="btn-glass btn-sm"
+                    onclick="switchTab('tabSimtools'); switchSubTab('simtools', 'simSubHardware');">Zur Port-Konfiguration</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-Tab 5.3: Backup & Reset -->
+          <div id="setSubBackup" class="subtab-pane" data-subtab-group="settings">
+            <div class="glass-card stagger">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Konfiguration &amp; Presets sichern</h3>
+                  <span class="card-subtitle">Import / Export der vollständigen simulator_config.json</span>
+                </div>
+              </div>
+              <div style="display:flex; flex-wrap:wrap; gap:0.75rem; align-items:center;">
+                <button type="button" class="btn-glass btn-accent" onclick="exportConfigJson()">JSON Exportieren</button>
+                <label class="btn-glass" style="cursor:pointer;">
+                  <span>JSON Importieren</span>
+                  <input type="file" id="cfgImportInput" accept=".json,application/json" style="display:none;"
+                    onchange="importConfigJson(this)" />
+                </label>
+                <button type="button" class="btn-glass" onclick="resetUiAppearanceDefaults()">GUI-Erscheinungsbild zurücksetzen</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
       </div>
     </main>
-  </div>
-
-  <!-- BOTTOM-RIGHT FLOATING THEME & KIOSK DOCK (SECTION 4) -->
-  <div id="settings-dock" role="toolbar" aria-label="Theme & Schnellaktionen">
-    <button type="button" class="theme-swatch active" data-theme="" style="background:#8b5cf6;" title="Holo Violet"></button>
-    <button type="button" class="theme-swatch" data-theme="theme-oled" style="background:#06b6d4;" title="OLED Cyan"></button>
-    <button type="button" class="theme-swatch" data-theme="theme-racing-red" style="background:#e11d48;" title="Racing Red"></button>
-    <button type="button" class="theme-swatch" data-theme="theme-moza" style="background:#f97316;" title="Moza Racing"></button>
-    <span class="dock-divider"></span>
-    <button type="button" id="dockCsvBtn" class="btn-glass btn-sm" onclick="sendAppAction('toggle_csv_logging')">CSV Log</button>
-    <button type="button" class="btn-glass btn-sm" onclick="toggleKioskFullscreen()" title="Kiosk Vollbild umschalten">⛶ Kiosk</button>
   </div>
 
   <div id="app-toast" role="status" aria-live="polite"></div>
