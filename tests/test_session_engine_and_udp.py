@@ -976,15 +976,33 @@ def test_desktopAppWebEndpointsAndWebsocket(tmp_path, monkeypatch):
         with TestClient(webServer.app) as testClient:
             pageRes = testClient.get("/app")
             assert pageRes.status_code == 200
-            for marker in ("app-root", "app-nav", "app-header", "app-main", "settings-dock"):
+            for marker in (
+                "app-root",
+                "app-nav",
+                "app-header",
+                "app-main",
+                "tabDashboard",
+                "tabSimtools",
+                "tabMesse",
+                "tabDatabase",
+                "tabSettings",
+                "simSubHardware",
+                "simSubPresets",
+                "simSubManual",
+                "simSubDebug",
+                "messeSubSession",
+                "dbSubQueue",
+                "setSubAppearance",
+            ):
                 assert marker in pageRes.text
+            assert 'id="settings-dock"' not in pageRes.text
 
             cssRes = testClient.get("/static/desktop_app.css")
             jsRes  = testClient.get("/static/desktop_app.js")
             assert cssRes.status_code == 200
-            for cssMarker in ("--color-brand", "Outfit", "JetBrains Mono"):
+            for cssMarker in ("--color-brand", "Outfit", "JetBrains Mono", "theme-nordic-ice", "theme-light-auto"):
                 assert cssMarker in cssRes.text
-            assert jsRes.status_code == 200 and "/ws/app" in jsRes.text
+            assert jsRes.status_code == 200 and "/ws/app" in jsRes.text and "switchSubTab" in jsRes.text
 
             loginRes = testClient.post("/api/admin/login", json={"pin": "2026"})
             assert loginRes.status_code == 200
@@ -1014,6 +1032,7 @@ def test_desktopAppWebEndpointsAndWebsocket(tmp_path, monkeypatch):
                 ("set_single_motor", {"motorIdx": 0, "angleRad": 0.2}),
                 ("reset_single_motors", {}),
                 ("update_esp_hardware", {"runningIntervalUs": 1800, "f1UdpPort": 20778}),
+                ("update_hud_settings", {"checkinEnabled": True, "operatingMode": "MESSE", "leaderboardScope": "today"}),
             ]
             for actionName, payload in actionSequence:
                 actRes = testClient.post(
@@ -1023,6 +1042,37 @@ def test_desktopAppWebEndpointsAndWebsocket(tmp_path, monkeypatch):
                 )
                 assert actRes.status_code == 200, f"{actionName} failed: {actRes.text}"
                 assert actRes.json()["status"] == "ok"
+
+            addReg = testClient.post(
+                "/api/app/action",
+                json={"action": "queue_add_driver", "payload": {"nickname": "MaxTester", "experiencePreset": "Sport", "isVip": False}},
+                headers=headers,
+            )
+            addVip = testClient.post(
+                "/api/app/action",
+                json={"action": "queue_add_driver", "payload": {"nickname": "VipDriver", "experiencePreset": "Standard", "isVip": True}},
+                headers=headers,
+            )
+            assert addReg.status_code == 200 and addVip.status_code == 200
+            vipQueue = addVip.json()["state"]["public"]["waitingQueue"]
+            assert vipQueue[0]["nickname"] == "VipDriver"
+            vipId = vipQueue[0]["id"]
+
+            for rowAction in ("queue_call_id", "queue_requeue_id", "queue_noshow_id"):
+                rowRes = testClient.post(
+                    "/api/app/action",
+                    json={"action": rowAction, "payload": {"entryId": vipId}},
+                    headers=headers,
+                )
+                assert rowRes.status_code == 200, f"{rowAction} failed: {rowRes.text}"
+
+            for maintAction in ("queue_gdpr_anonymize", "queue_reset_daily"):
+                maintRes = testClient.post(
+                    "/api/app/action",
+                    json={"action": maintAction, "payload": {}},
+                    headers=headers,
+                )
+                assert maintRes.status_code == 200, f"{maintAction} failed: {maintRes.text}"
 
             csvStartRes = testClient.post(
                 "/api/app/action",
