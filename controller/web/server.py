@@ -150,15 +150,20 @@ class HexaDriveWebServer:
             if self.controlHub is not None and self.controlHub.ngrokUrl
             else settings.get("publicBaseUrl", "")
         )
+        adminFull = self.db.getAdminState(hardwareStatus=hwSnap)
         return {
             "studio": studio.getStudioSnapshot(),
             "session": engine.getEngineSnapshot(),
             "motion": self.getMotionSnapshot(),
+            "settings": settings,
             "public": self.db.getPublicState(hardwareStatus=hwSnap),
-            "adminQueue": self.db.getAdminState(hardwareStatus=hwSnap),
+            "adminQueue": adminFull,
+            "recentHistory": adminFull.get("adminQueue", {}).get("recentHistory", []),
             "hardware": hwSnap,
             "overlayVisible": bool(self.controlHub.overlayVisible) if self.controlHub is not None else False,
             "mockF1Running": bool(sender and sender.isRunning),
+            "mockF1ForceInvalid": bool(sender and getattr(sender, "forceInvalid", False)),
+            "mockF1ForceDnf": bool(sender and getattr(sender, "forceDnf", False)),
             "messeMode": (settings.get("operatingMode", "MESSE") == "MESSE"),
             "ngrokUrl": ngrokUrl,
             "localUrls": {
@@ -482,6 +487,25 @@ class HexaDriveWebServer:
                     on = sender.start() if payload.get("enabled", not sender.isRunning) else (sender.stop() or False)
             return {"message": f"Mock-F1 60 Hz {'läuft' if on else 'gestoppt'}"}
 
+        if action == "configure_mock_f1":
+            sender = engine.mockSender or self.mockSender
+            if sender is None:
+                sender = F1MockUdpSender()
+                engine.mockSender = sender
+                self.mockSender   = sender
+            if "forceInvalid" in payload and payload["forceInvalid"] is not None:
+                sender.forceInvalid = bool(payload["forceInvalid"])
+            if "forceDnf" in payload and payload["forceDnf"] is not None:
+                sender.forceDnf = bool(payload["forceDnf"])
+            return {"message": "Mock-F1 Prüfoptionen aktualisiert"}
+
+        if action == "test_restart_macro":
+            settings = self.db.getAllSettings()
+            actions  = engine.macroExecutor.triggerSessionRestart(
+                gameName=settings.get("activeGame", "F1 24")
+            )
+            return {"message": f"F1 Restart-Makro ausgeführt ({len(actions)} Schritte)"}
+
         if action == "detect_ngrok":
             url = hub.detectNgrokNow() if hub is not None else detectNgrokPublicUrl(localPort=self._port)
             if url:
@@ -660,6 +684,24 @@ class HexaDriveWebServer:
             entry = self.db.callDriverById(int(payload.get("entryId", 0)))
             return {"message": f"Aufgerufen: #{entry['ticketNumber']} {entry['nickname']}"}
 
+        if action == "queue_start_id":
+            entry = self.db.startDriverSession(int(payload.get("entryId", 0)))
+            self._syncPresetWithHardware(entry["experiencePreset"])
+            return {"message": f"Gestartet: #{entry['ticketNumber']} {entry['nickname']}"}
+
+        if action == "queue_complete_id":
+            entry = self.db.completeDriverSession(entryId=int(payload.get("entryId", 0)))
+            self._maybeAutoStopHardware()
+            return {"message": f"Abgeschlossen: #{entry['ticketNumber']} {entry['nickname']}"}
+
+        if action == "queue_move_id":
+            self.db.moveEntryOrder(int(payload.get("entryId", 0)), str(payload.get("direction", "up")))
+            return {"message": "Warteschlangen-Position verschoben"}
+
+        if action == "queue_update_preset":
+            self.db.updateEntryPreset(int(payload.get("entryId", 0)), str(payload.get("presetName", "Standard")))
+            return {"message": "Fahrer-Preset aktualisiert"}
+
         if action == "queue_noshow_id":
             self.db.markNoShow(int(payload.get("entryId", 0)))
             return {"message": "Eintrag entfernt / No-Show markiert"}
@@ -688,16 +730,27 @@ class HexaDriveWebServer:
                     "hudShowRightTelemetry",
                     "targetLaps",
                     "slotDurationSec",
+                    "changeoverSec",
                     "activeTrack",
                     "operatingMode",
                     "checkinEnabled",
                     "leaderboardScope",
+                    "countOutLap",
+                    "allowInvalidLapsInLeaderboard",
+                    "autoEspStopOnComplete",
+                    "overlayCountdownSec",
+                    "endScreenDurationSec",
                 )
                 if k in payload
             }
             if allowed:
                 self.db.updateSettings(allowed)
                 engine.invalidateCaches()
+                newMode = allowed.get("operatingMode")
+                if newMode == "FREE_PLAY":
+                    engine.enterFreePlayMode()
+                elif newMode == "MESSE" and engine.phase == SessionPhase.IDLE:
+                    engine.enableAutoStartFromIdle()
             return {"message": "HUD / Session-Einstellungen aktualisiert"}
 
         raise QueueError(f"Unbekannte App-Aktion: {action}", 400)
@@ -774,8 +827,20 @@ class HexaDriveWebServer:
         @app.get("/app", response_class=HTMLResponse)
         async def viewDesktopApp(request: Request):
             ctx = baseContext(request)
-            ctx["autoAdminToken"] = self._localToken
-            return self._templates.TemplateResponse(request, "desktop_app.html", ctx)
+            safeJson = json.dumps(self.getDesktopAppState(), ensure_ascii=False).replace("</", "<\\/")
+            ctx["autoAdminToken"]      = self._localToken
+            ctx["ADMIN_TOKEN"]         = self._localToken
+            ctx["initialAppStateJson"] = safeJson
+            resp = self._templates.TemplateResponse(request, "desktop_app.html", ctx)
+            resp.set_cookie(
+                key="hexadrive_admin",
+                value=self._localToken,
+                httponly=True,
+                samesite="lax",
+                max_age=43200,
+            )
+            resp.headers["Cache-Control"] = "no-store"
+            return resp
 
         @app.get("/", response_class=HTMLResponse)
         async def viewControlCenter(request: Request, admin_token: Optional[str] = None):
