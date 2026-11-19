@@ -642,6 +642,40 @@ class HexaDriveWebServer:
             self._maybeAutoStopHardware()
             return {"message": f"Abgeschlossen: #{entry['ticketNumber']} {entry['nickname']}"}
 
+        if action == "queue_add_driver":
+            nickname = str(payload.get("nickname", "")).strip()
+            if not nickname:
+                raise QueueError("Bitte einen Fahrernamen eingeben.", 400)
+            preset = str(payload.get("experiencePreset", "Standard")).strip() or "Standard"
+            isVip  = bool(payload.get("isVip", False))
+            entry  = (
+                self.db.insertVipEntry(nickname, experiencePreset=preset)
+                if isVip
+                else self.db.insertRegularEntry(nickname, experiencePreset=preset)
+            )
+            roleTag = "VIP" if isVip else "Fahrer"
+            return {"message": f"{roleTag} #{entry['ticketNumber']} {entry['nickname']} hinzugefügt"}
+
+        if action == "queue_call_id":
+            entry = self.db.callDriverById(int(payload.get("entryId", 0)))
+            return {"message": f"Aufgerufen: #{entry['ticketNumber']} {entry['nickname']}"}
+
+        if action == "queue_noshow_id":
+            self.db.markNoShow(int(payload.get("entryId", 0)))
+            return {"message": "Eintrag entfernt / No-Show markiert"}
+
+        if action == "queue_requeue_id":
+            entry = self.db.requeueEntryToEnd(int(payload.get("entryId", 0)))
+            return {"message": f"Ans Ende verschoben: #{entry['ticketNumber']} {entry['nickname']}"}
+
+        if action == "queue_reset_daily":
+            cleared = self.db.resetDailyQueue()
+            return {"message": f"Tages-Warteschlange geleert ({cleared} Einträge)"}
+
+        if action == "queue_gdpr_anonymize":
+            count = self.db.anonymizeContactData()
+            return {"message": f"DSGVO-Anonymisierung durchgeführt ({count} Datensätze)"}
+
         if action == "update_hud_settings":
             allowed = {
                 k: payload[k]
@@ -655,6 +689,9 @@ class HexaDriveWebServer:
                     "targetLaps",
                     "slotDurationSec",
                     "activeTrack",
+                    "operatingMode",
+                    "checkinEnabled",
+                    "leaderboardScope",
                 )
                 if k in payload
             }
