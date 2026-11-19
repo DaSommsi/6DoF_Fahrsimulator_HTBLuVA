@@ -2565,4 +2565,93 @@ class InGameMiniOverlay:
             self.refreshFromState(self._fetchPublicState())
 
 
+class OverlayThreadRunner:
+    """Hosts InGameMiniOverlay on an isolated background Tk thread when launched from headless hubs."""
+
+    def __init__(self, webServer: Any = None, sessionEngine: Any = None):
+        self._webServer     = webServer
+        self._sessionEngine = sessionEngine
+        self._thread: Optional[Any] = None
+        self._root: Optional[tk.Tk] = None
+        self._overlay: Optional[InGameMiniOverlay] = None
+        self._running = False
+
+    @property
+    def isVisible(self) -> bool:
+        """Returns True while the Win32 layered overlay host thread is active."""
+        return bool(self._running and self._thread is not None and self._thread.is_alive())
+
+    def show(self) -> bool:
+        """Starts the background overlay loop if not already running."""
+        if self.isVisible:
+            return True
+
+        import threading
+
+        readyEvt = threading.Event()
+        self._running = True
+
+        def _worker() -> None:
+            try:
+                enablePerMonitorDpiAwareness()
+                root = tk.Tk()
+                root.withdraw()
+                self._root = root
+                self._overlay = InGameMiniOverlay(
+                    root,
+                    self._webServer,
+                    sessionEngine=self._sessionEngine,
+                )
+                self._overlay.show()
+                readyEvt.set()
+
+                def _checkStop() -> None:
+                    if not self._running:
+                        if self._overlay is not None:
+                            self._overlay.destroy()
+                            self._overlay = None
+                        try:
+                            root.destroy()
+                        except tk.TclError:
+                            pass
+                        return
+                    root.after(100, _checkStop)
+
+                root.after(100, _checkStop)
+                root.mainloop()
+            except Exception:
+                readyEvt.set()
+            finally:
+                self._running = False
+                self._root    = None
+                self._overlay = None
+
+        self._thread = threading.Thread(target=_worker, daemon=True)
+        self._thread.start()
+        readyEvt.wait(timeout=2.0)
+        return self.isVisible
+
+    def hide(self) -> None:
+        """Signals the background overlay host thread to close and clean up."""
+        self._running = False
+        if self._thread is not None and self._thread.is_alive():
+            self._thread.join(timeout=1.5)
+        self._thread = None
+
+    def toggle(self) -> bool:
+        """Toggles Win32 HUD/Modal overlay visibility and returns the new state."""
+        if self.isVisible:
+            self.hide()
+            return False
+        return self.show()
+
+    def refreshFromState(self, publicState: Dict[str, Any]) -> None:
+        """Accepts external state pushes safely (overlay polls internally at 40 Hz)."""
+        _ = publicState
+
+    def destroy(self) -> None:
+        """Stops and releases the overlay thread."""
+        self.hide()
+
+
 SimExperienceOverlay = InGameMiniOverlay
