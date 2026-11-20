@@ -119,6 +119,7 @@ class QueueDatabaseManager:
         self._dbPath = dbPath
         self._lock   = threading.RLock()
         self._adminSessions: Dict[str, float] = {}
+        self._recordCelebration: Optional[Dict[str, Any]] = None
 
         parentDir = os.path.dirname(dbPath)
         if parentDir:
@@ -204,6 +205,32 @@ class QueueDatabaseManager:
                     clientIp TEXT NOT NULL,
                     success INTEGER NOT NULL,
                     timestamp REAL NOT NULL
+                );
+                """
+            )
+
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS track_layouts (
+                    trackName TEXT PRIMARY KEY,
+                    gameName TEXT NOT NULL DEFAULT 'F1 24',
+                    trackLengthM REAL NOT NULL DEFAULT 4318.0,
+                    isPointToPoint INTEGER NOT NULL DEFAULT 0,
+                    rideCount INTEGER NOT NULL DEFAULT 0,
+                    bucketsJson TEXT NOT NULL DEFAULT '{}',
+                    updatedAt REAL NOT NULL
+                );
+                """
+            )
+
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS track_ghosts (
+                    trackName TEXT PRIMARY KEY,
+                    nickname TEXT NOT NULL DEFAULT 'Rekord',
+                    lapTimeMs INTEGER NOT NULL DEFAULT 0,
+                    traceJson TEXT NOT NULL DEFAULT '{}',
+                    updatedAt REAL NOT NULL
                 );
                 """
             )
@@ -950,6 +977,16 @@ class QueueDatabaseManager:
             if leaderboardOk:
                 cur.execute(
                     """
+                    SELECT MIN(lapTimeMs) AS bestMs FROM lap_records
+                    WHERE trackName = ? AND isValid = 1
+                    """,
+                    (entry["trackName"],),
+                )
+                prevRow = cur.fetchone()
+                prevBest = int(prevRow["bestMs"]) if prevRow and prevRow["bestMs"] else None
+
+                cur.execute(
+                    """
                     INSERT INTO lap_records (
                         entryId, nickname, trackName, lapTimeMs, isValid,
                         experiencePreset, sessionDate, createdAt
@@ -965,6 +1002,14 @@ class QueueDatabaseManager:
                         now,
                     ),
                 )
+                if prevBest is None or int(resolvedLapMs) <= prevBest:
+                    self._recordCelebration = {
+                        "nickname": entry["nickname"],
+                        "trackName": entry["trackName"],
+                        "lapTimeMs": int(resolvedLapMs),
+                        "lapTimeFormatted": formatMsToLapTime(resolvedLapMs),
+                        "triggeredAt": now,
+                    }
 
             self._compactWaitingPositions()
             self._conn.commit()
@@ -1277,6 +1322,7 @@ class QueueDatabaseManager:
                 "queueCount": waitingCount,
                 "nextCheckinWaitSec": nextEstimateSec,
                 "leaderboard": boardRows,
+                "recordCelebration": self.getActiveRecordCelebration(),
                 "hardware": hardwareStatus or {
                     "connected": False,
                     "stateId": 0,
@@ -1405,3 +1451,111 @@ class QueueDatabaseManager:
             ])
 
         return output.getvalue()
+
+    # =========================================================================
+    # TRACK LAYOUTS, RECORD GHOST & CELEBRATION BANNER
+    # =========================================================================
+
+    def getActiveRecordCelebration(self) -> Optional[Dict[str, Any]]:
+        """Returns active new track record celebration banner for 8 seconds after trigger."""
+        with self._lock:
+            if not self._recordCelebration:
+                return None
+            if (time.time() - float(self._recordCelebration.get("triggeredAt", 0.0))) > 8.0:
+                self._recordCelebration = None
+                return None
+            return dict(self._recordCelebration)
+
+    def saveTrackLayout(
+        self,
+        trackName: str,
+        trackLengthM: float,
+        isPointToPoint: bool,
+        rideCount: int,
+        buckets: Dict[str, Any],
+        gameName: str = "F1 24",
+    ) -> None:
+        """Persists averaged 2D world coordinate buckets for a circuit or rally stage."""
+        with self._lock:
+            cur = self._conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO track_layouts (trackName, gameName, trackLengthM, isPointToPoint, rideCount, bucketsJson, updatedAt)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(trackName) DO UPDATE SET
+                    gameName = excluded.gameName,
+                    trackLengthM = excluded.trackLengthM,
+                    isPointToPoint = excluded.isPointToPoint,
+                    rideCount = excluded.rideCount,
+                    bucketsJson = excluded.bucketsJson,
+                    updatedAt = excluded.updatedAt
+                """,
+                (
+                    trackName,
+                    gameName,
+                    float(trackLengthM),
+                    1 if isPointToPoint else 0,
+                    int(rideCount),
+                    json.dumps(buckets),
+                    time.time(),
+                ),
+            )
+            self._conn.commit()
+
+    def loadTrackLayout(self, trackName: str) -> Optional[Dict[str, Any]]:
+        """Loads persisted multi-ride 2D coordinate buckets for trackName."""
+        with self._lock:
+            cur = self._conn.cursor()
+            cur.execute("SELECT * FROM track_layouts WHERE trackName = ?", (trackName,))
+            row = cur.fetchone()
+            if row is None:
+                return None
+            return {
+                "trackName": row["trackName"],
+                "gameName": row["gameName"],
+                "trackLengthM": float(row["trackLengthM"]),
+                "isPointToPoint": bool(row["isPointToPoint"]),
+                "rideCount": int(row["rideCount"]),
+                "buckets": json.loads(row["bucketsJson"] or "{}"),
+            }
+
+    def saveTrackGhost(self, trackName: str, nickname: str, lapTimeMs: int, trace: Dict[str, Any]) -> None:
+        """Persists fastest valid distance-to-time ghost trace for trackName."""
+        with self._lock:
+            cur = self._conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO track_ghosts (trackName, nickname, lapTimeMs, traceJson, updatedAt)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(trackName) DO UPDATE SET
+                    nickname = excluded.nickname,
+                    lapTimeMs = excluded.lapTimeMs,
+                    traceJson = excluded.traceJson,
+                    updatedAt = excluded.updatedAt
+                """,
+                (trackName, nickname, int(lapTimeMs), json.dumps(trace), time.time()),
+            )
+            self._conn.commit()
+
+    def loadTrackGhost(self, trackName: str) -> Optional[Dict[str, Any]]:
+        """Loads persisted fastest valid ghost trace for trackName."""
+        with self._lock:
+            cur = self._conn.cursor()
+            cur.execute("SELECT * FROM track_ghosts WHERE trackName = ?", (trackName,))
+            row = cur.fetchone()
+            if row is None:
+                return None
+            return {
+                "nickname": row["nickname"],
+                "lapTimeMs": int(row["lapTimeMs"]),
+                "trace": json.loads(row["traceJson"] or "{}"),
+                "updatedAt": float(row["updatedAt"]),
+            }
+
+    def deleteTrackLayoutAndGhost(self, trackName: str) -> None:
+        """Deletes persisted learned layout and record ghost so track map can re-learn."""
+        with self._lock:
+            cur = self._conn.cursor()
+            cur.execute("DELETE FROM track_layouts WHERE trackName = ?", (trackName,))
+            cur.execute("DELETE FROM track_ghosts WHERE trackName = ?", (trackName,))
+            self._conn.commit()

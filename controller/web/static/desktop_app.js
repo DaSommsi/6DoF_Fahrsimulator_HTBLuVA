@@ -567,6 +567,10 @@ function applyFastTelemetry(frame) {
   }
 
   renderHexapod3D(p, cmdAngles);
+  if (frame.trackMap && window.HexaTrackMapRenderer) {
+    window.HexaTrackMapRenderer.updateAll(frame.trackMap);
+    setText("dashTrackMapSub", `${frame.trackMap.trackName || "--"} · Δ ${frame.trackMap.deltaFormatted || "--"} · ${frame.trackMap.rideCount || 0} Fahrten gelernt`);
+  }
   if (frame.twin && window.HexaDigitalTwin) {
     window.HexaDigitalTwin.update(frame.twin);
   }
@@ -588,6 +592,7 @@ function applyFullState(state) {
   applyFastTelemetry({
     ...studio,
     twin: state.twin,
+    trackMap: state.trackMap || pub.trackMap,
     sessionPhase: session.phase,
     messeMode: state.messeMode,
     overlayVisible: state.overlayVisible,
@@ -1196,6 +1201,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   applyUiBlur(localStorage.getItem(BLUR_STORAGE_KEY) || "20");
   toggleUiAnimations(localStorage.getItem(ANIM_STORAGE_KEY) !== "0");
   buildDynamicControls();
+  if (window.HexaTrackMapRenderer) {
+    window.HexaTrackMapRenderer.attach("dashTrackMapCanvas");
+  }
   if (window.HexaDigitalTwin) {
     window.HexaDigitalTwin.mount("devSimRoot", { standalone: false, adminToken: ADMIN_TOKEN });
   }

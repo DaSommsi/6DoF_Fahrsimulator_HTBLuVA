@@ -1603,3 +1603,109 @@ def test_antiOscillationAntiPogoWashoutAndPresetSpeeds(tmp_path):
     finally:
         db.close()
 
+
+def test_trackMapBuilderConsensusGhostZoomAndRecordBanner(tmp_path):
+    """Verifies multi-ride 2D track-map learning, 25m outlier rejection, record ghost & TV broadcast hooks."""
+    import math as _math
+    from controller.games.base_game import TelemetrySnapshot
+    from controller.track_map_builder import TrackMapBuilder
+    from controller.web.database import QueueDatabaseManager
+
+    db = QueueDatabaseManager(dbPath=str(tmp_path / "phase2.db"))
+    try:
+        builder = TrackMapBuilder(dbManager=db)
+        track = "Red Bull Ring (Spielberg)"
+
+        # Build Ride 1 & Ride 2 cleanly around a circle (300m x 200m)
+        for lap in (1, 2):
+            for step in range(40):
+                ang = (step / 40.0) * 6.28318
+                snap = TelemetrySnapshot(
+                    isConnected=True,
+                    trackName=track,
+                    lapDistance=step * 100.0,
+                    currentLapTimeMs=step * 1800,
+                    currentLapNum=lap,
+                    worldX=300.0 * _math.cos(ang),
+                    worldZ=200.0 * _math.sin(ang),
+                    trackLengthMeters=4000.0,
+                    speedKmh=215,
+                    gear=5,
+                    throttle=0.92,
+                    sector1Ms=24100 if step >= 15 else 0,
+                    bestSector1Ms=24500,
+                )
+                builder.ingestTelemetry(snap, activeTrack=track, driverNickname="Lena", deltaMs=-180)
+            builder.commitCompletedLap(trackName=track, nickname="Lena", lapTimeMs=74200 if lap == 1 else 72500, isValid=True)
+
+        # Ride 3 off-track excursion (> 25m away on bucket 500m -> bucket idx 50) should be rejected
+        bucket50 = builder._bucketsByTrack[track][50]
+        beforeX = bucket50[0]
+        outlierSnap = TelemetrySnapshot(
+            isConnected=True,
+            trackName=track,
+            lapDistance=505.0,
+            currentLapTimeMs=9000,
+            currentLapNum=3,
+            worldX=beforeX + 85.0,
+            worldZ=bucket50[1] + 85.0,
+            trackLengthMeters=4000.0,
+            speedKmh=180,
+        )
+        builder.ingestTelemetry(outlierSnap, activeTrack=track, driverNickname="Lena", deltaMs=-120)
+        assert abs(builder._bucketsByTrack[track][50][0] - beforeX) < 1.0
+
+        # Verify persistence reload & ghost promotion + battle zoom flag
+        reloaded = TrackMapBuilder(dbManager=db)
+        reloaded._ensureTrackLoaded(track)
+        assert reloaded._metaByTrack[track]["rideCount"] == 2
+        assert reloaded._ghostByTrack[track]["lapTimeMs"] == 72500
+        assert reloaded._ghostByTrack[track]["nickname"] == "Lena"
+
+        liveFrame = reloaded.ingestTelemetry(
+            TelemetrySnapshot(
+                isConnected=True,
+                trackName=track,
+                lapDistance=1200.0,
+                currentLapTimeMs=21600,
+                currentLapNum=1,
+                speedKmh=245,
+                gear=6,
+                sector1Ms=23800,
+                bestSector1Ms=24000,
+            ),
+            activeTrack=track,
+            driverNickname="Paul",
+            deltaMs=-120,
+        )
+        assert liveFrame["battleZoomActive"] is True
+        assert liveFrame["zoomWindow"]["spanMeters"] == 120.0
+        assert liveFrame["sectors"]["s1Color"] == "purple"
+        assert liveFrame["ghostDot"]["label"] == "Lena"
+
+        # Verify record celebration banner on #1 leaderboard entry & HTML template hooks
+        db.createCheckinEntry(nickname="MaxRekord", experiencePreset="Standard", consentAccepted=True)
+        db.startDriverSession(None)
+        db.completeDriverSession(None, bestLapMs=71200, lapCount=2, validLaps=1, isValidLap=True)
+        pub = db.getPublicState()
+        assert pub["recordCelebration"] is not None
+        assert pub["recordCelebration"]["nickname"] == "MaxRekord"
+
+        tvHtml = open("controller/web/templates/tv_fullscreen.html", encoding="utf-8").read()
+        assert "tvTrackMapCanvas" in tvHtml
+        assert "tvRecordBanner" in tvHtml
+        assert "track_map_renderer.js" in tvHtml
+
+        appHtml = open("controller/web/templates/desktop_app.html", encoding="utf-8").read()
+        assert "dashTrackMapCanvas" in appHtml
+
+        ccHtml = open("controller/web/templates/control_center.html", encoding="utf-8").read()
+        assert "ccPubTrackCanvas" in ccHtml
+
+        # Verify reset clears learned layout
+        ws = HexaDriveWebServer(dbManager=db, serialClient=SpySerialClient())
+        ws._dispatchAppAction("reset_track_map", {"trackName": track})
+        assert ws.trackMapBuilder._metaByTrack[track]["rideCount"] == 0
+    finally:
+        db.close()
+
