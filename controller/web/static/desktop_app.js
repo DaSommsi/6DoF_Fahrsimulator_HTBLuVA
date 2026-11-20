@@ -170,10 +170,21 @@ function switchSubTab(groupName, subTabId) {
   localStorage.setItem(`${SUBTAB_STORAGE_PREFIX}${groupName}`, subTabId);
 }
 
+const THEME_LABELS = {
+  "": "Holo Glass",
+  "theme-oled": "OLED Neon",
+  "theme-racing-red": "Racing Red",
+  "theme-nordic-ice": "Nordic Ice",
+  "theme-esport-neon": "Esport Neon",
+  "theme-industrial": "Industrial",
+  "theme-moza": "Moza Racing",
+  "theme-light-auto": "Auto Light",
+};
+
 /**
- * Applies CSS color theme class and updates Settings Appearance picker cards.
+ * Applies CSS color theme class to the Desktop App and persists optionally to backend.
  */
-function applyTheme(themeClass) {
+function applyTheme(themeClass, persistRemote = false) {
   VALID_THEMES.forEach((cls) => document.body.classList.remove(cls));
   const cleanTheme = VALID_THEMES.includes(themeClass) ? themeClass : "";
   if (cleanTheme) document.body.classList.add(cleanTheme);
@@ -182,6 +193,27 @@ function applyTheme(themeClass) {
   document.querySelectorAll(".theme-picker").forEach((card) => {
     card.classList.toggle("active", (card.dataset.theme || "") === cleanTheme);
   });
+
+  if (persistRemote) {
+    sendAppAction("update_hud_settings", { appTheme: cleanTheme });
+  }
+}
+
+/**
+ * Updates Website, Leaderboard, Mobile Ticket, and Share Card color theme independently.
+ */
+function syncWebThemePickers(themeClass) {
+  const cleanTheme = VALID_THEMES.includes(themeClass) ? themeClass : "";
+  document.querySelectorAll(".web-theme-picker").forEach((card) => {
+    card.classList.toggle("active", (card.dataset.webTheme || "") === cleanTheme);
+  });
+  setText("webThemeActiveBadge", THEME_LABELS[cleanTheme] || "Holo Glass");
+}
+
+function applyWebTheme(themeClass) {
+  const cleanTheme = VALID_THEMES.includes(themeClass) ? themeClass : "";
+  syncWebThemePickers(cleanTheme);
+  sendAppAction("update_hud_settings", { webTheme: cleanTheme });
 }
 
 /**
@@ -225,11 +257,12 @@ function toggleUiAnimations(enabled) {
  * Resets GUI Theme, Layout, Glass Blur, and Animations back to Holo Glass defaults.
  */
 function resetUiAppearanceDefaults() {
-  applyTheme("");
+  applyTheme("", true);
+  applyWebTheme("");
   applyLayout("layout-1");
   applyUiBlur(20);
   toggleUiAnimations(true);
-  showToast("GUI-Erscheinungsbild auf Holo Standard zurückgesetzt");
+  showToast("GUI- & Website-Erscheinungsbild auf Holo Standard zurückgesetzt");
 }
 
 /**
@@ -582,6 +615,10 @@ function applyFullState(state) {
   syncSelectValue("operatingModeSelect", settings.operatingMode || "MESSE");
   setChecked("checkinEnabledToggle", settings.checkinEnabled !== false);
   syncSelectValue("leaderboardScopeSelect", settings.leaderboardScope || "today");
+  syncWebThemePickers(settings.webTheme || "");
+  if (localStorage.getItem(THEME_STORAGE_KEY) === null && settings.appTheme !== undefined) {
+    applyTheme(settings.appTheme || "", false);
+  }
 
   const ngrokBase = state.ngrokUrl || settings.publicBaseUrl || location.origin || "http://127.0.0.1:8000";
   const checkinFullUrl = `${ngrokBase.replace(/\/$/, "")}/checkin`;

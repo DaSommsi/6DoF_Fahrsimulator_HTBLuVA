@@ -1034,42 +1034,89 @@
             <div class="glass-card stagger">
               <div class="card-header">
                 <div>
-                  <h3 class="card-title">Farb-Theme auswählen (Holo-Glass Engine)</h3>
-                  <span class="card-subtitle">Dynamischer Wechsel aller CSS-Variablen &amp; Lichtakzente</span>
+                  <h3 class="card-title">Desktop-App Farb-Theme (/app)</h3>
+                  <span class="card-subtitle">Eigene Farbpalette für das Kontrollzentrum am Simulator-PC</span>
                 </div>
               </div>
               <div class="theme-card-grid">
-                <button type="button" class="picker-card theme-picker active" data-theme="" onclick="applyTheme('')">
+                <button type="button" class="picker-card theme-picker active" data-theme="" onclick="applyTheme('', true)">
                   <span class="picker-dot" style="background: radial-gradient(circle, #a855f7 0%, #1e0a3c 100%);"></span>
                   <span class="picker-title">Holo Glass</span>
                   <span class="picker-desc">Standard · Violett &amp; Tiefblau</span>
                 </button>
-                <button type="button" class="picker-card theme-picker" data-theme="theme-oled" onclick="applyTheme('theme-oled')">
+                <button type="button" class="picker-card theme-picker" data-theme="theme-oled" onclick="applyTheme('theme-oled', true)">
                   <span class="picker-dot" style="background: linear-gradient(135deg, #000000 45%, #00e5ff 55%);"></span>
                   <span class="picker-title">OLED Neon</span>
                   <span class="picker-desc">Tiefschwarz &amp; Cyan</span>
                 </button>
-                <button type="button" class="picker-card theme-picker" data-theme="theme-racing-red" onclick="applyTheme('theme-racing-red')">
+                <button type="button" class="picker-card theme-picker" data-theme="theme-racing-red" onclick="applyTheme('theme-racing-red', true)">
                   <span class="picker-dot" style="background: linear-gradient(135deg, #111111 45%, #ff2a2a 55%);"></span>
                   <span class="picker-title">Racing Red</span>
                   <span class="picker-desc">Motorsport Rot-Akzent</span>
                 </button>
-                <button type="button" class="picker-card theme-picker" data-theme="theme-nordic-ice" onclick="applyTheme('theme-nordic-ice')">
+                <button type="button" class="picker-card theme-picker" data-theme="theme-nordic-ice" onclick="applyTheme('theme-nordic-ice', true)">
                   <span class="picker-dot" style="background: linear-gradient(135deg, #0b1120 45%, #38bdf8 55%);"></span>
                   <span class="picker-title">Nordic Ice</span>
                   <span class="picker-desc">Arktisches Eisblau</span>
                 </button>
-                <button type="button" class="picker-card theme-picker" data-theme="theme-esport-neon" onclick="applyTheme('theme-esport-neon')">
+                <button type="button" class="picker-card theme-picker" data-theme="theme-esport-neon" onclick="applyTheme('theme-esport-neon', true)">
                   <span class="picker-dot" style="background: linear-gradient(135deg, #0a0514 45%, #d946ef 55%);"></span>
                   <span class="picker-title">Esport Neon</span>
                   <span class="picker-desc">Magenta High-Contrast</span>
                 </button>
-                <button type="button" class="picker-card theme-picker" data-theme="theme-industrial" onclick="applyTheme('theme-industrial')">
+                <button type="button" class="picker-card theme-picker" data-theme="theme-industrial" onclick="applyTheme('theme-industrial', true)">
                   <span class="picker-dot" style="background: linear-gradient(135deg, #1a1c19 45%, #fbbf24 55%);"></span>
                   <span class="picker-title">Industrial</span>
                   <span class="picker-desc">Technik-Amber &amp; Graphit</span>
                 </button>
-                <button type="button" class="picker-card theme-picker" data-theme="theme-light-auto" onclick="applyTheme('theme-light-auto')">
+                <button type="button" class="picker-card theme-picker" data-theme="theme-light-auto" onclick="applyTheme('theme-light-auto', true)">
+                  <span class="picker-dot" style="background: linear-gradient(135deg, #ffffff 45%, #dc2626 55%);"></span>
+                  <span class="picker-title">Auto Light</span>
+                  <span class="picker-desc">Helle Tageslicht-Oberfläche</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="glass-card stagger">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Website, Leaderboard &amp; Handy-App Farb-Theme</h3>
+                  <span class="card-subtitle">Eigene Farbe unabhängig von der PC-App für /tv, /checkin, /ticket, Web-Panel &amp; Share-Card</span>
+                </div>
+                <span id="webThemeActiveBadge" class="header-sub-pill font-mono">Holo Glass</span>
+              </div>
+              <div class="theme-card-grid">
+                <button type="button" class="picker-card web-theme-picker active" data-web-theme="" onclick="applyWebTheme('')">
+                  <span class="picker-dot" style="background: radial-gradient(circle, #a855f7 0%, #1e0a3c 100%);"></span>
+                  <span class="picker-title">Holo Glass</span>
+                  <span class="picker-desc">Standard · Violett &amp; Tiefblau</span>
+                </button>
+                <button type="button" class="picker-card web-theme-picker" data-web-theme="theme-oled" onclick="applyWebTheme('theme-oled')">
+                  <span class="picker-dot" style="background: linear-gradient(135deg, #000000 45%, #00e5ff 55%);"></span>
+                  <span class="picker-title">OLED Neon</span>
+                  <span class="picker-desc">Tiefschwarz &amp; Cyan</span>
+                </button>
+                <button type="button" class="picker-card web-theme-picker" data-web-theme="theme-racing-red" onclick="applyWebTheme('theme-racing-red')">
+                  <span class="picker-dot" style="background: linear-gradient(135deg, #111111 45%, #ff2a2a 55%);"></span>
+                  <span class="picker-title">Racing Red</span>
+                  <span class="picker-desc">Motorsport Rot-Akzent</span>
+                </button>
+                <button type="button" class="picker-card web-theme-picker" data-web-theme="theme-nordic-ice" onclick="applyWebTheme('theme-nordic-ice')">
+                  <span class="picker-dot" style="background: linear-gradient(135deg, #0b1120 45%, #38bdf8 55%);"></span>
+                  <span class="picker-title">Nordic Ice</span>
+                  <span class="picker-desc">Arktisches Eisblau</span>
+                </button>
+                <button type="button" class="picker-card web-theme-picker" data-web-theme="theme-esport-neon" onclick="applyWebTheme('theme-esport-neon')">
+                  <span class="picker-dot" style="background: linear-gradient(135deg, #0a0514 45%, #d946ef 55%);"></span>
+                  <span class="picker-title">Esport Neon</span>
+                  <span class="picker-desc">Magenta High-Contrast</span>
+                </button>
+                <button type="button" class="picker-card web-theme-picker" data-web-theme="theme-industrial" onclick="applyWebTheme('theme-industrial')">
+                  <span class="picker-dot" style="background: linear-gradient(135deg, #1a1c19 45%, #fbbf24 55%);"></span>
+                  <span class="picker-title">Industrial</span>
+                  <span class="picker-desc">Technik-Amber &amp; Graphit</span>
+                </button>
+                <button type="button" class="picker-card web-theme-picker" data-web-theme="theme-light-auto" onclick="applyWebTheme('theme-light-auto')">
                   <span class="picker-dot" style="background: linear-gradient(135deg, #ffffff 45%, #dc2626 55%);"></span>
                   <span class="picker-title">Auto Light</span>
                   <span class="picker-desc">Helle Tageslicht-Oberfläche</span>

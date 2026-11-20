@@ -6,7 +6,7 @@
   <title>{{ systemName }} · Mein Ticket</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
-<body>
+<body class="{{ webTheme }}">
   <header class="topbar">
     <div class="brand">
       <span class="brand-mark">{{ systemName }}</span>
@@ -130,9 +130,9 @@
         </a>
       </div>
 
-      <div style="text-align: center; background: var(--bg-muted); padding: 10px; border-radius: var(--radius); border: 1px solid var(--border-color);">
-        <div class="form-hint" style="margin-bottom: 8px;">Vorschau deiner 9:16 Ergebnis-Grafik:</div>
-        <img id="shareCardPreview" src="" alt="Ergebnis-Grafik" style="width: 100%; max-width: 280px; border-radius: var(--radius); border: 1px solid var(--border-color);" />
+      <div style="text-align: center; background: var(--bg-muted); padding: 14px; border-radius: var(--radius); border: 1px solid var(--border-color);">
+        <div class="form-hint" style="margin-bottom: 10px;">Vorschau deiner 9:16 Telemetrie-Story-Grafik:</div>
+        <img id="shareCardPreview" src="" alt="Ergebnis-Grafik" style="width: 100%; max-width: 290px; border-radius: 1rem; border: 1px solid var(--border-strong); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);" />
       </div>
 
       <a href="/checkin" class="btn btn-outline btn-block" style="margin-top: 12px;">
@@ -202,7 +202,17 @@
       return d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) + " Uhr";
     }
 
+    const WEB_THEMES = ["theme-oled", "theme-racing-red", "theme-nordic-ice", "theme-esport-neon", "theme-industrial", "theme-moza", "theme-light-auto"];
+
+    function applyWebThemeClass(themeName) {
+      WEB_THEMES.forEach((cls) => document.body.classList.remove(cls));
+      if (themeName && WEB_THEMES.includes(themeName)) {
+        document.body.classList.add(themeName);
+      }
+    }
+
     function renderTicket(t) {
+      applyWebThemeClass(t.webTheme);
       document.getElementById("ticketHeaderNr").textContent = `Ticket #${String(t.ticketNumber).padStart(3, "0")}`;
       document.getElementById("driverNickLbl").textContent = t.nickname;
       document.getElementById("statusBadge").textContent   = t.status;
@@ -232,8 +242,8 @@
         document.getElementById("resAllTimeRank").textContent = t.allTimeRank ? `#${t.allTimeRank} / ${t.allTimeTotal}` : "--";
 
         const cardUrl = `/api/ticket/${encodeURIComponent(TICKET_TOKEN)}/share-card.png`;
-        document.getElementById("shareCardPreview").src = cardUrl + "?t=" + Date.now();
-        document.getElementById("downloadCardLink").href = cardUrl + "?download=1";
+        document.getElementById("shareCardPreview").src = `${cardUrl}?theme=${encodeURIComponent(t.webTheme || "")}&t=${Date.now()}`;
+        document.getElementById("downloadCardLink").href = `${cardUrl}?download=1`;
         return;
       }
 
