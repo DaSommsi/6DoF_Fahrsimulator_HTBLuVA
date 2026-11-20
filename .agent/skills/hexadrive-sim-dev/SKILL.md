@@ -36,8 +36,9 @@ Never violate these physical and real-time constraints:
 | Layer | File(s) | Threading / Lock | Core Responsibility |
 | :--- | :--- | :--- | :--- |
 | **Entry Point** | `main_controller.py` | Main Thread | Enables Windows Per-Monitor DPI Awareness v2 (`SetProcessDpiAwareness(2)`), launches `HexaDriveControlHubApp` or headless CLI/Web modes. |
-| **Control Hub** | `controller/gui/control_hub.py` | Tk Mainloop (`50 ms`) | 5-tile launcher, `MESSE-MODUS: AN/AUS (Freizeit)` toggle, auto-UDP, portable auto-Ngrok (`HEXADRIVE_NGROK_DOMAIN`), live QR preview. |
-| **Motion Studio** | `controller/gui/app_window.py` | Tk Mainloop (`50 ms`) | Decoupled 4-tab SimTools tuning, manual pose/sine testing, single-motor debug, sensor monitor, CSV logger. |
+| **Control Hub** | `controller/gui/control_hub.py`, `desktop_app.html/.js` | Headless / `/app` WS (`60 Hz`) | Integrated Holo-Glass Desktop Hub, `MESSE`/`FREIZEIT` toggle, auto-UDP, portable auto-Ngrok, `/app` & `/dev-sim` hosting. |
+| **Motion Studio** | `controller/gui/app_window.py` | `threading.RLock` (`60 Hz`) | Headless 4-tab SimTools tuning, manual pose/sine testing, single-motor debug, sensor monitor, CSV logger. |
+| **Digital Twin** | `controller/virtual_twin.py`, `dev_simulator.js/.html` | Daemon (`30 Hz`) + `threading.RLock` | 1:1 `VirtualEsp32Emulator` (6 upper inductive sensors at `+85 deg`, latching Pilz E-Stop), 3-mode F1 generator & live F1 bridge, E2E test runner (`/dev-sim`). |
 | **Overlay** | `controller/gui/ingame_overlay.py` | Tk Poll (`16 ms` / `60 Hz`) | Win32 `UpdateLayeredWindow` (`ULW_ALPHA`) per-pixel RGBA rendering, template caching, 4 fullscreen screens + 5-zone HUD pods. |
 | **Session Engine** | `controller/session_engine.py` | Daemon (`20 Hz`) + `threading.RLock` | 6-phase FSM (`IDLE`, `WELCOME_PREP`, `HOMING_WAIT`, `RACING`, `SESSION_END`, `EMERGENCY_STOP`) + `enterFreePlayMode()`. |
 | **F1 Telemetry** | `controller/games/f1_telemetry.py` | UDP Socket Thread + `threading.Lock` | Decodes F1 23/24 Packets `0, 1, 2, 3, 6, 7` on port `4123`, mirrors poses on `4124`, computes 3-tier live delta. |

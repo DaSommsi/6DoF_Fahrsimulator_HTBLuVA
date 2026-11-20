@@ -1394,6 +1394,26 @@ def test_digitalTwinEmulatorAndDevSimRoutes(tmp_path, monkeypatch):
             jsonRes = testClient.get("/api/dev-sim/export.json", headers=headers)
             assert jsonRes.status_code == 200
             assert jsonRes.json()["sampleCount"] >= 1
+
+            # Verify live external F1 telemetry mirrors into Digital Twin when own generator is paused
+            from controller.games.f1_mock_sender import buildF1MotionPacket
+
+            testClient.post(
+                "/api/dev-sim/action",
+                json={"subAction": "cabinet_estop", "latched": False},
+                headers=headers,
+            )
+            testClient.post(
+                "/api/dev-sim/action",
+                json={"subAction": "set_generator_mode", "active": False},
+                headers=headers,
+            )
+            webServer.f1Module._isRunning = True
+            webServer.f1Module.injectPacket(buildF1MotionPacket(gLat=2.1, gLong=-1.9, gVert=0.5))
+            webServer._ensureDigitalTwin().step(0.03)
+            syncedSnap = testClient.get("/api/dev-sim/state", headers=headers).json()
+            assert round(syncedSnap["generator"]["gLat"], 1) == 2.1
+            assert round(syncedSnap["generator"]["gLong"], 1) == -1.9
     finally:
         hub.shutdown()
         db.close()

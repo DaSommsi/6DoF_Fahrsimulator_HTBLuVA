@@ -121,8 +121,9 @@ Oben rechts in der Schnellstart-Leiste des **HEXADRIVE Control Hubs** sitzt ein 
 
 ## Funktionsübersicht aller Programm-Module
 
-* **HEXADRIVE Control Hub (`controller/gui/control_hub.py`):** 5-Kachel-Launcher für Hardware-COM-Port, ESP32 START/STOP, F1-UDP-Toggle, **Messe-Modus AN/AUS (Freizeit)**, 3D-Plattform-Ansicht, Mock-F1-Generator, Ngrok-Auto-Start und Live-QR-Vorschau.
-* **6DoF Motion & Tuning Studio (`controller/gui/app_window.py`):** 4-Tab SimTools-Werkzeug (Live-G-Kraft-Tuning für alle 6 Achsen, Manueller Pose-/Sinus-Test, Einzelmotor-Test, Induktivsensor-Monitor, Live-ESP-Speed-Konfig, serielles Terminal & CSV-Logger).
+* **HEXADRIVE Desktop App Hub & Control Hub (`controller/gui/control_hub.py`, `/app`):** Moderne Holo-Glass Oberfläche mit integriertem SimTools Studio, Messe-/HUD-Steuerung, SQLite-Queue, unabhängigen App-/Web-Themes, `MESSE`/`FREIZEIT`-Schalter, F1-UDP-Listener und Ngrok-Auto-Start.
+* **1:1 Physical Digital Twin & Dev Simulator (`controller/virtual_twin.py`, `/dev-sim`):** Vollständige Hardware-Emulation (`VirtualEsp32Emulator` mit 6 oberen Induktiv-Sensoren `IND 1–6`, einrastendem Pilz NOT-AUS `GPIO 21`, `START`/`STOP`-Tastern, interaktiver 3D-Stewart-Plattform, virtuellem MOZA Cockpit, 3-Modi F1-Generator, Live-F1-Bridge & 4 automatisierten E2E-Testläufen).
+* **6DoF Motion & Tuning Studio (`controller/gui/app_window.py`):** Entkoppelte SimTools-Engine für Live-G-Kraft-Tuning, manuelle Pose-/Sinus-Tests, Einzelmotor-Test, Induktivsensor-Monitor, Live-ESP-Speed-Konfig und CSV-Logger.
 * **Stewart-Kinematik & Motion-Cueing (`controller/kinematics.py`):** Analytische inverse Kinematik für 6 Kurbelarme (`37,5 cm`) und Koppelstangen (`72,0 cm`) inkl. Tilt-Coordination, Tiefpass-Glättung (`smoothingAlpha`) und Sicherheitsgrenzen (`[-0.95, +1.55] rad`).
 * **F1 23/24 Multi-Packet Telemetrie (`controller/games/f1_telemetry.py`):** Verarbeitet UDP Packets `0` (Motion), `1` (Session/Track-Sync), `2` (Runden-/Sektorzeiten, Track-Limits, DNF, 10m-Distanzkurve + 3-stufiges Live-Delta), `3` (Lenkrad-Buttons `BUTN`), `6` (Speed/Gang/Pedale/RPM/DRS) und `7` (DRS-Freigabe/ERS) sowie einen UDP-Mirror auf Port `4124`.
 * **Vollautomatische Session-Engine (`controller/session_engine.py`):** Steuert die Phasen `IDLE` → `WELCOME_PREP` → `HOMING_WAIT` → `RACING` → `SESSION_END` (`15 s`) → Auto-Zyklus bzw. `EMERGENCY_STOP` und `enterFreePlayMode()`.
@@ -157,6 +158,7 @@ Oben rechts in der Schnellstart-Leiste des **HEXADRIVE Control Hubs** sitzt ein 
 │   ├── serial_client.py           # Thread-sicherer UART-Client & CSV-Logger
 │   ├── profile_manager.py         # Preset- & Konfigurationsverwaltung
 │   ├── session_engine.py          # Automatisierte Session-State-Machine & Free-Play
+│   ├── virtual_twin.py            # 1:1 VirtualESP32, Induktiv-Sensoren & Digital Twin Engine
 │   ├── input_macros.py            # Windows Joystick/MOZA-Reader & Scan-Code-Makros
 │   ├── wheelbase.py               # DirectInput FFB-Gain & Wheelbase-Adapter
 │   ├── games/                     # IGameTelemetrySource, F1TelemetryModule, F1MockUdpSender
@@ -180,6 +182,7 @@ Oben rechts in der Schnellstart-Leiste des **HEXADRIVE Control Hubs** sitzt ein 
 * [04 — Entwickler-Leitfaden, Schnittstellen & Troubleshooting](docs/04_Entwickler_Aenderungshinweise.md)
 * [05 — HEXADRIVE Messe- & Warteschlangensystem](docs/05_Messe_Queue_System_HEXADRIVE.md)
 * [06 — Messe-Setup & Bedienungsanleitung](docs/06_Messe_Setup_und_Bedienungsanleitung.md)
+* [07 — Bedienungsanleitung: 1:1 Digital Twin & Dev Simulator](docs/07_Digital_Twin_und_Dev_Simulator_Handbuch.md)
 
 ### KI-Entwickler-Skill (für Coding-Assistenten)
 * [`hexadrive-sim-dev` Skill](.agent/skills/hexadrive-sim-dev/SKILL.md) — Modularer KI-Skill, der jedem KI-Agenten die exakte HEXADRIVE-Architektur, Hardware-Sicherheitsgrenzen, Win32-/UDP-/ESP32-Invarianten und alle Projekt-Coding-Konventionen vorgibt.

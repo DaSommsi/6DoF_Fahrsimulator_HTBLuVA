@@ -46,11 +46,11 @@ Beim Start passieren automatisch im Hintergrund:
 * Automatischer Hintergrundstart des **Ngrok-Tunnels** (`ngrok http <webPort>`, optional mit gesetztem `HEXADRIVE_NGROK_DOMAIN`, verdeckt ohne extra Fenster) inkl. Live-Aktualisierung des QR-Codes.
 
 ### Schritt 3: Betriebsmodus wählen (Freizeit vs. Messe-Modus) & Stand-TV
-1. Oben rechts in der blauen Schnellstart-Leiste des Control Hubs befindet sich der Umschalter **`MESSE-MODUS`**:
-   * **`⚪ MESSE-MODUS: AUS (Freizeit · Klick → AN)`:** Schaltet das System in den freien SimTools-Betrieb (`enterFreePlayMode()`): F1-Telemetrie & ESP32 laufen direkt ohne Gäste-Queue oder Vollbild-Overlay.
-   * **`🟢 MESSE-MODUS: AN (Klick → Freizeit)`:** Verbindet ESP32 (`COM`), stellt F1 UDP & Ngrok sicher, aktiviert das **Vollbild-Cockpit-Overlay**, schaltet Auto-Zyklus an und lädt den ersten wartenden Gast.
-2. In **Kachel 3** auf **„Stand-TV Vollbild öffnen (/tv)“** klicken, das Browser-Fenster auf den **2. Monitor** ziehen und mit **`F11`** auf Vollbild stellen.
-3. Optional in **Kachel 1** auf **„6DoF Motion & Tuning öffnen“** klicken, falls das klassische 4-Tab-SimTools-Fenster separat gebraucht wird.
+1. Oben rechts im Header des Desktop App Hubs (`/app`) befindet sich der Master-Schalter **`MESSE` / `FREIZEIT`**:
+   * **`FREIZEIT` (aus):** Schaltet das System in den freien SimTools-Betrieb (`enterFreePlayMode()`): F1-Telemetrie & ESP32 laufen direkt ohne Gäste-Queue oder Vollbild-Overlay.
+   * **`MESSE` (an):** Verbindet ESP32 (`COM`), stellt F1 UDP & Ngrok sicher, aktiviert das **Vollbild-Cockpit-Overlay**, schaltet Auto-Zyklus an und lädt über **`Nächster`** den ersten wartenden Gast.
+2. Unter **Messe & HUD → Stand-TV & Displays** (oder über den Button im Online-Admin-Panel) auf **„Stand-TV Display (/tv)“** klicken, das Browser-Fenster auf den **2. Monitor** ziehen und mit **`F11`** auf Vollbild stellen.
+3. Das integrierte **SimTools Studio** und der **1:1 Digital Twin** befinden sich jetzt direkt links in der Desktop-App-Seitenleiste (bzw. unter `/dev-sim`).
 
 ---
 
@@ -81,20 +81,15 @@ Sobald sich der erste Gast per QR-Code eingecheckt hat, lädt der Operator ihn i
 
 ---
 
-## 4. Bedienung des Admin-Leitstands (Live-Betrieb vs. Debugging)
+## 4. Bedienung des Online Admin-Leitstands (`/`)
 
-Im Web Control Center (**Tab 2: Admin-Leitstand**) sind Live-Messebetrieb und Testwerkzeuge sauber getrennt:
+Im Web Control Center (**Tab 2: Admin-Leitstand** & **Tab 3: Settings**) sorgt die KPI-Leiste + 3 Sub-Tabs pro Bereich für sofortige Übersicht auf PC & Tablet:
 
-* **5-Schritte-Phasenanzeige:** `1. Bereit` → `2. Profil` → `3. Einweisung` → `4. Rennen` → `5. Ergebnis (15s)` zeigt jederzeit die aktuelle Phase.
-* **Die 4 Live-Buttons:**
-  1. **`1. Nächsten ins Cockpit laden`:** Holt den nächsten wartenden Fahrer in Screen 1 (Willkommen).
-  2. **`2. Weiter / Starten (Bestätigen)`:** Bestätigt stellvertretend Screen 1 (Profil) bzw. Screen 2 (Einweisung), falls ein Gast am Lenkrad Hilfe braucht.
-  3. **`Session beenden (ESC + Soft-Park)`:** Geordneter vorzeitiger Abbruch ohne Leaderboard-Eintrag.
-  4. **`NOT-STOPP AUSLÖSEN`:** Sofortiger Bewegungsabbruch + Game-Pause + roter Alarm auf allen Bildschirmen (erst nach Quittierung wieder frei).
-* **Auto-Zyklus unterbrechen (`⏸ Auto-Zyklus unterbrechen` / `▶ fortsetzen`):** Pausiert den automatischen Fahrerwechsel nach den 15 s (z. B. für kurze Durchsagen oder Sitzumbau), ohne Tickets zu verlieren.
-* **Eingeklappte Schublade `🛠️ Debugging, Einzel-Hardware & Home-Test`:** Enthält *Mock-F1 Start/Stop*, *F1-Reset-Makro testen*, manuelles *ESP32 START/STOP* sowie manuelle Rundenzeit-Eingabe.
-* **Live Motion-Schieberegler & Walk-In:** Änderungen an den 4 Motion-Slidern gelten temporär nur für den aktiven Fahrer (oder mit *„Als Preset-Standard speichern“* dauerhaft). Walk-In-Gäste können wahlweise auf **Platz #1 (VIP)** oder **regulär ans Ende** eingereiht werden.
-* **Sofortiges Feedback:** Jeder Klick sowohl im Web-Leitstand als auch im Control Hub bestätigt sofort visuell über Button-Highlight und Toast-Meldung.
+* **KPI-Leiste oben:** Aktives Cockpit & Phase, Warteschlange & Nächster Fahrer, Runden/Bestzeit sowie ESP32- & Web-Theme-Status.
+* **Sub-Tab `1. Cockpit & Warteschlange`:** 5-Schritte-Phasenanzeige (`1. Bereit` → `2. Profil` → `3. Einweisung` → `4. Rennen` → `5. Ergebnis (15s)`), die 4 Live-Buttons (*1. Nächsten ins Cockpit laden*, *2. Weiter / Starten*, *Session beenden (ESC + Soft-Park)*, *NOT-STOPP AUSLÖSEN*), Auto-Zyklus-Schalter, Walk-In/VIP-Einschub sowie Live-Suchfilter in der Warteschlange.
+* **Sub-Tab `2. Live 6DoF Tuning & Hardware`:** Live Motion-Slider, ESP32 START/STOP, Mock-F1, Reset-Makro-Test und manuelle Bestzeit-Eintragung.
+* **Sub-Tab `3. Letzte Fahrten & Export`:** Letzte Ergebnis-Karten inkl. Ticket/Share-Card-Links, CSV-Export und Tages-Reset.
+* **Tab 3 Settings (`1. Modus, Strecke & Design` | `2. Zeiten, Limits & Ngrok QR` | `3. In-Game HUD, PIN & DSGVO`):** Inklusive direktem Farb-Theme-Umschalter für Website, Stand-TV & Ticket sowie fester unterer Save-Bar.
 
 ### Die 3 Betriebsmodi (Tab 3 → Settings)
 * **`MESSE`:** Öffentlicher QR-Check-in ist offen, Queue und automatischer 15s-Fahrerwechsel laufen normal.
@@ -106,14 +101,14 @@ Im Web Control Center (**Tab 2: Admin-Leitstand**) sind Live-Messebetrieb und Te
 ## 5. Zugriff von Tablet / Handy, Home-Test & Tagesabschluss
 
 ### Zugriff vom Tablet/Smartphone (Admin)
-* **Über Ngrok:** Die im Control Hub (Kachel 5) angezeigte Ngrok-Basis-URL `https://<deine-ngrok-url>/` *(ohne `/checkin`!)* → Tab **„2. Admin-Leitstand“** → **Admin-PIN eingeben** (Standard: **`2026`**).
+* **Über Ngrok:** Die im Hub (**Messe & HUD → Stand-TV & Displays**) angezeigte Ngrok-Basis-URL `https://<deine-ngrok-url>/` *(ohne `/checkin`!)* → Tab **„2. Admin-Leitstand“** → **Admin-PIN eingeben** (Standard: **`2026`**).
 * **Im lokalen WLAN:** `http://<PC-IP>:8000/` (bzw. gewählter `--web-port`) → PIN eingeben.
 * Nach **5 falschen PIN-Versuchen** innerhalb von 10 Minuten sperrt das System die anfragende IP für **15 Minuten** (`429`).
 
-### Home-Test Suite (ohne Simulator-Hardware & ohne *F1 24*)
+### Home-Test Suite & 1:1 Digital Twin (ohne Simulator-Hardware)
 1. `python main_controller.py` starten.
-2. In **Kachel 1** auf **„3D Plattform-Visualisierung öffnen“** klicken (oder [`matlab/hexadrive_3d_visualizer.m`](../matlab/hexadrive_3d_visualizer.m) auf UDP Mirror-Port **`4124`** ausführen).
-3. Im Hub (Kachel 4) oder im Admin-Leitstand unter **Debugging** **„Mock-F1 Start/Stop“** aktivieren — der `F1MockUdpSender` sendet nun ein komplettes 60-Hz-*F1 24*-Rennen (Motion + Sektorzeiten + CarTelemetry).
+2. In `/app` links auf **Digital Twin** klicken (oder `/dev-sim` öffnen) und **Full System Bridge (Live)** aktivieren.
+3. Optional zusätzlich im Tab **SimTools Studio → Hardware & Ports** **Mock-F1 60Hz Test** starten oder direkt **F1 24** auf Port `4123` senden lassen — siehe [07 — 1:1 Digital Twin Handbuch](07_Digital_Twin_und_Dev_Simulator_Handbuch.md).
 
 ### Nach der Messe (DSGVO & Herunterfahren)
 1. Im Tab **„3. Settings, Strecken & DSGVO“** optional **„CSV-Export herunterladen“** sichern.

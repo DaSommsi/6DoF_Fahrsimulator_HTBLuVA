@@ -15,8 +15,9 @@ docs/
 ├── 02_Code_Architektur_Detail.md              <- Tiefgehende System-, ESP32-Firmware-, Python- & Protokoll-Referenz
 ├── 03_Benutzeranleitung_App.md                <- Schritt-für-Schritt-Bedienung von Motion Studio & Simulator
 ├── 04_Entwickler_Aenderungshinweise.md        <- Schnittstellen, neue Spiele/Adapter, Flashen & Troubleshooting
-├── 05_Messe_Queue_System_HEXADRIVE.md         <- Web-Backend, Stand-TV (/tv), QR-Check-in, Auth & DSGVO
-└── 06_Messe_Setup_und_Bedienungsanleitung.md  <- Messe-Checkliste, Freizeit- vs. Messe-Modus & Tagesabschluss
+├── 05_Messe_Queue_System_HEXADRIVE.md           <- Web-Backend, Stand-TV (/tv), QR-Check-in, Auth & DSGVO
+├── 06_Messe_Setup_und_Bedienungsanleitung.md    <- Messe-Checkliste, Freizeit- vs. Messe-Modus & Tagesabschluss
+└── 07_Digital_Twin_und_Dev_Simulator_Handbuch.md <- 1:1 Digital Twin, Schaltschrank, Induktiv-Sensoren & /dev-sim
 ```
 
 ---
@@ -27,7 +28,8 @@ docs/
 | :--- | :--- | :--- |
 | **Neuer PC / Erst-Installation** | [../README.md](../README.md) | `pip install -r requirements.txt`, Startparameter, Ngrok & Portabilität |
 | **Überblick & Grundlagen** | [01_System_Overview_Simple.md](01_System_Overview_Simple.md) | Funktionsweise einer 6DoF Stewart-Plattform, Motion-Cueing & Achsen |
-| **Bedienung Desktop & Motion Studio** | [03_Benutzeranleitung_App.md](03_Benutzeranleitung_App.md) | Hardware verbinden, F1 24 einrichten, Achsen tunen & testen |
+| **Bedienung Desktop Hub (`/app`)** | [03_Benutzeranleitung_App.md](03_Benutzeranleitung_App.md) | Alle Tabs & Buttons (`Nächster`, `Bestätigen`, `SimTools`, `MESSE`/`FREIZEIT`), F1 24 Setup |
+| **1:1 Digital Twin (`/dev-sim`)** | [07_Digital_Twin_und_Dev_Simulator_Handbuch.md](07_Digital_Twin_und_Dev_Simulator_Handbuch.md) | 3D-Plattform, Pilz-Not-Aus, 6× Induktiv-Sensoren, Cockpit, F1-Live-Sync & E2E-Tests |
 | **Messe-Setup & Betrieb (Checkliste)** | [06_Messe_Setup_und_Bedienungsanleitung.md](06_Messe_Setup_und_Bedienungsanleitung.md) | Freizeit- vs. Messe-Modus, Moza-Schaltwippen, Overlay-Phasen & Tagesabschluss |
 | **Web-Leitsystem & QR-Queue** | [05_Messe_Queue_System_HEXADRIVE.md](05_Messe_Queue_System_HEXADRIVE.md) | Dual-Monitor `/tv`, Check-in `/checkin`, WebSockets, Admin-PIN & DSGVO |
 | **Architektur & ESP32-Technik** | [02_Code_Architektur_Detail.md](02_Code_Architektur_Detail.md) | Vollständige Aufschlüsselung aller C++- & Python-Module, Mathematik & Protokolle |

@@ -1,142 +1,105 @@
-# 03 — Benutzeranleitung für die Simulator-Steuerung (GUI)
+# 03 — Benutzeranleitung: Desktop-Hub (`/app`) & Hardware-Bedienung
 
-Diese Anleitung führt Schritt für Schritt durch die Bedienung des Fahrsimulators und der dazugehörigen PC-Steuerzentrale ([main_controller.py](../main_controller.py)).
+Diese Anleitung erklärt jede Ansicht, jeden Reiter und jeden Button des neuen **HEXADRIVE Desktop App Hubs** (`/app`) sowie das Verhalten der physischen Hardware am Simulator.
 
 ---
 
 ## 1. Vorbereitung & Einschalt-Reihenfolge
 
-Damit das System sicher und fehlerfrei startet, bitte immer folgende Reihenfolge einhalten:
-
-1. **Simulator-Hardware einschalten:**
-   * Hauptschalter am Schaltschrank einschalten (Spannungsversorgung der Servoverstärker).
-   * Not-Aus-Schlagtaster entriegeln (durch leichtes Drehen nach rechts).
-2. **USB-Kabel anschließen:**
-   * ESP32 per USB mit dem PC verbinden.
-3. **App starten:**
-   * Auf dem Steuer-PC ein Terminal (PowerShell oder CMD) öffnen und im Projektordner eingeben:
-     ```bash
-     python main_controller.py
-     ```
-   * Das **6DoF Fahrsimulator Control Center** öffnet sich direkt im Standard-Preset.
+1. **Simulator-Hardware einschalten (nur bei realem Plattform-Betrieb):**
+   * Hauptschalter am Schaltschrank einschalten.
+   * Physischen **Pilz NOT-AUS-Schlagtaster** durch Drehen entriegeln.
+   * ESP32 per USB mit dem Simulator-PC verbinden (oder für Home-/Entwicklertests den **1:1 Digital Twin** im Modus *Full System Bridge* nutzen — siehe [07 — Digital Twin Handbuch](07_Digital_Twin_und_Dev_Simulator_Handbuch.md)).
+2. **HEXADRIVE starten:**
+   ```powershell
+   python main_controller.py
+   ```
+   Die moderne **Holo-Glass Desktop-App** öffnet sich unter `http://127.0.0.1:8000/app` (das Backend für Web-Admin, Stand-TV, F1-UDP `4123` und Ngrok läuft automatisch mit).
 
 ---
 
-## 2. Die obere Steuerleiste (Permanent sichtbar)
+## 2. Globaler Header & Linke Seitenleiste (immer sichtbar)
 
-Die Leiste ganz oben bleibt in allen Tabs sichtbar und steuert die Hardwareverbindung:
+### A) Linke Seitenleiste (6 Hauptbereiche + Not-Stopp)
+1. **Dashboard:** Kompakte Startübersicht über F1-Telemetrie, 6DoF-Engine, aktives Preset und den aktuell geladenen Fahrer.
+2. **SimTools Studio:** Alles rund um COM-Port, UDP-Port, Intensitäts-Presets, G-Kraft-Tuning, Manuelle Pose, Sinus-Test, Einzelmotor-Test, Induktiv-Sensoren und CSV-Logger (vollständig im Hub integriert, kein separates Fenster mehr nötig).
+3. **Messe & HUD:** Ablaufsteuerung (`AutomatedSessionEngine`), Runden-/Zeitvorgaben, 5-Zonen Win32-Overlay-Schalter und Stand-TV/Check-in/Ngrok-QR-Links.
+4. **Datenbank:** Live-Warteschlange, manueller Fahrer-/VIP-Eintrag, Rundenzeiten-Leaderboard, DSGVO-Anonymisierung und CSV-Export.
+5. **Digital Twin:** 1:1-Software-Nachbildung des Simulators (3D Stewart-Plattform, 6 Induktiv-Sensoren, Pilz-Not-Aus-Schaltschrank, Telemetrie-Generator & E2E-Tests) — auch separat unter `/dev-sim` öffenbar.
+6. **Settings:** Farb-Themes (getrennt einstellbar für **Desktop-App** vs. **Website/Stand-TV/Handy**), Layout-Stil, Blur, Auto-Reconnect und Backup-Import/Export (`simulator_config.json`).
+7. **NOT-STOPP (Achteck rot, ganz unten links):** Löst jederzeit sofort `EMERGENCY_STOP` aus (`ESP32`-Motoren halt, Alarm auf allen Screens). Wenn aktiv, verwandelt sich der Button in **NOT-STOPP QUITT.**.
 
-```
-[COM-Port: COM6 ▼] [Ports suchen] [Baud: 115200 ▼] [Verbinden] [x] Auto-Reconnect  │  [VERBUNDEN (COM6)]  [ESP32: AKTIV]  │  [START (Grün)] [STOP (Rot)]
-```
-
-* **COM-Port & Verbinden:**
-  * Wenn der Port nicht bekannt ist: Auf **"Ports suchen"** klicken und den passenden Port (z.B. `COM6` oder `COM3` für *Silicon Labs CP210x* / *CH340*) wählen.
-  * Klick auf **"Verbinden"**. Nach erfolgreicher Verbindung leuchtet der Badge grün: `VERBUNDEN`.
-* **Auto-Reconnect (Empfohlen):**
-  * Ist dieses Häkchen aktiv, versucht die App bei einem versehentlichen USB-Wackler alle 3 Sekunden automatisch neu zu verbinden.
-* **START-Button (Grün):**
-  * Entspricht dem physischen grünen Taster am Simulator (`GPIO 23`).
-  * Fährt die Plattform nach oben zur Nullung (Induktivsensoren), danach in die waagerechte Normalposition (`+0,10 rad`) und schaltet den Simulator auf `AKTIV (RUNNING)`.
-* **STOP / EINSTIEG-Button (Rot):**
-  * Entspricht dem physischen roten Taster am Simulator (`GPIO 22`).
-  * Stoppt die Spieltelemetrie und fährt die Plattform ganz nach unten in die Einstiegsposition (`-0,85 rad`), damit der Fahrer sicher aussteigen kann.
+### B) Oberer Header
+* **COM-Anzeige & ESP32-Badge:** Zeigt COM-Port (`DRY-RUN`, `COM6` oder `VIRTUAL`) sowie den Firmware-Zustand (`ESP32: AKTIV`, `NULLUNG`, `NOT-AUS!`).
+* **UDP-Badge:** Aktuelle *F1 23/24*-Paketrate (`0.0 Hz` bis `60.0 Hz`).
+* **Master-Schalter `MESSE` / `FREIZEIT`:**
+  * **`MESSE` (aktiv):** Vollautomatischer Ausstellungs-Ablauf mit QR-Warteschlange, Vollbild-Cockpit-Overlay und 15-Sekunden-Fahrerwechsel.
+  * **`FREIZEIT` (aus):** Direkter SimTools-Betrieb (`enterFreePlayMode()`): kein Gäste-Overlay, keine Queue-Abhängigkeit — einfach *F1 24* starten und sofort losfahren.
 
 ---
 
-## 3. Tab 1: Dashboard & Spiel-Start
+## 3. Was machen die Buttons im Dashboard (`Nächster`, `Bestätigen`, `Beenden`) & im Messe-Tab?
 
-Dieses Tab ist die primäre Arbeitsansicht für den Fahrbetrieb.
+Unten auf dem **Dashboard** (und detaillierter unter **Messe & HUD → Session State-Machine**) steuerst du den Ablauf für Besucher im Cockpit:
 
-### Schritt-für-Schritt: F1 24 Telemetrie aktivieren
-1. Wähle im Dropdown **"Intensitäts-Preset"** dein gewünschtes Profil:
-   * **Sanft / Besucher:** Reduzierte Kräfte, sehr weiche Dämpfung für Gäste und Simulator-Einsteiger.
-   * **Standard:** Ausgewogenes, realistisches GT/Formel-Fahrgefühl.
-   * **Intensiv / Racer:** Harte, direkte Schläge über Curbs, starkes Bremsnicken für erfahrene Fahrer.
-   * **Testing:** Speziell abgestimmtes Testprofil.
-2. Klicke auf den blauen Button **"F1 24 TELEMETRIE STARTEN"**.
-3. Der Button wird rot (**"F1 24 TELEMETRIE STOPPEN"**) und die Statusanzeige wechselt auf:
-   `UDP-Status: Wartet auf F1 24 Pakete (Port 4123)...`
-4. **Im Spiel F1 23 / F1 24:**
-   * Gehe ins Spielmenü $\rightarrow$ **Optionen / Einstellungen** $\rightarrow$ **Telemetrie-Einstellungen**.
-   * Folgende Werte einstellen:
-     * **UDP-Telemetrie:** `Ein`
-     * **UDP-Übertragungsrate:** `60 Hz`
-     * **UDP-Format:** `2024` (oder `2023`)
-     * **UDP-IP-Adresse:** `127.0.0.1` (wenn Spiel und Controller auf demselben PC laufen)
-     * **UDP-Port:** `4123`
-5. Fahre mit dem Auto auf die Rennstrecke.
-6. Sobald du fährst, springt die Statusanzeige auf:
-   `UDP-Status: EMPFANG AKTIV (60.0 Hz auf Port 4123)`
-   und die Plattform folgt jeder Kurve, jedem Bremsmanöver und jeder Bodenwelle!
+| Button | Zustand / Wann drücken? | Was passiert genau im System? |
+| :--- | :--- | :--- |
+| **`Nächster`** *(bzw. `Nächsten Fahrer laden`)* | Das Cockpit ist frei (`IDLE`) und mindestens 1 Gast steht in der Warteschlange. | 1. Holt den vordersten wartenden Gast aus der SQLite-Warteschlange (`ACTIVE`).<br>2. Schaltet `SessionEngine` auf **`WELCOME_PREP`**.<br>3. Öffnet automatisch das **Vollbild-Begrüßungs-Overlay** über *F1 24* (der Gast wählt `Sanft`, `Standard`, `Racer` oder den versteckten `Fernen Modus`). Die Plattform bleibt solange noch ruhig geparkt! |
+| **`Bestätigen`** *(bzw. `Phase bestätigen / Start`)* | Der Fahrer sitzt im Simulator und der Overlay-Countdown (`WELCOME_PREP` oder `HOMING_WAIT`) läuft — der Gast kommt aber gerade nicht an den Lenkrad-Knopf. | • **In Phase `WELCOME_PREP`:** Bestätigt stellvertretend die aktuelle Profilwahl (`ENTER`), aktiviert das Preset + MOZA-FFB und startet sofort **Phase 2 (`HOMING_WAIT`: Sicherheitseinweisung + ESP32 `CSTARTX`-Aufwärtshoming)**.<br>• **In Phase `HOMING_WAIT`:** Bestätigt stellvertretend die Einweisung, sodass sobald die Plattform `RUNNING (State 5)` meldet, das Overlay klick-transparent wird, automatisch ein **`ENTER`** an *F1 24* sendet und **`RACING`** beginnt! |
+| **`Beenden`** *(bzw. `Session abbrechen (ESC + Park)`)* | Ein Fahrer möchte abbrechen oder du willst die Fahrt manuell vor Runden-/Zeitende stoppen. | Sendet `ESC` an *F1 24* (pausiert exakt auf „Session neu starten“), sperrt Motion-Streaming, fährt den ESP32 per `CSTOPX` in die sichere untere Einstiegsposition (`-0,78 rad`) und kehrt sauber in `IDLE` zurück (ohne fehlerhafte Zeit ins Leaderboard zu schreiben). |
+
+> [!TIP]
+> **Kann ich F1 24 auch einfach ohne Warteschlange fahren?**
+> Ja! Stelle oben rechts den Schalter von **`MESSE`** auf **`FREIZEIT`** (oder drücke im Digital Twin auf **`Full System Bridge (Live)`** und **`START`**). Öffne ggf. unter **Messe & HUD → In-Game HUD** das **`Overlay sichtbar`**-Häkchen, starte *F1 24* im Modus *Fenster ohne Rahmen* (`127.0.0.1:4123`, `60 Hz`) und fahre los — das HUD schwebt direkt über dem Spiel und die Plattform reagiert sofort.
 
 ---
 
-## 4. Tab 2: Spiel-Tuning & Profile
+## 4. Tab `SimTools Studio` (4 Untertabs)
 
-Hier kann das Fahrgefühl bis ins kleinste Detail angepasst werden. **Jede Änderung wird sofort live wirksam und in der Datei [simulator_config.json](../simulator_config.json) gespeichert.**
+### 4.1 `Hardware & Ports`
+* **COM-Port & Baud (`115200`):** `Ports scannen`, `Verbinden`, `Trennen`, `Auto-Reconnect`-Toggle sowie direkte Plattform-Tasten **`ESP START (Homing)`** und **`ESP STOP (Park)`**.
+* **Telemetrie-Quelle & UDP-Port:** Spiel-Profil wählen (*F1 24*, *F1 23*), **`F1 UDP Aktiv`** ein-/ausschalten (`Port 4123`), oder **`Mock-F1 60Hz Test`** (inkl. Schalter `Ungültige Runde simulieren` / `DNF simulieren`) für Heimtests ohne Spiel starten.
+* **ESP32 Stepper-Timings & Grenzen:** Schrittintervalle (`Running`, `Transit`, `Homing` in `µs`) und `Normal-`/`Base-Position` in Radiant live per **`An ESP32 senden`** in den RAM des ESP32 übertragen (oder **`Werkswerte`** wiederherstellen).
 
-### Wichtige Regler & ihre Bedeutung:
-* **Master-Intensität (0.0 bis 2.0):**
-  * Ein globaler Lautstärkeregler für die gesamte Plattform. Auf `1.0` belässt er alles normal, auf `1.5` werden alle Bewegungen um 50% verstärkt.
-* **Reaktions-Direktheit (Smoothing Alpha, 0.05 bis 1.0):**
-  * `0.20`: Sehr weich, filtert Schläge heraus (gut für empfindliche Mägen).
-  * `0.65 - 1.0`: Extrem knackig und direkt (man spürt jeden einzelnen Stein und Reifenrutscher).
-* **Achsen-Stärken & Invertieren (`Invert.`-Häkchen):**
-  * Wenn dir das Bremsen zu schwach ist: Erhöhe `Pitch (Nicken)`.
-  * Wenn du in einer Linkskurve nach rechts geneigt wirst: Setze das Häkchen bei `Invert.` neben Roll.
-* **G-Kraft Tilt-Coordination (Rechte Spalte):**
-  * **Brems-Nickwinkel (°/G):** Wie viele Grad kippt die Nase pro 1G Verzögerung nach vorne.
-  * **Längsschub Surge (cm/G):** Wie weit schiebt der Schlitten beim Bremsen zusätzlich linear nach vorne.
-  * **Bodenwellen-Hub (cm/G):** Wie intensiv Curbs und Bodenwellen in vertikale Hubbewegungen (Heave) umgewandelt werden.
+### 4.2 `Presets & Achsen-Tuning`
+* Preset auswählen (**Sanft / Besucher**, **Standard**, **Intensiv / Racer**, **Ferner Modus**), **`+ Erstellen`**, **`Speichern`**, **`Löschen`**, **`Werkswerte`**.
+* **Master & Signalfilter:** Globale Verstärkung (`Master-Intensität`) und Tiefpass-Glättung (`EMA Smoothing Alpha`: `0.20` = weich, `0.65+` = sehr direkt).
+* **Achsen-Intensitäten & Invertierung:** Einzelregler + Invert-Switch für `Pitch`, `Roll`, `Surge`, `Sway`, `Heave`, `Yaw`.
+* **Physik & G-Kraft Cueing-Gains:** Feintuning für Brems-/Gas-Nicken (`°/G`), Längs-/Querschub (`cm/G`) und Bodenwellen-Hub (`cm/G`).
 
-### Presets anlegen & verwalten:
-* **"Als neues Preset...":** Gibt dem aktuellen Setup einen Namen (z.B. *"Regen-Setup"* oder *"Max_Verstappen"*).
-* **"Auf Standard zurücksetzen":** Setzt das gewählte Preset wieder auf die Werkseinstellungen zurück.
-* **"Exportieren / Importieren":** Ermöglicht das Sichern der Einstellungen auf einen USB-Stick als `.json`-Datei.
+### 4.3 `3D & Manueller Test`
+* Interaktive **3D-Stewart-Vorschau** (Maus ziehen zum Drehen) + 8 Ein-Klick-Manöver (`Vollbremsung`, `Start-Beschl.`, `Linkskurve`, `Rechtskurve`, `Hub Hoch`, `Hub Runter`, `Neutral-Pos`, `Park-Pos`, `Alle 0`).
+* **Manuelle 6DoF-Sollpose:** Direktschieber für alle 6 Achsen (`cm` / `°`), aktiv sobald F1-UDP & Sinus gestoppt sind.
+* **Sinus-Wellengenerator:** Periodischer Dauertest wahlbarer Achse, Frequenz (`Hz`) und Amplitude (`cm`/`°`).
 
----
-
-## 5. Tab 3: Manueller Test & Manöver
-
-> [!NOTE]
-> Die Regler und Tasten in diesem Tab sind aktiv, sobald der F1-Telemetrie-Stream gestoppt ist und der ESP32 im Status `AKTIV (RUNNING)` steht.
-
-* **A) 6DoF Pose-Schieberegler:**
-  * Schiebe die Regler für `Surge`, `Sway`, `Heave`, `Roll`, `Pitch`, `Yaw`. Die inverse Kinematik berechnet sofort die passenden Motorwinkel und fährt die Plattform sanft in die Pose.
-  * **"Alle 6DoF-Achsen auf 0 zentrieren":** Stellt die Plattform wieder exakt waagerecht in Normalstellung.
-* **B) Direkte Motorwinkel-Vorgabe:**
-  * Hier können alle 6 Motoren gleichzeitig auf einen festen Winkel in Radiant (z.B. `0.10 rad`) oder Grad (z.B. `5.7°`) gestellt werden.
-* **C) Fahr-Manöver Schnelltest:**
-  * Testknöpfe für typische Fahrsituationen: `Vollbremsung`, `Vollgas / Launch`, `Linkskurve`, `Rechtskurve`, `Bodenwelle (+6 cm)`, `Senke (-6 cm)`.
-  * Ideal zur Sichtprüfung vor dem Einsteigen!
-* **D) Sinus- / Vibrations-Test:**
-  * Lässt eine gewählte Achse (z.B. Heave oder Roll) kontinuierlich mit einer einstellbaren Frequenz (z.B. $0{,}8\text{ Hz}$) und Amplitude auf und ab schwingen.
+### 4.4 `Sensoren, Debug & Log`
+* **Einzelmotor-Prüfung (`M1–M6`):** Jeden der 6 Aktuatoren einzeln in `[-0.90 .. +1.50] rad` verfahren oder auf Neutral (`0.10 rad`) setzen.
+* **Soll- vs. Ist-Balken & Induktivsensoren (`H1–H6`):** Zeigt den Vergleich zwischen berechneten Python-Zielwinkeln (`cmd`), zurückgemeldeten Ist-Winkeln (`act`) und den 6 oberen Induktiv-Endschaltern.
+* **Live UART-Konsole & CSV-Logger:** Rohe ASCII-Befehle (z. B. `CSTATX`) direkt senden, `A...X`-Paket-Logging einschalten oder per **`CSV Starten`** Messdaten nach `logs/telemetry_log_*.csv` aufnehmen.
 
 ---
 
-## 6. Tab 4: Debug, Konsole & ESP32-Hardware
+## 5. Weitere Tabs im Überblick (`Messe & HUD`, `Datenbank`, `Settings`)
 
-Dieses Tab dient Technikern und der Fehlersuche:
-* **A) Live-Motorwinkel & Induktivsensoren:**
-  * Zeigt für jeden Motor einen Fortschrittsbalken mit dem **Soll-Winkel** aus Python und dem echten vom ESP32 zurückgemeldeten **Ist-Winkel**.
-  * Die Sensor-Badges (`OFFEN` / `HOME (EIN)`) zeigen an, ob ein Induktivsensor oben gerade Metall erkennt.
-* **B) ESP32 Geschwindigkeiten & Positionen (Live ohne Flashen):**
-  * Ändere das `Running-Pulsintervall` (z.B. von `3200` auf `2750 µs` für schnellere Reaktionen) oder die `Einstiegsposition` (z.B. `-0.85 rad`).
-  * Klick auf **"Live an ESP32 senden & speichern"** überträgt die Werte sofort in den RAM des ESP32.
-* **C) Einzel-Motor-Test:**
-  * Hier kann jeder der 6 Motoren völlig unabhängig von den anderen angesteuert werden (z.B. um Koppelstangen spielfrei einzustellen oder einzelne Motoren zu prüfen).
-* **D) Serielles Terminal & CSV-Aufnahme:**
-  * Zeigt die Live-Meldungen des ESP32 mit Zeitstempel.
-  * **"CSV-Aufnahme starten":** Zeichnet alle Telemetriedaten (G-Kräfte, Posen, Motor-Soll- und Ist-Winkel) in eine Excel-kompatible `.csv`-Datei auf (ideal für wissenschaftliche Auswertungen oder Fehleranalysen).
+* **Messe & HUD:**
+  * `Session State-Machine`: Phasenanzeige (`IDLE`, `WELCOME_PREP`, `HOMING_WAIT`, `RACING`, `SESSION_END`), Auto-Zyklus-Schalter, Runden-/Zeitlimits, `Vorgaben speichern`, `F1 Restart-Makro testen`.
+  * `In-Game HUD`: Live-Delta-Referenz + 5 einzeln zuschaltbare Broadcast-HUD-Zonen + **`Overlay sichtbar`**-Toggle.
+  * `Stand-TV & Displays`: Ngrok-Auto-Detect, Live-QR-Vorschau, URL-Kopie sowie Direktlinks zu `/tv`, `/checkin` und `/` (vor-authentifiziert!).
+* **Datenbank:**
+  * `Aktive Queue`: Fahrer/VIP direkt eintragen (`VIP Priorität` ganz nach vorne), manuelle Queue-Steuerung (`Nächsten aufrufen`, `Fahrt starten`, `Fahrt abschließen`, ▲/▼, No-Show, Ans Ende).
+  * `Leaderboard`: Streckenbezogene Bestenliste (Heute vs. All-Time).
+  * `Wartung & Export`: CSV-Download, `Tages-Queue leeren` und `DSGVO Anonymisierung ausführen`.
+* **Settings (`App & GUI Settings`):**
+  * **Unabhängige Dual-Themes:** Links wählst du das Farb-Theme für die **Desktop-App (`/app`)**, direkt darunter ein eigenes Farb-Theme für **Website, Stand-TV (`/tv`), Handy-Ticket (`/ticket`), Online-Admin (`/`) & 9:16 Share-Card**!
+  * Layout-Auswahl, Glas-Unschärfe (`Blur`), Animations-Toggle, `E-STOP Quittieren` und Backup Export/Import (`simulator_config.json`).
 
 ---
 
-## 7. Physisches Taster-Verhalten am Simulator
+## 6. Physisches Taster-Verhalten am Simulator
 
 | Taster | Zustand der Plattform | Ausgelöste Aktion |
 | :--- | :--- | :--- |
-| **START** (Grün) | Ungehomt / Wartet / Error | Startet Referenzfahrt nach oben zu den Sensoren $\rightarrow$ fährt in Normalposition $\rightarrow$ schaltet auf `AKTIV (RUNNING)`. |
-| **STOP** (Rot) | Simulator ist aktiv (`RUNNING`) | Fährt sanft und zügig ganz nach unten in die Einstiegsposition (`-0.85 rad`). |
-| **STOP** (Rot) | Noch ungehomt / Im Startvorgang | Fährt erst nach oben zum Nullen (damit die Position bekannt ist) und danach sofort ganz nach unten zum Einsteigen. |
-| **NOT-AUS** (E-Stop) | Jederzeit / In jeder Situation | **Sofortiger Signal-Stopp aller 6 Motoren!** Der Servoverstärker stoppt auf der Stelle. Zur Wiederinbetriebnahme: E-Stop herausdrehen und **START** drücken. |
+| **START** (Grün · `GPIO 23`) | Ungehomt / Wartet / Nach Not-Aus | Fährt alle 6 Kurbelarme nach oben zu den induktiven Sensoren (`+85°`) $\rightarrow$ senkt in Normalposition (`+0,10 rad`) $\rightarrow$ `AKTIV (RUNNING)`. |
+| **STOP** (Rot · `GPIO 22`) | Simulator aktiv (`RUNNING`) | Fährt sanft nach unten in Einstiegsposition (`-0,78 rad`). |
+| **STOP** (Rot · `GPIO 22`) | Noch ungehomt (`isHomed = False`) | Fährt zuerst nach oben an alle 6 Induktiv-Sensoren zur Nullpunktreferenzierung und direkt danach ganz nach unten zum Aussteigen. |
+| **NOT-AUS** (Pilz · `GPIO 21`) | Jederzeit / Jede Phase | Sofortiger Puls-Stopp aller 6 Achsen (`STATE 9`), `isHomed` wird gelöscht. Zur Wiederinbetriebnahme: Pilz **herausdrehen** und **START** drücken. |

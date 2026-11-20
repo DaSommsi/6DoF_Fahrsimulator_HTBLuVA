@@ -10,7 +10,9 @@ Alle Browser-Ansichten werden zentral vom integrierten FastAPI/WebSocket-Server 
 
 | Route / Ansicht | Zielgerät | Zweck |
 | :--- | :--- | :--- |
-| `/` | Simulator-PC / Admin-Tablet | **Unified Web Control Center** mit Top-Navigation für *Stand-TV & Leaderboard*, *Admin-Leitstand* und *Settings, Strecken & DSGVO* |
+| `/dev-sim` | Entwickler-Monitor (Dual-Screen) | **1:1 Physical Digital Twin & Dev Simulator**: Interaktive 3D Stewart-Plattform, 6 Induktiv-Sensoren, Schaltschrank (Pilz E-Stop, START/STOP), Virtual Cockpit, 3-Modi F1-Generator & E2E-Testläufe (`/api/dev-sim/*`) |
+| `/app` | Simulator-PC (Desktop Control Hub) | **Holo-Glass Desktop App Hub**: Vereint Control Hub, 4-Tab SimTools Studio, Messe/HUD, Datenbank, Digital Twin & Dual-Theme Settings |
+| `/` | Simulator-PC / Admin-Tablet | **Unified Web Control Center** mit Top-Navigation für *Stand-TV & Leaderboard*, *Admin-Leitstand* (KPI-Leiste + 3 Sub-Tabs) und *Settings, Strecken & DSGVO* (3 Sub-Tabs + Web-Theme-Picker) |
 | `/tv` | 2. Monitor (Stand-TV im F11-Vollbild) | Ablenkungsfreies **Stand-TV Board**: Aktiver Fahrer + Countdown, nächster Aufruf, Warteliste, Tages-/All-Time-Leaderboard & großer QR-Code |
 | `/checkin` | Besucher-Smartphone (per QR-Scan) | **Vereinfachter Mobile-Check-in**: Nickname-Fokus oben, einklappbare optionale Kontaktfelder, eine einzige Pflicht-Checkbox mit In-Page-Rechtstext-Modals & Ticket-Resume (`localStorage`) |
 | `/legal/dsgvo`, `/legal/haftung`, `/legal/teilnahme` | Besucher-Smartphone | Vollständige ausformulierte Rechtstext-Seiten für die HTBLuVA Salzburg (Datenschutz, Haftungsausschluss, Teilnahmebedingungen ab `100 cm`, kleiner/jünger mit Erziehungsberechtigten) |
@@ -63,10 +65,16 @@ python main_controller.py --no-web
 * **5-Zonen Click-Through Driving HUD (`RACING` / `IDLE`):** Mit Win32 `UpdateLayeredWindow` (`ULW_ALPHA`) und `WS_EX_TRANSPARENT` über *F1 24* ohne Fokusverlust: Top Halo-Bar (Fahrer, Preset, Lap/Out-Lap, 3-stufiges Live-Delta, Rundenzeit rot bei Invalid, Countdown), Top-Left (Best Lap & Record), Top-Right (6DoF-Gain & grüner Status-Punkt), Mid-Left (Neon-Sektor-Splits `S1–S3`, G-Force-Radar, `DRS`), Bottom-Right (20 Neon-RPM-LEDs, Gang, `KM/H`, schmale kontraststarke `THR`/`BRK`-Balken, `ERS`).
 * **Screen 3 – Ergebnis & Auto-Zyklus (`SESSION_END`):** Zeigt `15 s` lang **TAGES-RANG**, **DEINE BESTZEIT** und **MODUS** (nach automatischem `ESC` + `CSTOPX`), bevor automatisch der nächste Fahrer in Screen 1 geladen wird.
 
-### Admin-Leitstand (`/` → Tab 2) – Live-Betrieb vs. Debugging:
-* **5-Schritte-Phasenanzeige (`1. Bereit` → `2. Profil` → `3. Einweisung` → `4. Rennen` → `5. Ergebnis (15s)`):** Zeigt jederzeit exakt die aktive Phase.
-* **4 klare Live-Operator-Buttons + Auto-Zyklus-Schalter:** *1. Nächsten ins Cockpit laden*, *2. Weiter / Starten*, *Session beenden (ESC + Soft-Park)*, *NOT-STOPP AUSLÖSEN* sowie *`⏸ Auto-Zyklus unterbrechen / ▶ fortsetzen`*. Jeder Klick liefert sofort Button-Highlight und Toast-Meldung rechts unten.
-* **Eingeklappte Schublade `🛠️ Debugging, Einzel-Hardware & Home-Test`:** Hält Einzelbefehle (*Mock-F1*, *Makro testen*, *ESP32 START/STOP*, *Demo-Zeit*) sauber vom Live-Messebetrieb getrennt.
+### Admin-Leitstand (`/` → Tab 2 & Tab 3) – KPI-Übersicht, Sub-Tabs & Live-Theme:
+* **Live-KPI-Leiste im Admin-Leitstand:** Zeigt dauerhaft oben *Aktives Cockpit & Phase*, *Warteschlange & Nächster Fahrer*, *Runden & Bestzeit* sowie *ESP32-Status & aktives Web-Theme*.
+* **3 klare Admin Sub-Tabs:**
+  1. **`1. Cockpit & Warteschlange`:** 5-Schritte-Phasenanzeige (`1. Bereit` → `2. Profil` → `3. Einweisung` → `4. Rennen` → `5. Ergebnis (15s)`), 4 Operator-Buttons (*1. Nächsten ins Cockpit laden*, *2. Weiter / Starten*, *Session beenden (ESC + Soft-Park)*, *NOT-STOPP AUSLÖSEN*), Auto-Zyklus-Schalter, VIP-/Walk-In-Einschub sowie Suchfilter in der Warteschlangen-Tabelle.
+  2. **`2. Live 6DoF Tuning & Hardware`:** Live-Slider (`Master-Gain`, `Alpha`, `Scale`, `ESP-Intervall`) plus direkte ESP32 `START`/`STOP`, `Mock-F1` und `F1-Reset-Makro testen`-Steuerung sowie manuelle Bestzeit-Buchung.
+  3. **`3. Letzte Fahrten & Export`:** Letzte Ergebnis-Karten inkl. Direktlinks zu `/ticket/<token>`, CSV-Export und Tages-Reset.
+* **Settings in 3 Sub-Tabs (mit Sticky Save-Bar):**
+  1. **`1. Modus, Strecke & Design`:** Betriebsmodus (`MESSE` / `FREE_PLAY` / `WARTUNG`), Strecke, Leaderboard-Scope sowie **Website/Stand-TV Farb-Theme Picker** (`webTheme` unabhängig vom Desktop-App-Theme `appTheme`) mit Sofortvorschau auf `/`, `/tv`, `/checkin`, `/ticket` und 9:16 Share-Cards.
+  2. **`2. Zeiten, Limits & Ngrok QR`:** 3-Spalten-Raster aller Timer/Limits & Ngrok-Auto-Detect.
+  3. **`3. In-Game HUD, PIN & DSGVO`:** 5 einzeln schaltbare HUD-Zonen, Admin-PIN-Wechsel und DSGVO-Cleanup.
 
 ---
 

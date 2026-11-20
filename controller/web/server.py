@@ -1595,6 +1595,7 @@ class HexaDriveWebServer:
         ):
             requireAdmin(authorization, admin_token, hexadrive_admin)
             twin = self._ensureDigitalTwin()
+            twin.ensureBackgroundRunning()
             return twin.getSnapshot()
 
         @app.post("/api/dev-sim/action")

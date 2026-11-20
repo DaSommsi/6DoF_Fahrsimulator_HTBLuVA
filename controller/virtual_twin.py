@@ -746,6 +746,31 @@ class DigitalTwinController:
                         sessionTime=self._autoPhaseSec,
                     )
                 )
+        elif (
+            self.couplingMode == "BRIDGE"
+            and not self.generatorActive
+            and time.monotonic() >= self._impulseDecayTs
+            and self._webServer is not None
+            and getattr(self._webServer, "f1Module", None) is not None
+        ):
+            # Mirror real external F1 24 / Mock-F1 UDP stream live into the Digital Twin when own generator is paused
+            f1Mod = self._webServer.f1Module
+            if f1Mod.isReceivingPackets:
+                snap = f1Mod.getSnapshot()
+                self.gLong = float(snap.gLong)
+                self.gLat = float(snap.gLat)
+                self.gVert = float(snap.gVert)
+                self.yawRate = float(snap.yawRate)
+                self.speedKmh = float(snap.speedKmh)
+                self.gear = int(snap.gear)
+                self.throttle = float(snap.throttle)
+                self.brake = float(snap.brake)
+                self._lapNum = int(snap.currentLapNum or 1)
+                self._lapDistM = float(snap.lapDistance)
+                self._lapTimeMs = int(snap.currentLapTimeMs)
+                self._lastLapMs = int(snap.lastLapTimeMs)
+                self._bestLapMs = int(snap.bestSessionLapMs)
+                self._lapInvalid = bool(snap.currentLapInvalid)
 
     def _completeSimulatedLapLocked(self) -> None:
         """Finishes the current autopilot lap cleanly and resets sector timers for the next lap."""
@@ -772,15 +797,31 @@ class DigitalTwinController:
         return math.sin(2.0 * math.pi * tSec * max(0.05, freqHz))
 
     def _computeKinematicsPipelineLocked(self) -> None:
-        """Runs the 4-stage pipeline from raw G-forces to 6 stepper motor targets."""
-        kin = self._activeKinematics()
-        rawPose = kin.convertTelemetryToPose(
+        """Runs the 4-stage pipeline from raw G-forces to 6 stepper motor targets without disturbing live EMA state."""
+        f1Mod = getattr(self._webServer, "f1Module", None) if self._webServer is not None else None
+        previewKin = StewartKinematics(self._activeTuning())
+        rawPose = previewKin.convertTelemetryToPose(
             self.gLong,
             self.gLat,
             self.gVert,
             yawRateRadSec=self.yawRate,
             useSmoothing=False,
         )
+        self._lastRawPose = PlatformPose(**vars(rawPose))
+
+        if (
+            self.couplingMode == "BRIDGE"
+            and not self.generatorActive
+            and time.monotonic() >= self._impulseDecayTs
+            and f1Mod is not None
+            and f1Mod.isReceivingPackets
+        ):
+            self._lastFilteredPose = PlatformPose(**vars(f1Mod.lastPose))
+            self._lastCmdAnglesRad = list(f1Mod.lastAnglesRad)
+            self._lastPacketAscii = "A" + ",".join(f"{a:.4f}" for a in self._lastCmdAnglesRad) + "X"
+            return
+
+        kin = self._activeKinematics()
         filteredPose = kin.convertTelemetryToPose(
             self.gLong,
             self.gLat,
@@ -789,7 +830,6 @@ class DigitalTwinController:
             useSmoothing=True,
         )
         anglesRad = kin.calculateServoAnglesRad(filteredPose)
-        self._lastRawPose = PlatformPose(**vars(rawPose))
         self._lastFilteredPose = PlatformPose(**vars(filteredPose))
         self._lastCmdAnglesRad = list(anglesRad)
         self._lastPacketAscii = "A" + ",".join(f"{a:.4f}" for a in anglesRad) + "X"
