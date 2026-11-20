@@ -740,6 +740,8 @@ class HexaDriveWebServer:
                     "autoEspStopOnComplete",
                     "overlayCountdownSec",
                     "endScreenDurationSec",
+                    "appTheme",
+                    "webTheme",
                 )
                 if k in payload
             }
@@ -803,6 +805,7 @@ class HexaDriveWebServer:
             return JSONResponse(status_code=exc.statusCode, content={"detail": str(exc)})
 
         def baseContext(request: Request) -> Dict[str, Any]:
+            curSettings = self.db.getAllSettings()
             return {
                 "request": request,
                 "systemName": SYSTEM_NAME,
@@ -810,6 +813,8 @@ class HexaDriveWebServer:
                 "orgName": ORG_NAME,
                 "experiencePresets": EXPERIENCE_PRESETS,
                 "defaultTracks": DEFAULT_TRACKS,
+                "webTheme": curSettings.get("webTheme", ""),
+                "appTheme": curSettings.get("appTheme", ""),
             }
 
         def requireAdmin(
@@ -946,6 +951,7 @@ class HexaDriveWebServer:
             pngBytes  = ShareCardGenerator.renderShareCardPng(
                 payload,
                 publicBaseUrl=settings["publicBaseUrl"],
+                webTheme=settings.get("webTheme", ""),
             )
             disposition = "attachment" if download else "inline"
             filename    = f"hexadrive_ticket_{payload['ticketNumber']}.png"

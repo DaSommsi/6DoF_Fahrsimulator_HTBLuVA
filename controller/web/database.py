@@ -63,7 +63,20 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "hudShowHexaStatus": True,
     "hudShowLeftSectorsG": True,
     "hudShowRightTelemetry": True,
+    "appTheme": "",
+    "webTheme": "",
 }
+
+_VALID_UI_THEMES = (
+    "",
+    "theme-oled",
+    "theme-racing-red",
+    "theme-nordic-ice",
+    "theme-esport-neon",
+    "theme-industrial",
+    "theme-moza",
+    "theme-light-auto",
+)
 
 _BLOCKED_NICKNAME_TERMS = (
     "hitler",
@@ -272,6 +285,9 @@ class QueueDatabaseManager:
                 elif key == "operatingMode":
                     if val not in (m.value for m in OperatingMode):
                         raise QueueError(f"Ungueltiger Betriebsmodus: {val}", 400)
+                elif key in ("appTheme", "webTheme"):
+                    cleaned = str(val).strip()
+                    val = cleaned if cleaned in _VALID_UI_THEMES else ""
                 elif key == "activeTrack":
                     val = str(val).strip()
                     if not val:
@@ -1129,6 +1145,7 @@ class QueueDatabaseManager:
                 "snoozesRemaining": max(0, maxSnooze - snoozeUsed),
                 "snoozePositions": int(settings["snoozePositions"]),
                 "operatingMode": settings["operatingMode"],
+                "webTheme": settings.get("webTheme", ""),
                 "isPaused": isPaused,
                 "activeDriverNickname": activeDict["nickname"] if activeDict else None,
                 "bestLapMs": entry["bestLapMs"],
@@ -1251,6 +1268,8 @@ class QueueDatabaseManager:
                     "hudShowHexaStatus": bool(settings["hudShowHexaStatus"]),
                     "hudShowLeftSectorsG": bool(settings["hudShowLeftSectorsG"]),
                     "hudShowRightTelemetry": bool(settings["hudShowRightTelemetry"]),
+                    "appTheme": settings.get("appTheme", ""),
+                    "webTheme": settings.get("webTheme", ""),
                 },
                 "activeDriver": self._stripSensitiveFields(activeDict) if activeDict else None,
                 "calledDrivers": [self._stripSensitiveFields(c) for c in calledRows],

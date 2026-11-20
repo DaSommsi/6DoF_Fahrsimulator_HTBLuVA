@@ -162,6 +162,8 @@ class SettingsUpdateRequest(BaseModel):
     hudShowHexaStatus: Optional[bool] = None
     hudShowLeftSectorsG: Optional[bool] = None
     hudShowRightTelemetry: Optional[bool] = None
+    appTheme: Optional[str] = None
+    webTheme: Optional[str] = None
 
 
 class AppActionRequest(BaseModel):
