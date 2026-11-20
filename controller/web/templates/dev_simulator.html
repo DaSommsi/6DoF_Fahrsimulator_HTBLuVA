@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="de" class="{{ appTheme }}">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HEXADRIVE · 1:1 Digital Twin &amp; Dev Simulator</title>
+  <link rel="stylesheet" href="/static/desktop_app.css" />
+</head>
+<body data-admin-token="{{ autoAdminToken }}" class="{{ appTheme }}">
+  <div class="twin-standalone-wrap">
+    <header id="app-header" class="twin-standalone-header">
+      <div class="header-left">
+        <h1 class="app-title"><strong>HEXA</strong>DRIVE</h1>
+        <span class="header-sub-pill">1:1 Digital Twin · Entwickler-Workbench</span>
+      </div>
+      <div class="header-right">
+        <a href="/app" class="btn-glass btn-sm">Zur Desktop-App</a>
+        <a href="/" target="_blank" class="btn-glass btn-sm">Online Admin</a>
+        <a href="/tv" target="_blank" class="btn-glass btn-sm">Stand-TV</a>
+      </div>
+    </header>
+
+    <main class="twin-standalone-main">
+      <div id="devSimRoot"></div>
+    </main>
+  </div>
+
+  <div id="devSimToast" role="status" aria-live="polite"></div>
+
+  <script id="initialAppState" type="application/json">{{ initialAppStateJson | safe }}</script>
+  <script src="/static/dev_simulator.js"></script>
+  <script>
+    (function () {
+      const token = document.body.dataset.adminToken || "";
+      window.HexaDigitalTwin.mount("devSimRoot", { standalone: true, adminToken: token });
+
+      const initEl = document.getElementById("initialAppState");
+      if (initEl && initEl.textContent.trim()) {
+        try {
+          const st = JSON.parse(initEl.textContent);
+          if (st.twin) window.HexaDigitalTwin.update(st.twin);
+        } catch (_err) {}
+      }
+
+      function connectWs() {
+        const proto = location.protocol === "https:" ? "wss" : "ws";
+        const ws = new WebSocket(`${proto}://${location.host}/ws/app?admin_token=${encodeURIComponent(token)}`);
+        ws.onmessage = (evt) => {
+          try {
+            const msg = JSON.parse(evt.data);
+            if ((msg.type === "app_state" || msg.type === "app_telemetry") && msg.data && msg.data.twin) {
+              window.HexaDigitalTwin.update(msg.data.twin);
+            }
+          } catch (_err) {}
+        };
+        ws.onclose = () => setTimeout(connectWs, 1500);
+      }
+
+      fetch(`/api/dev-sim/state?admin_token=${encodeURIComponent(token)}`, { credentials: "same-origin" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((snap) => { if (snap) window.HexaDigitalTwin.update(snap); })
+        .catch(() => {});
+
+      connectWs();
+    })();
+  </script>
+</body>
+</html>

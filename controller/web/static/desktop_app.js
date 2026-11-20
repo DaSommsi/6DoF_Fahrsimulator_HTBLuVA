@@ -16,6 +16,7 @@ const TAB_TITLES = {
   tabSimtools: "SimTools 6DoF Studio",
   tabMesse: "Messe & Stand-Betrieb",
   tabDatabase: "SQLite Datenbank & Queue",
+  tabDevSim: "1:1 Digital Twin & Dev Simulator",
   tabSettings: "App & GUI Settings",
 };
 
@@ -495,6 +496,9 @@ function applyFastTelemetry(frame) {
   setText("csvPathText", csvInfo.path || "Keine aktive Datei");
 
   renderHexapod3D(p, cmdAngles);
+  if (frame.twin && window.HexaDigitalTwin) {
+    window.HexaDigitalTwin.update(frame.twin);
+  }
 }
 
 /**
@@ -512,6 +516,7 @@ function applyFullState(state) {
 
   applyFastTelemetry({
     ...studio,
+    twin: state.twin,
     sessionPhase: session.phase,
     messeMode: state.messeMode,
     overlayVisible: state.overlayVisible,
@@ -1110,6 +1115,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   applyUiBlur(localStorage.getItem(BLUR_STORAGE_KEY) || "20");
   toggleUiAnimations(localStorage.getItem(ANIM_STORAGE_KEY) !== "0");
   buildDynamicControls();
+  if (window.HexaDigitalTwin) {
+    window.HexaDigitalTwin.mount("devSimRoot", { standalone: false, adminToken: ADMIN_TOKEN });
+  }
 
   ["simtools", "messe", "database", "settings"].forEach((group) => {
     const saved = localStorage.getItem(`${SUBTAB_STORAGE_PREFIX}${group}`);

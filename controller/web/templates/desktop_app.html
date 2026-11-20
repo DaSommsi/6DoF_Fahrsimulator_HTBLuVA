@@ -64,6 +64,16 @@
           <span class="nav-inline-label">Datenbank</span>
           <span class="glass-tooltip">Datenbank · Queue · Rekorde</span>
         </button>
+
+        <button type="button" class="nav-item" data-tab="tabDevSim" aria-label="1:1 Digital Twin &amp; Simulator">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2l8.5 5v10L12 22l-8.5-5V7L12 2z"></path>
+            <polyline points="3.5 7 12 12 20.5 7"></polyline>
+            <line x1="12" y1="22" x2="12" y2="12"></line>
+          </svg>
+          <span class="nav-inline-label">Digital Twin</span>
+          <span class="glass-tooltip">1:1 Digital Twin · Schaltschrank · Tests</span>
+        </button>
       </nav>
 
       <div class="nav-bottom">
@@ -1010,7 +1020,21 @@
         </section>
 
         <!-- ================================================================
-             TAB 5: APP & GUI SETTINGS (Appearance, Automation, Backup)
+             TAB 5: 1:1 PHYSICAL DIGITAL TWIN & DEVELOPER SIMULATOR
+             ================================================================ -->
+        <section id="tabDevSim" class="view-panel">
+          <div class="domain-header stagger" style="margin-bottom:1rem;">
+            <div>
+              <div class="domain-kicker">Hardware Emulation &amp; Validation</div>
+              <h2 class="domain-title">1:1 Digital Twin &amp; Dev Simulator</h2>
+              <p class="domain-subtitle">Virtueller Schaltschrank, 6x Induktiv-Sensoren, Stewart 3D, Telemetrie-Generator &amp; E2E-Tests</p>
+            </div>
+          </div>
+          <div id="devSimRoot"></div>
+        </section>
+
+        <!-- ================================================================
+             TAB 6: APP & GUI SETTINGS (Appearance, Automation, Backup)
              ================================================================ -->
         <section id="tabSettings" class="view-panel">
           <div class="domain-header stagger">
@@ -1243,6 +1267,7 @@
   <div id="app-toast" role="status" aria-live="polite"></div>
 
   <script id="initialAppState" type="application/json">{{ initialAppStateJson | safe }}</script>
+  <script src="/static/dev_simulator.js"></script>
   <script src="/static/desktop_app.js"></script>
 </body>
 </html>
