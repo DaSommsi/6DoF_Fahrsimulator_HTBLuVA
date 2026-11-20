@@ -41,6 +41,10 @@
         <span id="trackBadge" class="badge badge-accent mono">--</span>
       </div>
 
+      <div id="pauseBannerMobile" class="alert-box alert-warn hidden" style="margin-bottom: 12px;">
+        <strong>Standpause:</strong> <span id="pauseMobileReason"></span> (<span id="pauseMobileTimer" class="mono">--:--</span>)
+      </div>
+
       <div id="formErrorBox" class="alert-box alert-err hidden"></div>
 
       <form id="checkinForm">
@@ -274,6 +278,18 @@
       const closedBox   = document.getElementById("closedReasonBox");
       const formCard    = document.getElementById("checkinFormCard");
       const trnExtra    = document.getElementById("trnExtraFields");
+      const pBanner     = document.getElementById("pauseBannerMobile");
+      if (pBanner) {
+        if (state.pause && state.pause.active && state.pause.remainingSec > 0) {
+          document.getElementById("pauseMobileReason").textContent = state.pause.reason || "Kurze Pause";
+          const m = Math.floor(state.pause.remainingSec / 60);
+          const sc = state.pause.remainingSec % 60;
+          document.getElementById("pauseMobileTimer").textContent = `${String(m).padStart(2, "0")}:${String(sc).padStart(2, "0")}`;
+          pBanner.classList.remove("hidden");
+        } else {
+          pBanner.classList.add("hidden");
+        }
+      }
 
       if (s.operatingMode === "TURNIER") {
         statusBadge.textContent = "TURNIER-ANMELDUNG";

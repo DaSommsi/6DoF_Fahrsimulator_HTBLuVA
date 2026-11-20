@@ -183,9 +183,12 @@ Oben rechts in der Schnellstart-Leiste des **HEXADRIVE Control Hubs** sitzt ein 
 * [05 — HEXADRIVE Messe- & Warteschlangensystem](docs/05_Messe_Queue_System_HEXADRIVE.md)
 * [06 — Messe-Setup & Bedienungsanleitung](docs/06_Messe_Setup_und_Bedienungsanleitung.md)
 * [07 — Bedienungsanleitung: 1:1 Digital Twin & Dev Simulator](docs/07_Digital_Twin_und_Dev_Simulator_Handbuch.md)
+* [08 — Master Roadmap & Spezifikation](docs/08_Master_Roadmap_und_Spezifikation.md)
+* [09 — Multi-Game, 2D Streckenkarte, Turnier-Modus & Operator-Tools](docs/09_Multi_Game_Turnier_und_Operator_Handbuch.md)
 
-### KI-Entwickler-Skill (für Coding-Assistenten)
-* [`hexadrive-sim-dev` Skill](.agent/skills/hexadrive-sim-dev/SKILL.md) — Modularer KI-Skill, der jedem KI-Agenten die exakte HEXADRIVE-Architektur, Hardware-Sicherheitsgrenzen, Win32-/UDP-/ESP32-Invarianten und alle Projekt-Coding-Konventionen vorgibt.
+### KI-Entwickler-Skills (für Coding-Assistenten)
+* [`hexadrive-sim-dev` Skill](.agent/skills/hexadrive-sim-dev/SKILL.md) — Modularer KI-Skill für Architektur, Hardware-Grenzen & Coding-Konventionen.
+* [`hexadrive-game-integration` Skill](.agent/skills/hexadrive-game-integration/SKILL.md) — Schritt-für-Schritt Agent-Anleitung zur Anbindung neuer Spiele (UDP / SharedMem).
 
 ---
 

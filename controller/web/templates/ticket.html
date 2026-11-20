@@ -80,6 +80,12 @@
       </div>
 
       <!-- Self-Service Controls -->
+      <button id="arrivedStandBtn" type="button" class="btn btn-ok btn-block hidden" style="margin-bottom: 10px; font-weight: 800;">
+        Ich stehe am Stand ✓
+      </button>
+      <div id="arrivedConfirmedBadge" class="badge badge-ok hidden" style="display:block; text-align:center; margin-bottom:10px; padding:8px;">
+        Standpersonal wurde informiert — du bist am Stand gemeldet ✓
+      </div>
       <div id="selfServiceBox" class="grid-2" style="gap: 10px;">
         <button id="snoozeBtn" class="btn btn-outline btn-block">
           Nach hinten schieben (+3)
@@ -312,6 +318,14 @@
       snoozeBtn.disabled = (t.snoozesRemaining <= 0 || t.status !== "WAITING");
       document.getElementById("snoozeHint").textContent =
         `Noch ${t.snoozesRemaining}x nach hinten verschieben möglich.`;
+
+      const arrivedBtn = document.getElementById("arrivedStandBtn");
+      const arrivedBadge = document.getElementById("arrivedConfirmedBadge");
+      if (arrivedBtn && arrivedBadge) {
+        const showPing = !t.isTournament && !t.arrivedAtStand && (t.status === "CALLED" || t.alertStage >= 1);
+        arrivedBtn.classList.toggle("hidden", !showPing);
+        arrivedBadge.classList.toggle("hidden", !t.arrivedAtStand);
+      }
     }
 
     async function fetchTicketNow() {
@@ -351,6 +365,14 @@
     });
 
     document.getElementById("enableSoundBtn").addEventListener("click", unlockAlerts);
+
+    const arrivedBtnEl = document.getElementById("arrivedStandBtn");
+    if (arrivedBtnEl) {
+      arrivedBtnEl.addEventListener("click", async () => {
+        const res = await fetch(`/api/ticket/${encodeURIComponent(TICKET_TOKEN)}/arrived`, { method: "POST" });
+        if (res.ok) renderTicket(await res.json());
+      });
+    }
 
     document.getElementById("snoozeBtn").addEventListener("click", async () => {
       const res = await fetch(`/api/ticket/${encodeURIComponent(TICKET_TOKEN)}/snooze`, { method: "POST" });

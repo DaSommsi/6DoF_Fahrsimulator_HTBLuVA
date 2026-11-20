@@ -37,12 +37,12 @@ Never violate these physical and real-time constraints:
 | :--- | :--- | :--- | :--- |
 | **Entry Point** | `main_controller.py` | Main Thread | Enables Windows Per-Monitor DPI Awareness v2 (`SetProcessDpiAwareness(2)`), launches `HexaDriveControlHubApp` or headless CLI/Web modes. |
 | **Control Hub** | `controller/gui/control_hub.py`, `desktop_app.html/.js` | Headless / `/app` WS (`60 Hz`) | Integrated Holo-Glass Desktop Hub, `MESSE`/`FREIZEIT` toggle, auto-UDP, portable auto-Ngrok, `/app` & `/dev-sim` hosting. |
-| **Motion Studio** | `controller/gui/app_window.py` | `threading.RLock` (`60 Hz`) | Headless 4-tab SimTools tuning, manual pose/sine testing, single-motor debug, sensor monitor, CSV logger. |
-| **Digital Twin** | `controller/virtual_twin.py`, `dev_simulator.js/.html` | Daemon (`30 Hz`) + `threading.RLock` | 1:1 `VirtualEsp32Emulator` (6 upper inductive sensors at `+85 deg`, latching Pilz E-Stop), 3-mode F1 generator & live F1 bridge, E2E test runner (`/dev-sim`). |
-| **Overlay** | `controller/gui/ingame_overlay.py` | Tk Poll (`16 ms` / `60 Hz`) | Win32 `UpdateLayeredWindow` (`ULW_ALPHA`) per-pixel RGBA rendering, template caching, 4 fullscreen screens + 5-zone HUD pods. |
-| **Session Engine** | `controller/session_engine.py` | Daemon (`20 Hz`) + `threading.RLock` | 6-phase FSM (`IDLE`, `WELCOME_PREP`, `HOMING_WAIT`, `RACING`, `SESSION_END`, `EMERGENCY_STOP`) + `enterFreePlayMode()`. |
-| **F1 Telemetry** | `controller/games/f1_telemetry.py` | UDP Socket Thread + `threading.Lock` | Decodes F1 23/24 Packets `0, 1, 2, 3, 6, 7` on port `4123`, mirrors poses on `4124`, computes 3-tier live delta. |
-| **Kinematics** | `controller/kinematics.py` | Stateless / Config-bound | Analytical inverse kinematics + tilt-coordination + low-pass filter (`smoothingAlpha`). |
+| **Motion Studio** | `controller/gui/app_window.py` | `threading.RLock` (`60 Hz`) | Headless 4-tab SimTools tuning, hot multi-game switching, per-preset speeds, manual pose/sine testing, single-motor debug, sensor monitor, CSV logger. |
+| **Digital Twin** | `controller/virtual_twin.py`, `dev_simulator.js/.html` | Daemon (`30 Hz`) + `threading.RLock` | 1:1 `VirtualEsp32Emulator`, Multi-Game Autopilot (`F1 24`/`ACC`/`WRC`), CSV-Replay (`0.25x..2.0x`), A/B Ghost Wireframe, 6-Ch Oscilloscope & Step-Loss Warner. |
+| **Track-Map Engine** | `controller/track_map_builder.py`, `track_map_renderer.js` | Stateful / SQLite `track_layouts` & `track_ghosts` | Multi-ride 10m bucket consensus builder (`25m` outlier filter), 60 FPS 2-dot Ghost vs Driver comparison, Dynamic `±120m` Battle-Zoom Loupe. |
+| **Tournament Engine** | `controller/web/tournament_engine.py`, `tournament_ui.js` | SQLite WAL Lock | Standalone `TURNIER` mode (6 formats: `QUALI_KO`, `DIRECT_KO`, `TIME_ATTACK`, `TEAM_CUP`, `ELIMINATOR`, `KING_OF_THE_HILL`), Hot-Seat Ghost Duel, SVG Bracket. |
+| **Game Adapters** | `controller/games/*` | Socket/SharedMem Thread + `threading.Lock` | `createTelemetryModule(...)` factory for `F1 24`, `F1 23`, `Assetto Corsa Competizione`, `EA Sports WRC`, `Forza Motorsport`, `Generic UDP JSON`. |
+| **Kinematics** | `controller/kinematics.py` | Stateless + Rolling Filter State | Analytical inverse kinematics + tilt-coordination + Washout + Kinder-Aufschwing-Schutz (`Anti-Oscillation`, `Anti-Pogo`, Slew Cap) + Soft-Ramp/Knee. |
 | **Serial Client** | `controller/serial_client.py` | `threading.Lock` + Reader Thread | Non-blocking UART (`115200` baud), `A..X` / `S..X` / `P..X` / `C..X` commands, `STAT:` parser, `allowDryRun=True`. |
 | **Input & Macros** | `controller/input_macros.py` | Synchronous / Engine Thread | `WindowsJoystickReader` (`winmm` IDs `0..7`, MOZA ES bits `12`/`13`), `GameMacroExecutor` (`AttachThreadInput`, Scan-Codes). |
 | **Wheelbase FFB** | `controller/wheelbase.py` | Synchronous | `MozaWheelbaseAdapter` using `dinput8.dll` `DIPROP_FFGAIN` (`7`, range `0..10000`). |
@@ -104,9 +104,10 @@ Follow these conventions strictly on every edit:
 ## 5. Extension Recipes & Verification Checklist
 
 ### Adding a New Game
+Follow the dedicated agent guide: [../hexadrive-game-integration/SKILL.md](../hexadrive-game-integration/SKILL.md). Summary:
 1. Subclass `IGameTelemetrySource` in `controller/games/<game>_telemetry.py`.
-2. Enforce `if self.motionStreamingEnabled and self._serialClient is not None:`.
-3. Register restart macro in `GAME_MACRO_PROFILES` (`controller/games/base_game.py`) and game name in `ProfileManager.getAvailableGames()`.
+2. Enforce `if self.motionStreamingEnabled and self._serialClient is not None:` and call `_kinematics.updateDynamicContext(...)`.
+3. Register macro & default UDP port in `GAME_MACRO_PROFILES` (`controller/games/base_game.py`) + wire factory in `createTelemetryModule(...)` (`controller/games/__init__.py`).
 
 ### Adding a New Wheelbase SDK
 1. Subclass `IWheelbaseController` in `controller/wheelbase.py` (`adapterName`, `applyProfile(presetName)`).

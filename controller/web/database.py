@@ -65,6 +65,11 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "hudShowRightTelemetry": True,
     "appTheme": "",
     "webTheme": "",
+    "pauseActive": False,
+    "pauseUntilTs": 0.0,
+    "pauseReason": "Kurze Standpause — gleich geht es weiter!",
+    "allowCheckinDuringPause": True,
+    "operatorHotkeysEnabled": True,
 }
 
 _VALID_UI_THEMES = (
@@ -164,6 +169,7 @@ class QueueDatabaseManager:
                     consentGdpr INTEGER NOT NULL DEFAULT 1,
                     consentSafety INTEGER NOT NULL DEFAULT 1,
                     clientIp TEXT NOT NULL DEFAULT '',
+                    arrivedAtStand INTEGER NOT NULL DEFAULT 0,
                     createdAt REAL NOT NULL,
                     calledAt REAL NULL,
                     startedAt REAL NULL,
@@ -304,6 +310,10 @@ class QueueDatabaseManager:
 
             cur.execute("CREATE INDEX IF NOT EXISTS idx_queue_status_order ON queue_entries(status, positionOrder, id);")
             cur.execute("CREATE INDEX IF NOT EXISTS idx_laps_track_date ON lap_records(trackName, sessionDate, lapTimeMs);")
+            try:
+                cur.execute("ALTER TABLE queue_entries ADD COLUMN arrivedAtStand INTEGER NOT NULL DEFAULT 0;")
+            except sqlite3.OperationalError:
+                pass
             self._conn.commit()
 
     def _ensureDefaultSettings(self) -> None:
@@ -636,6 +646,10 @@ class QueueDatabaseManager:
             if not settings["checkinEnabled"]:
                 raise QueueError("Der Self-Check-in ist aktuell pausiert.", 403)
 
+            pauseInfo = self.getPauseStatus()
+            if pauseInfo["active"] and not pauseInfo["allowCheckin"]:
+                raise QueueError(f"Standpause aktiv: {pauseInfo['reason']}", 403)
+
             cur = self._conn.cursor()
             cur.execute("SELECT COUNT(*) AS cnt FROM queue_entries WHERE status IN ('WAITING', 'CALLED')")
             currentWaiting = int(cur.fetchone()["cnt"])
@@ -836,6 +850,160 @@ class QueueDatabaseManager:
             cur.execute("UPDATE queue_entries SET experiencePreset = ? WHERE id = ?", (presetName, entryId))
             self._conn.commit()
             return self.getTicketStatusPayload(row["token"])
+
+    def updateDriverLive(
+        self,
+        entryId: int,
+        nickname: Optional[str] = None,
+        experiencePreset: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Updates driver nickname and/or preset cleanly even during an active cockpit session."""
+        with self._lock:
+            cur = self._conn.cursor()
+            cur.execute("SELECT * FROM queue_entries WHERE id = ?", (int(entryId),))
+            entry = cur.fetchone()
+            if entry is None:
+                raise QueueError("Fahrer-Eintrag nicht gefunden.", 404)
+
+            newNick = entry["nickname"]
+            if nickname is not None and nickname.strip():
+                newNick = self._sanitizeNickname(nickname)
+            newPreset = entry["experiencePreset"]
+            if experiencePreset is not None and experiencePreset in EXPERIENCE_PRESETS:
+                newPreset = experiencePreset
+
+            cur.execute(
+                "UPDATE queue_entries SET nickname = ?, experiencePreset = ? WHERE id = ?",
+                (newNick, newPreset, int(entryId)),
+            )
+            self._conn.commit()
+            return self.getTicketStatusPayload(entry["token"])
+
+    def markTicketArrivedByToken(self, token: str) -> Dict[str, Any]:
+        """Marks a visitor as physically arrived at the booth so operators see a green ready indicator."""
+        with self._lock:
+            cur = self._conn.cursor()
+            cur.execute("UPDATE queue_entries SET arrivedAtStand = 1 WHERE token = ?", (token,))
+            if cur.rowcount == 0:
+                raise QueueError("Ticket nicht gefunden.", 404)
+            self._conn.commit()
+            return self.getTicketStatusPayload(token)
+
+    def skipAndLoadNextDriver(self, entryId: Optional[int] = None) -> Dict[str, Any]:
+        """Requeues delayed CALLED/WAITING driver to the end and calls the next waiting driver in one click."""
+        with self._lock:
+            cur = self._conn.cursor()
+            if entryId is None:
+                cur.execute("SELECT id FROM queue_entries WHERE status = 'CALLED' ORDER BY calledAt ASC, id ASC LIMIT 1")
+                row = cur.fetchone()
+                targetId = int(row["id"]) if row else None
+            else:
+                targetId = int(entryId)
+
+            if targetId is not None:
+                self.requeueEntryToEnd(targetId)
+            nextCalled = self.callDriverById(None)
+            return nextCalled
+
+    def setVariablePause(
+        self,
+        durationMinutes: float = 10.0,
+        reason: Optional[str] = None,
+        allowCheckin: Optional[bool] = None,
+        active: bool = True,
+    ) -> Dict[str, Any]:
+        """Activates, configures, or ends a timed booth break with live MM:SS countdown."""
+        mins = max(0.0, min(120.0, float(durationMinutes)))
+        updates: Dict[str, Any] = {
+            "pauseActive": bool(active and mins > 0.0),
+            "pauseUntilTs": (time.time() + mins * 60.0) if (active and mins > 0.0) else 0.0,
+        }
+        if reason is not None:
+            updates["pauseReason"] = str(reason).strip()[:100] or "Kurze Standpause — gleich geht es weiter!"
+        if allowCheckin is not None:
+            updates["allowCheckinDuringPause"] = bool(allowCheckin)
+        self.updateSettings(updates)
+        return self.getPauseStatus()
+
+    def adjustPauseMinutes(self, deltaMinutes: float) -> Dict[str, Any]:
+        """Extends or shortens an ongoing booth break dynamically."""
+        curPause = self.getPauseStatus()
+        curRemSec = curPause["remainingSec"] if curPause["active"] else 0.0
+        newMins = max(0.0, min(120.0, (curRemSec / 60.0) + float(deltaMinutes)))
+        if newMins <= 0.0:
+            return self.setVariablePause(0.0, active=False)
+        return self.setVariablePause(
+            durationMinutes=newMins,
+            reason=curPause["reason"],
+            allowCheckin=curPause["allowCheckin"],
+            active=True,
+        )
+
+    def getPauseStatus(self) -> Dict[str, Any]:
+        """Returns live booth break countdown and automatically expires elapsed breaks."""
+        settings = self.getAllSettings()
+        active = bool(settings.get("pauseActive", False))
+        untilTs = float(settings.get("pauseUntilTs", 0.0) or 0.0)
+        remSec = max(0, int(round(untilTs - time.time()))) if active else 0
+        if active and remSec <= 0:
+            self.updateSettings({"pauseActive": False, "pauseUntilTs": 0.0})
+            active = False
+            remSec = 0
+        mins, secs = divmod(remSec, 60)
+        return {
+            "active": active,
+            "remainingSec": remSec,
+            "countdownFormatted": f"{mins:02d}:{secs:02d}" if active else "00:00",
+            "untilTs": untilTs,
+            "reason": str(settings.get("pauseReason", "Kurze Standpause")),
+            "allowCheckin": bool(settings.get("allowCheckinDuringPause", True)),
+        }
+
+    def getExpandedDailyStats(self) -> Dict[str, Any]:
+        """Aggregates extended daily booth throughput, laps, estimated distance km, and preset shares."""
+        todayStart = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        with self._lock:
+            cur = self._conn.cursor()
+            cur.execute(
+                """
+                SELECT experiencePreset, lapCount, validLaps, bestLapMs, startedAt, completedAt
+                FROM queue_entries
+                WHERE createdAt >= ? AND status = 'COMPLETED'
+                """,
+                (todayStart,),
+            )
+            rows = cur.fetchall()
+
+        completedCount = len(rows)
+        totalLaps = sum(max(1, int(r["lapCount"] or 0)) for r in rows) if completedCount else 0
+        totalDistanceKm = round(totalLaps * 4.318, 2)
+        durations = [
+            max(10.0, float(r["completedAt"]) - float(r["startedAt"]))
+            for r in rows
+            if r["startedAt"] and r["completedAt"]
+        ]
+        avgDurSec = int(round(sum(durations) / len(durations))) if durations else 0
+        validTimes = [int(r["bestLapMs"]) for r in rows if r["bestLapMs"] and int(r["bestLapMs"]) > 0]
+        fastestMs = min(validTimes) if validTimes else None
+
+        presetCounts: Dict[str, int] = {}
+        for r in rows:
+            pName = str(r["experiencePreset"] or "Standard")
+            presetCounts[pName] = presetCounts.get(pName, 0) + 1
+
+        spanHours = max(0.5, (time.time() - todayStart) / 3600.0)
+        driversPerHour = round(completedCount / spanHours, 1) if completedCount else 0.0
+
+        return {
+            "completedDrivers": completedCount,
+            "totalLaps": totalLaps,
+            "totalDistanceKm": totalDistanceKm,
+            "avgSessionDurationSec": avgDurSec,
+            "driversPerHour": driversPerHour,
+            "fastestLapMs": fastestMs,
+            "fastestLapFormatted": formatMsToLapTime(fastestMs),
+            "presetBreakdown": presetCounts,
+        }
 
     def snoozeTicketByToken(self, token: str) -> Dict[str, Any]:
         """Pushes a waiting visitor back by configured snoozePositions up to maxSnoozeCount."""
@@ -1244,6 +1412,7 @@ class QueueDatabaseManager:
                 "nickname": entry["nickname"],
                 "status": entry["status"],
                 "isVip": bool(entry["isVip"]),
+                "arrivedAtStand": bool(entry["arrivedAtStand"]) if "arrivedAtStand" in entry.keys() else False,
                 "experiencePreset": entry["experiencePreset"],
                 "trackName": entry["trackName"],
                 "queuePosition": queuePos,
@@ -1330,6 +1499,7 @@ class QueueDatabaseManager:
             "estimatedStartTs": rowDict.get("estimatedStartTs", time.time()),
             "remainingSec": rowDict.get("remainingSec"),
             "elapsedSec": rowDict.get("elapsedSec"),
+            "arrivedAtStand": bool(rowDict.get("arrivedAtStand", 0)),
         }
 
     def getPublicState(self, hardwareStatus: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -1390,6 +1560,8 @@ class QueueDatabaseManager:
                 "nextCheckinWaitSec": nextEstimateSec,
                 "leaderboard": boardRows,
                 "recordCelebration": self.getActiveRecordCelebration(),
+                "pause": self.getPauseStatus(),
+                "dailyStats": self.getExpandedDailyStats(),
                 "hardware": hardwareStatus or {
                     "connected": False,
                     "stateId": 0,

@@ -469,7 +469,15 @@ class DigitalTwinController:
 
         self.generatorMode: str = "INTERACTIVE"
         self.generatorActive: bool = False
+        self.gameProfile: str = "F1 24"
         self.udpDropFault: bool = False
+
+        # CSV-Replay player state
+        self.replayActive: bool = False
+        self.replaySpeed: float = 1.0
+        self.replayIndex: float = 0.0
+        self.replayFrames: List[Dict[str, float]] = self._buildDemoReplayFrames()
+        self.customScenarios: Dict[str, Any] = {}
 
         # Interactive & cockpit telemetry state
         self.speedKmh: float = 0.0
@@ -511,7 +519,9 @@ class DigitalTwinController:
         # Last computed 4-stage pipeline values
         self._lastRawPose = PlatformPose()
         self._lastFilteredPose = PlatformPose()
+        self._lastRawAnglesRad: List[float] = [DEFAULT_BASE_POSITION_RAD] * 6
         self._lastCmdAnglesRad: List[float] = [DEFAULT_BASE_POSITION_RAD] * 6
+        self._lastArmVelDegPerSec: float = 0.0
         self._lastPacketAscii: str = "CSTOPX"
 
         # Recording buffer for CSV / JSON export
@@ -643,8 +653,34 @@ class DigitalTwinController:
             if self.isRecording:
                 self._appendRecordingSampleLocked()
 
+    @staticmethod
+    def _buildDemoReplayFrames() -> List[Dict[str, float]]:
+        """Generates a deterministic 120-frame demo telemetry trace for offline CSV replay tests."""
+        frames: List[Dict[str, float]] = []
+        for idx in range(120):
+            ang = (idx / 120.0) * 4.0 * math.pi
+            frames.append({
+                "gLong": round(1.1 * math.sin(ang) - 0.6 * math.cos(2 * ang), 3),
+                "gLat": round(1.8 * math.sin(ang * 0.75), 3),
+                "gVert": round(0.25 * math.sin(ang * 3.0), 3),
+                "speedKmh": round(160.0 + 95.0 * math.sin(ang), 1),
+            })
+        return frames
+
     def _advanceTelemetryGeneratorLocked(self, dt: float) -> None:
-        """Updates simulated G-forces, car telemetry, and F1 UDP packets."""
+        """Updates simulated G-forces, car telemetry, replay playback, and F1 UDP packets."""
+        if self.generatorMode == "REPLAY" and self.replayFrames:
+            if self.replayActive:
+                self.replayIndex = (self.replayIndex + dt * 30.0 * self.replaySpeed) % len(self.replayFrames)
+            frame = self.replayFrames[int(self.replayIndex) % len(self.replayFrames)]
+            self.gLong = float(frame.get("gLong", 0.0))
+            self.gLat = float(frame.get("gLat", 0.0))
+            self.gVert = float(frame.get("gVert", 0.0))
+            self.speedKmh = float(frame.get("speedKmh", 150.0))
+            self.gear = max(1, min(8, int(self.speedKmh // 38) + 1))
+            self.yawRate = round(self.gLat * 0.30, 2)
+            return
+
         if time.monotonic() < self._impulseDecayTs:
             decay = max(0.0, (self._impulseDecayTs - time.monotonic()) / 0.85)
             effLong = self.gLong + self._impulseGLong * decay
@@ -659,17 +695,23 @@ class DigitalTwinController:
         if self.generatorActive and self.generatorMode == "AUTOPILOT":
             self._autoPhaseSec += dt
             phase = self._autoPhaseSec
+            isWrc = (self.gameProfile == "EA Sports WRC")
+            isAcc = (self.gameProfile == "Assetto Corsa Competizione")
+            gScale = 0.72 if isWrc else (0.85 if isAcc else 1.0)
+            gravelAmp = 0.55 if isWrc else (0.28 if isAcc else 0.18)
+
             throttleWave = max(0.0, min(1.0, 0.55 + 0.5 * math.sin(phase * 0.75)))
             brakeWave = max(0.0, min(1.0, -math.sin(phase * 0.75) - 0.15))
             self.throttle = round(throttleWave, 2)
             self.brake = round(brakeWave, 2)
-            self.speedKmh = round(max(65.0, min(318.0, 195.0 + 110.0 * math.sin(phase * 0.75))), 1)
-            self.gear = max(1, min(8, int(self.speedKmh // 38) + 1))
-            self.steeringDeg = round(95.0 * math.sin(phase * 1.15), 1)
-            effLong = round((self.throttle * 1.35) - (self.brake * 3.1), 2)
-            effLat = round(2.3 * math.sin(phase * 1.15), 2)
-            effVert = round(0.18 * math.sin(phase * 11.0), 2)
-            self.yawRate = round(effLat * 0.32, 2)
+            maxSpd = 185.0 if isWrc else (265.0 if isAcc else 318.0)
+            self.speedKmh = round(max(45.0, min(maxSpd, (maxSpd * 0.62) + (maxSpd * 0.36) * math.sin(phase * 0.75))), 1)
+            self.gear = max(1, min(8, int(self.speedKmh // 36) + 1))
+            self.steeringDeg = round((145.0 if isWrc else 95.0) * math.sin(phase * 1.15), 1)
+            effLong = round(((self.throttle * 1.35) - (self.brake * 3.1)) * gScale, 2)
+            effLat = round(2.3 * gScale * math.sin(phase * 1.15), 2)
+            effVert = round(gravelAmp * math.sin(phase * (19.0 if isWrc else 11.0)), 2)
+            self.yawRate = round(effLat * (0.48 if isWrc else 0.32), 2)
             self.gLong, self.gLat, self.gVert = effLong, effLat, effVert
 
             speedMps = self.speedKmh / 3.6
@@ -808,6 +850,7 @@ class DigitalTwinController:
             useSmoothing=False,
         )
         self._lastRawPose = PlatformPose(**vars(rawPose))
+        self._lastRawAnglesRad = list(previewKin.calculateServoAnglesRad(rawPose))
 
         if (
             self.couplingMode == "BRIDGE"
@@ -1083,11 +1126,66 @@ class DigitalTwinController:
                 msg = f"UDP-Abriss Simulation {'AKTIV' if self.udpDropFault else 'AUS'}"
             elif act == "set_generator_mode":
                 mode = str(data.get("mode", self.generatorMode)).upper()
-                if mode in ("INTERACTIVE", "AUTOPILOT", "WAVEFORM"):
+                if mode in ("INTERACTIVE", "AUTOPILOT", "WAVEFORM", "REPLAY"):
                     self.generatorMode = mode
                 if "active" in data:
                     self.generatorActive = bool(data["active"])
                 msg = f"Telemetrie-Generator: {self.generatorMode} ({'AKTIV' if self.generatorActive else 'PAUSE'})"
+            elif act == "set_game_profile":
+                gp = str(data.get("gameProfile", "F1 24"))
+                if gp in ("F1 24", "Assetto Corsa Competizione", "EA Sports WRC"):
+                    self.gameProfile = gp
+                msg = f"Digital Twin Autopilot-Profil: {self.gameProfile}"
+            elif act == "load_csv_replay":
+                csvText = str(data.get("csvText", "") or "")
+                parsed: List[Dict[str, float]] = []
+                if csvText.strip():
+                    reader = csv.DictReader(io.StringIO(csvText))
+                    for row in reader:
+                        try:
+                            parsed.append({
+                                "gLong": float(row.get("gLong", 0.0)),
+                                "gLat": float(row.get("gLat", 0.0)),
+                                "gVert": float(row.get("gVert", 0.0)),
+                                "speedKmh": float(row.get("speedKmh", 160.0)),
+                            })
+                        except ValueError:
+                            continue
+                self.replayFrames = parsed or self._buildDemoReplayFrames()
+                self.replayIndex = 0.0
+                self.generatorMode = "REPLAY"
+                self.replayActive = True
+                msg = f"CSV-Replay geladen ({len(self.replayFrames)} Frames)"
+            elif act == "replay_control":
+                self.generatorMode = "REPLAY"
+                if "active" in data:
+                    self.replayActive = bool(data["active"])
+                if "speed" in data:
+                    self.replaySpeed = _clampFloat(data["speed"], 0.25, 2.0)
+                if "index" in data and self.replayFrames:
+                    self.replayIndex = float(int(data["index"]) % len(self.replayFrames))
+                msg = f"Replay {'läuft' if self.replayActive else 'pausiert'} ({self.replaySpeed}x)"
+            elif act == "save_custom_scenario":
+                sName = str(data.get("name", "Custom Test")).strip()[:40] or "Custom Test"
+                self.customScenarios[sName] = {
+                    "gLong": self.gLong,
+                    "gLat": self.gLat,
+                    "gVert": self.gVert,
+                    "speedKmh": self.speedKmh,
+                    "gameProfile": self.gameProfile,
+                }
+                msg = f"Test-Szenario '{sName}' gespeichert"
+            elif act == "run_custom_scenario":
+                sName = str(data.get("name", "")).strip()
+                sc = self.customScenarios.get(sName)
+                if not sc:
+                    raise ValueError(f"Unbekanntes Szenario: {sName}")
+                self.generatorMode = "INTERACTIVE"
+                self.gLong = float(sc["gLong"])
+                self.gLat = float(sc["gLat"])
+                self.gVert = float(sc["gVert"])
+                self.speedKmh = float(sc["speedKmh"])
+                msg = f"Szenario '{sName}' angewendet"
             elif act == "set_interactive_telemetry":
                 self.generatorMode = "INTERACTIVE"
                 if "active" in data:
@@ -1235,11 +1333,24 @@ class DigitalTwinController:
                     ffbPct = int(eng.wheelbaseMgr.currentFfbPercent)
             steeringTorqueNm = round((ffbPct / 100.0) * min(9.0, abs(self.gLat) * 2.8 + 0.6), 2)
 
+            runUs = max(1000, int(espSnap["timings"]["runningUs"]))
+            allowedDegSec = 90000.0 / float(runUs)
+            curArmDegSec = round(math.degrees(max((abs(self._lastCmdAnglesRad[i] - self._lastRawAnglesRad[i]) for i in range(6)), default=0.0)) * 3.0, 1)
+            utilPct = min(100, int(round((curArmDegSec / max(10.0, allowedDegSec)) * 100.0)))
+
             return {
                 "couplingMode": self.couplingMode,
+                "gameProfile": self.gameProfile,
                 "sessionPhase": sessionPhase,
                 "udpDropFault": bool(self.udpDropFault),
                 "esp": espSnap,
+                "replay": {
+                    "active": bool(self.replayActive and self.generatorMode == "REPLAY"),
+                    "speed": self.replaySpeed,
+                    "index": int(self.replayIndex),
+                    "totalFrames": len(self.replayFrames),
+                },
+                "customScenarios": list(self.customScenarios.keys()),
                 "cockpit": {
                     "steeringDeg": round(self.steeringDeg, 1),
                     "ffbPercent": ffbPct,
@@ -1293,9 +1404,16 @@ class DigitalTwinController:
                     },
                     "stepperOutput": {
                         "packetAscii": self._lastPacketAscii,
+                        "rawAnglesRad": [round(a, 4) for a in self._lastRawAnglesRad],
                         "cmdAnglesRad": [round(a, 4) for a in self._lastCmdAnglesRad],
                         "actAnglesRad": list(espSnap["actAnglesRad"]),
                         "runningIntervalUs": int(espSnap["timings"]["runningUs"]),
+                    },
+                    "stepperDiagnostics": {
+                        "allowedDegPerSec": round(allowedDegSec, 1),
+                        "curArmDegPerSec": curArmDegSec,
+                        "utilizationPct": utilPct,
+                        "stepLossWarning": utilPct >= 92,
                     },
                 },
                 "geometry": {

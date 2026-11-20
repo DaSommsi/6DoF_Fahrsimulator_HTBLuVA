@@ -57,6 +57,7 @@ Auf der rechten Seite des Digital Twin ist der echte Schaltschrank des HEXADRIVE
   * **6 Leuchtpunkte `S1–S6` oben über jedem Motor:** Die **6 oberen Induktiv-Sensoren**. Sie leuchten **amber** während der Aufwärts-Nullung, **grün mit Ring** sobald der Kurbelarm oben vorbeifährt (`IND: TOP ✓`), und **rot** bei injiziertem Sensor-`FAULT`.
   * **6 Koppelstangen (`72,0 cm`) & obere Plattform:** Bewegen sich nach der exakten inversen Stewart-Kinematik inkl. blauem Cockpit-Richtungspfeil nach vorne.
 * **Die 6 Aktuator-Karten (`M1 HR` bis `M6 HL`):** Zeigen pro Achse den Ist-Winkel in Grad (`°`), den linearen Hub in Millimetern (`mm`), den Soll-Winkel (`rad`), den Sensorstatus und den Schnell-Schalter **`Fault`**.
+* **Neu in Digital Twin 2.0:** **A/B Ghost-Wireframe** (gestrichelte Cyan-Plattform zeigt ungefilterte Roh-Pose im Vergleich zur gedämpften Plattform), **Multi-Game Autopilot** (`F1 24`, `GT3 ACC`, `Rallye WRC`), **Modus 4: CSV-Replay Player (`0.25x–2.0x`)** und das **Live 6-Kanal Oszilloskop + Step-Loss Wächter** in Tab 2 (`Kinematik-Pipeline`).
 
 ---
 
