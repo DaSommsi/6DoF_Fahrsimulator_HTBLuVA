@@ -1272,3 +1272,128 @@ def test_dualThemeSeparationAndWebHoloGlassUi(tmp_path, monkeypatch):
     finally:
         hub.shutdown()
         db.close()
+
+
+def test_digitalTwinEmulatorAndDevSimRoutes(tmp_path, monkeypatch):
+    """Verifies VirtualESP32 inductive homing physics, Pilz E-Stop latch, and /dev-sim Workbench APIs."""
+    import re
+    from fastapi.testclient import TestClient
+    from controller.virtual_twin import IND_SENSOR_TRIGGER_RAD, VirtualEsp32Emulator
+
+    emu = VirtualEsp32Emulator()
+    assert emu.stateId == 8
+    assert emu.isHomed is False
+
+    # 1. Start homing -> drives upward to all 6 upper inductive sensors -> transits to RUNNING (state 5)
+    emu.receiveCommand("CSTARTX")
+    assert emu.stateId == 2
+    for _ in range(180):
+        emu.stepPhysics(0.03)
+        if emu.stateId == 5:
+            break
+    assert emu.isHomed is True
+    assert emu.stateId == 5
+    assert all(abs(a - emu.normalPositionRad) < 0.02 for a in emu.actualAnglesRad)
+
+    # 2. Pilz E-Stop mushroom latch -> cuts state to 9, drops isHomed, blocks START until twisted open
+    emu.setEStopLatched(True)
+    assert emu.stateId == 9
+    assert emu.isHomed is False
+    assert emu.pressStartButton() is False
+    emu.setEStopLatched(False)
+    assert emu.stateId == 0
+
+    # 3. Inductive sensor fault injection pauses homing completion until fault clears
+    emu.setSensorFault(1, True)
+    emu.pressStartButton()
+    for _ in range(100):
+        emu.stepPhysics(0.03)
+    assert emu.stateId == 2
+    assert emu.isHomed is False
+    assert emu.sensorStates[1] is False
+    assert emu.actualAnglesRad[0] >= IND_SENSOR_TRIGGER_RAD - 0.03
+
+    emu.setSensorFault(1, False)
+    for _ in range(120):
+        emu.stepPhysics(0.03)
+        if emu.stateId == 5:
+            break
+    assert emu.isHomed is True
+    assert emu.stateId == 5
+
+    # 4. Stop-while-unhomed sequence: resets E-Stop so unhomed, CSTOPX homes up then parks at Base (-0.78)
+    emu.setEStopLatched(True)
+    emu.setEStopLatched(False)
+    assert emu.isHomed is False
+    emu.receiveCommand("CSTOPX")
+    assert emu.goToBaseAfterHome is True
+    for _ in range(200):
+        emu.stepPhysics(0.03)
+        if emu.stateId == 8:
+            break
+    assert emu.isHomed is True
+    assert emu.stateId == 8
+    assert all(abs(a - emu.basePositionRad) < 0.02 for a in emu.actualAnglesRad)
+
+    # 5. FastAPI workbench route & Digital Twin API integration
+    db, _, webServer, hub = _setupHeadlessHubForTest(tmp_path, monkeypatch)
+    try:
+        with TestClient(webServer.app) as testClient:
+            devPage = testClient.get("/dev-sim")
+            assert devPage.status_code == 200
+            for marker in ("devSimRoot", "dev_simulator.js", "initialAppState"):
+                assert marker in devPage.text
+
+            appPage = testClient.get("/app")
+            assert appPage.status_code == 200
+            for marker in ("tabDevSim", "devSimRoot", "dev_simulator.js"):
+                assert marker in appPage.text
+
+            token = re.search(r'data-admin-token="([^"]+)"', devPage.text).group(1)
+            headers = {"Authorization": f"Bearer {token}"}
+
+            bridgeRes = testClient.post(
+                "/api/dev-sim/action",
+                json={"subAction": "set_coupling_mode", "mode": "BRIDGE"},
+                headers=headers,
+            )
+            assert bridgeRes.status_code == 200
+            assert bridgeRes.json()["twin"]["couplingMode"] == "BRIDGE"
+            assert webServer.serialClient.isConnected is True
+
+            recStart = testClient.post(
+                "/api/dev-sim/action",
+                json={"subAction": "recorder_toggle", "active": True},
+                headers=headers,
+            )
+            assert recStart.status_code == 200
+            assert recStart.json()["twin"]["recorder"]["active"] is True
+
+            telemRes = testClient.post(
+                "/api/dev-sim/action",
+                json={"subAction": "set_interactive_telemetry", "gLong": -2.5, "gLat": 1.8, "active": True},
+                headers=headers,
+            )
+            assert telemRes.status_code == 200
+            pipe = telemRes.json()["twin"]["pipeline"]
+            assert pipe["rawTelemetry"]["gLong"] == -2.5
+            assert len(pipe["stepperOutput"]["cmdAnglesRad"]) == 6
+
+            estopRes = testClient.post(
+                "/api/dev-sim/action",
+                json={"subAction": "cabinet_estop", "latched": True},
+                headers=headers,
+            )
+            assert estopRes.status_code == 200
+            assert estopRes.json()["twin"]["esp"]["stateId"] == 9
+
+            csvRes = testClient.get("/api/dev-sim/export.csv", headers=headers)
+            assert csvRes.status_code == 200
+            assert "cmdM1" in csvRes.text and "indSensors" in csvRes.text
+
+            jsonRes = testClient.get("/api/dev-sim/export.json", headers=headers)
+            assert jsonRes.status_code == 200
+            assert jsonRes.json()["sampleCount"] >= 1
+    finally:
+        hub.shutdown()
+        db.close()
