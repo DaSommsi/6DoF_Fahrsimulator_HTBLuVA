@@ -1170,3 +1170,77 @@ def test_desktopAppWebEndpointsAndWebsocket(tmp_path, monkeypatch):
         db.close()
         for pathStr in createdCsvPaths:
             Path(pathStr).unlink(missing_ok=True)
+
+
+def test_dualThemeSeparationAndWebHoloGlassUi(tmp_path, monkeypatch):
+    """Verifies independent appTheme vs. webTheme persistence, Holo-Glass web CSS, and SSR/API sync."""
+    import re
+    from fastapi.testclient import TestClient
+
+    db, _, webServer, hub = _setupHeadlessHubForTest(tmp_path, monkeypatch)
+
+    try:
+        with TestClient(webServer.app) as testClient:
+            stylesRes = testClient.get("/static/styles.css")
+            assert stylesRes.status_code == 200
+            for cssToken in (
+                "Outfit",
+                "JetBrains Mono",
+                "backdrop-filter",
+                "theme-oled",
+                "theme-racing-red",
+                "theme-nordic-ice",
+                "theme-esport-neon",
+                "theme-industrial",
+                "theme-light-auto",
+            ):
+                assert cssToken in stylesRes.text
+
+            appPage = testClient.get("/app")
+            assert appPage.status_code == 200
+            for appMarker in ("web-theme-picker", "webThemeActiveBadge", "applyWebTheme", "theme-picker"):
+                assert appMarker in appPage.text
+
+            token = re.search(r'data-admin-token="([^"]+)"', appPage.text).group(1)
+            headers = {"Authorization": f"Bearer {token}"}
+
+            res = testClient.post(
+                "/api/app/action",
+                json={"action": "update_hud_settings", "payload": {"appTheme": "theme-racing-red", "webTheme": "theme-oled"}},
+                headers=headers,
+            )
+            assert res.status_code == 200
+            savedSettings = res.json()["state"]["settings"]
+            assert savedSettings["appTheme"] == "theme-racing-red"
+            assert savedSettings["webTheme"] == "theme-oled"
+
+            for route in ("/tv", "/checkin", "/", "/legal/dsgvo"):
+                page = testClient.get(route)
+                assert page.status_code == 200
+                assert '<body class="theme-oled">' in page.text
+                assert '<body class="theme-racing-red">' not in page.text
+
+            ticketCreate = testClient.post(
+                "/api/checkin",
+                json={"nickname": "ThemeRacer", "consentAccepted": True},
+            )
+            assert ticketCreate.status_code == 200
+            tok = ticketCreate.json()["token"]
+
+            ticketJson = testClient.get(f"/api/ticket/{tok}").json()
+            assert ticketJson["webTheme"] == "theme-oled"
+
+            ticketPage = testClient.get(f"/ticket/{tok}")
+            assert ticketPage.status_code == 200
+            assert '<body class="theme-oled">' in ticketPage.text
+
+            sanitized = testClient.post(
+                "/api/app/action",
+                json={"action": "update_hud_settings", "payload": {"webTheme": "theme-injected<script>"}},
+                headers=headers,
+            )
+            assert sanitized.status_code == 200
+            assert sanitized.json()["state"]["settings"]["webTheme"] == ""
+    finally:
+        hub.shutdown()
+        db.close()

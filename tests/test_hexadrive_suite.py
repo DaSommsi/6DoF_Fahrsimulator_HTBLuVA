@@ -377,7 +377,11 @@ def test_controlHubSyncTriggersSyncPresetAndAutoStop(client, webServer, tempProf
 
 
 def test_qrAndShareCardPngEndpointsReturnValidImages(client):
-    """Ensures offline QR generation and visitor share cards emit valid PNG binary responses."""
+    """Ensures offline QR generation and themed 1080x1920 share cards emit valid PNGs."""
+    import io
+    from PIL import Image
+    from controller.web.share_card import ShareCardGenerator
+
     racer = _createVisitorTicket(client, "PngRacer")
 
     qrRes = client.get("/api/qr.png")
@@ -389,3 +393,14 @@ def test_qrAndShareCardPngEndpointsReturnValidImages(client):
     assert cardRes.status_code == 200
     assert cardRes.headers["content-type"] == "image/png"
     assert cardRes.content.startswith(b"\x89PNG\r\n\x1a\n")
+
+    cardImg = Image.open(io.BytesIO(cardRes.content))
+    assert cardImg.size == (1080, 1920)
+
+    themedSamples = {}
+    for themeKey in ("", "theme-oled", "theme-racing-red", "theme-light-auto"):
+        raw = ShareCardGenerator.renderShareCardPng(racer, "http://127.0.0.1:8000", webTheme=themeKey)
+        img = Image.open(io.BytesIO(raw))
+        assert img.size == (1080, 1920)
+        themedSamples[themeKey] = raw
+    assert len(set(themedSamples.values())) == 4
