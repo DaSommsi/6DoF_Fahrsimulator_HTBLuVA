@@ -5,7 +5,7 @@ import csv
 from datetime import datetime
 import threading
 import time
-from typing import Deque, List, Optional, Tuple
+from typing import Callable, Deque, List, Optional, Tuple
 import serial
 import serial.tools.list_ports
 
@@ -62,6 +62,8 @@ class EspSerialClient:
         self._baudRate = baudRate
         self._allowDryRun = allowDryRun
         self._serial: Optional[serial.Serial] = None
+        self._virtualWriteHook: Optional[Callable[[str], None]] = None
+        self._virtualConnected: bool = False
         self._lock = threading.Lock()
 
         self._lastPacketStr: str = ""
@@ -103,8 +105,24 @@ class EspSerialClient:
 
     @property
     def isConnected(self) -> bool:
-        """Returns True if an active physical serial port is open."""
-        return self._serial is not None and self._serial.is_open
+        """Returns True if an active physical serial port or virtual emulator bridge is open."""
+        return bool(self._virtualConnected or (self._serial is not None and self._serial.is_open))
+
+    def attachVirtualEmulator(self, writeHook: Optional[Callable[[str], None]], connected: bool = True) -> None:
+        """Connects or detaches an in-process VirtualESP32 emulator callback."""
+        with self._lock:
+            self._virtualWriteHook = writeHook if connected else None
+            self._virtualConnected = bool(connected and writeHook is not None)
+
+    def injectVirtualLine(self, line: str) -> None:
+        """Processes a telemetry or status line emitted by an attached VirtualESP32 emulator."""
+        cleanedLine = str(line or "").strip()
+        if not cleanedLine:
+            return
+        if cleanedLine.startswith("STAT:"):
+            self._parseStatusLine(cleanedLine[5:])
+        else:
+            self.appendLog(f"ESP32 <- {cleanedLine}")
 
     @property
     def lastPacketStr(self) -> str:
@@ -200,25 +218,37 @@ class EspSerialClient:
                     self._serial = None
 
     def _writeRawPacket(self, packetStr: str, isHighRateAngle: bool = False) -> bool:
-        """Writes an ASCII command packet to the serial port in a thread-safe manner."""
+        """Writes an ASCII command packet to the serial port or virtual emulator in a thread-safe manner."""
         if not isHighRateAngle or self._logPacketTx:
             self.appendLog(f"TX -> {packetStr}")
 
+        virtualHook = None
         with self._lock:
-            if self._serial is None or not self._serial.is_open:
-                return False
+            if self._serial is not None and self._serial.is_open:
+                try:
+                    self._serial.write(packetStr.encode("ascii"))
+                    return True
+                except Exception as exc:
+                    self.appendLog(f"ERR: Schreibfehler auf {self._port}: {exc}")
+                    try:
+                        self._serial.close()
+                    except Exception:
+                        pass
+                    self._serial = None
+                    return False
 
+            if self._virtualConnected and self._virtualWriteHook is not None:
+                virtualHook = self._virtualWriteHook
+
+        if virtualHook is not None:
             try:
-                self._serial.write(packetStr.encode("ascii"))
+                virtualHook(packetStr)
                 return True
             except Exception as exc:
-                self.appendLog(f"ERR: Schreibfehler auf {self._port}: {exc}")
-                try:
-                    self._serial.close()
-                except Exception:
-                    pass
-                self._serial = None
+                self.appendLog(f"ERR: VirtualESP32 Schreibfehler: {exc}")
                 return False
+
+        return False
 
     def sendAnglesRad(self, anglesRad: List[float]) -> str:
         """Formats and sends 6 target servo angles in radians to the ESP32."""

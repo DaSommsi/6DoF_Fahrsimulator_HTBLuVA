@@ -83,6 +83,7 @@ class HexaDriveWebServer:
         self.mockSender: Optional[F1MockUdpSender] = mockSender
         self.motionStudio: Optional[Any] = None
         self.controlHub: Optional[Any] = None
+        self.digitalTwin: Optional[Any] = None
         self._ownsAutomation: bool = False
         self._liveAxisScale: float = 1.0
 
@@ -138,10 +139,19 @@ class HexaDriveWebServer:
         )
         return self.motionStudio
 
+    def _ensureDigitalTwin(self) -> Any:
+        """Returns the attached 1:1 physical Digital Twin controller, creating it lazily."""
+        if self.digitalTwin is None:
+            from controller.virtual_twin import DigitalTwinController
+
+            self.digitalTwin = DigitalTwinController(webServer=self)
+        return self.digitalTwin
+
     def getDesktopAppState(self) -> Dict[str, Any]:
-        """Builds complete integrated desktop UI state (Control Hub + SimTools + Queue + Overlay)."""
+        """Builds complete integrated desktop UI state (Control Hub + SimTools + Queue + Overlay + Twin)."""
         engine   = self._ensureSessionEngine()
         studio   = self._ensureMotionStudio()
+        twin     = self._ensureDigitalTwin()
         hwSnap   = self.getHardwareSnapshot()
         settings = self.db.getAllSettings()
         sender   = engine.mockSender or self.mockSender
@@ -155,6 +165,7 @@ class HexaDriveWebServer:
             "studio": studio.getStudioSnapshot(),
             "session": engine.getEngineSnapshot(),
             "motion": self.getMotionSnapshot(),
+            "twin": twin.getSnapshot(),
             "settings": settings,
             "public": self.db.getPublicState(hardwareStatus=hwSnap),
             "adminQueue": adminFull,
@@ -170,6 +181,7 @@ class HexaDriveWebServer:
                 "tv": "/tv",
                 "admin": self.getLocalControlCenterUrl(),
                 "checkin": "/checkin",
+                "devSim": "/dev-sim",
             },
         }
 
@@ -179,6 +191,7 @@ class HexaDriveWebServer:
             return
         studio   = self._ensureMotionStudio()
         engine   = self._ensureSessionEngine()
+        twin     = self._ensureDigitalTwin()
         settings = self.db.getAllSettings()
         sender   = engine.mockSender or self.mockSender
         frame    = studio.getFastTelemetryFrame()
@@ -192,6 +205,7 @@ class HexaDriveWebServer:
         frame["mockF1Running"] = bool(sender and sender.isRunning)
         frame["activePreset"]  = self.profileMgr.activePreset if self.profileMgr else "Standard"
         frame["wheelbaseFfb"]  = engine.wheelbaseMgr.currentFfbPercent if engine.wheelbaseMgr else 70
+        frame["twin"]          = twin.getSnapshot()
         self.wsHub.scheduleAppBroadcast({"type": "app_telemetry", "data": frame})
 
     def _ensureSessionEngine(self) -> AutomatedSessionEngine:
@@ -317,6 +331,8 @@ class HexaDriveWebServer:
 
     def stop(self) -> None:
         """Signals Uvicorn background server and owned automation helpers to exit cleanly."""
+        if self.digitalTwin is not None:
+            self.digitalTwin.stop()
         if self._ownsAutomation:
             if self.mockSender is not None:
                 self.mockSender.stop()
@@ -755,6 +771,13 @@ class HexaDriveWebServer:
                     engine.enableAutoStartFromIdle()
             return {"message": "HUD / Session-Einstellungen aktualisiert"}
 
+        if action == "twin_action":
+            twin = self._ensureDigitalTwin()
+            try:
+                return twin.handleAction(str(payload.get("subAction", "")), payload)
+            except ValueError as exc:
+                raise QueueError(str(exc), 400) from exc
+
         raise QueueError(f"Unbekannte App-Aktion: {action}", 400)
 
     def triggerCallNext(self) -> Dict[str, Any]:
@@ -837,6 +860,24 @@ class HexaDriveWebServer:
             ctx["ADMIN_TOKEN"]         = self._localToken
             ctx["initialAppStateJson"] = safeJson
             resp = self._templates.TemplateResponse(request, "desktop_app.html", ctx)
+            resp.set_cookie(
+                key="hexadrive_admin",
+                value=self._localToken,
+                httponly=True,
+                samesite="lax",
+                max_age=43200,
+            )
+            resp.headers["Cache-Control"] = "no-store"
+            return resp
+
+        @app.get("/dev-sim", response_class=HTMLResponse)
+        async def viewDevSimulator(request: Request):
+            ctx = baseContext(request)
+            safeJson = json.dumps(self.getDesktopAppState(), ensure_ascii=False).replace("</", "<\\/")
+            ctx["autoAdminToken"]      = self._localToken
+            ctx["ADMIN_TOKEN"]         = self._localToken
+            ctx["initialAppStateJson"] = safeJson
+            resp = self._templates.TemplateResponse(request, "dev_simulator.html", ctx)
             resp.set_cookie(
                 key="hexadrive_admin",
                 value=self._localToken,
@@ -1541,6 +1582,74 @@ class HexaDriveWebServer:
             studio.importConfigDict(raw)
             await self._broadcastChange()
             return {"status": "ok", "state": self.getDesktopAppState()}
+
+        # ---------------------------------------------------------------------
+        # 1:1 PHYSICAL DIGITAL TWIN & DEVELOPER SIMULATOR APIS (/dev-sim)
+        # ---------------------------------------------------------------------
+
+        @app.get("/api/dev-sim/state")
+        async def apiDevSimState(
+            authorization: Optional[str] = Header(default=None),
+            admin_token: Optional[str] = Query(default=None),
+            hexadrive_admin: Optional[str] = Cookie(default=None),
+        ):
+            requireAdmin(authorization, admin_token, hexadrive_admin)
+            twin = self._ensureDigitalTwin()
+            return twin.getSnapshot()
+
+        @app.post("/api/dev-sim/action")
+        async def apiDevSimAction(
+            request: Request,
+            authorization: Optional[str] = Header(default=None),
+            admin_token: Optional[str] = Query(default=None),
+            hexadrive_admin: Optional[str] = Cookie(default=None),
+        ):
+            requireAdmin(authorization, admin_token, hexadrive_admin)
+            raw = await request.json()
+            twin = self._ensureDigitalTwin()
+            try:
+                res = twin.handleAction(str(raw.get("subAction", "")), raw)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            await self._broadcastChange()
+            return {
+                "status": "ok",
+                "message": res.get("message", ""),
+                "twin": res.get("twin"),
+                "state": self.getDesktopAppState(),
+            }
+
+        @app.get("/api/dev-sim/export.csv")
+        async def apiDevSimExportCsv(
+            authorization: Optional[str] = Header(default=None),
+            admin_token: Optional[str] = Query(default=None),
+            hexadrive_admin: Optional[str] = Cookie(default=None),
+        ):
+            requireAdmin(authorization, admin_token, hexadrive_admin)
+            twin = self._ensureDigitalTwin()
+            csvContent = "\ufeff" + twin.exportCsv()
+            filename   = f"dev_sim_recording_{time.strftime('%Y%m%d_%H%M%S')}.csv"
+            return Response(
+                content=csvContent.encode("utf-8"),
+                media_type="text/csv; charset=utf-8",
+                headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            )
+
+        @app.get("/api/dev-sim/export.json")
+        async def apiDevSimExportJson(
+            authorization: Optional[str] = Header(default=None),
+            admin_token: Optional[str] = Query(default=None),
+            hexadrive_admin: Optional[str] = Cookie(default=None),
+        ):
+            requireAdmin(authorization, admin_token, hexadrive_admin)
+            twin = self._ensureDigitalTwin()
+            jsonContent = twin.exportJson()
+            filename    = f"dev_sim_recording_{time.strftime('%Y%m%d_%H%M%S')}.json"
+            return Response(
+                content=jsonContent.encode("utf-8"),
+                media_type="application/json; charset=utf-8",
+                headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            )
 
         @app.websocket("/ws/app")
         async def wsApp(
