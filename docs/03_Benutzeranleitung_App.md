@@ -27,14 +27,15 @@ Diese Anleitung erklärt jede Ansicht, jeden Reiter und jeden Button des neuen *
 4. **Datenbank:** Live-Warteschlange, manueller Fahrer-/VIP-Eintrag, Rundenzeiten-Leaderboard, DSGVO-Anonymisierung und CSV-Export.
 5. **Digital Twin:** 1:1-Software-Nachbildung des Simulators (3D Stewart-Plattform, 6 Induktiv-Sensoren, Pilz-Not-Aus-Schaltschrank, Telemetrie-Generator & E2E-Tests) — auch separat unter `/dev-sim` öffenbar.
 6. **Settings:** Farb-Themes (getrennt einstellbar für **Desktop-App** vs. **Website/Stand-TV/Handy**), Layout-Stil, Blur, Auto-Reconnect und Backup-Import/Export (`simulator_config.json`).
-7. **NOT-STOPP (Achteck rot, ganz unten links):** Löst jederzeit sofort `EMERGENCY_STOP` aus (`ESP32`-Motoren halt, Alarm auf allen Screens). Wenn aktiv, verwandelt sich der Button in **NOT-STOPP QUITT.**.
+7. **Turnier:** Eigenständiger Wettbewerbs-Tab (`Quali + K.O.`, `1v1 K.O.`, `Time-Attack`, `Team-Cup`, `Eliminator`, `King of the Hill`) mit **1v1 Hot-Seat Ghost Duel** und SVG-Turnierbaum (siehe [09 — Multi-Game & Turnier-Handbuch](09_Multi_Game_Turnier_und_Operator_Handbuch.md)).
+8. **NOT-STOPP (Achteck rot, ganz unten links):** Löst jederzeit sofort `EMERGENCY_STOP` aus (`ESP32`-Motoren halt, Alarm auf allen Screens). Wenn aktiv, verwandelt sich der Button in **NOT-STOPP QUITT.**.
 
 ### B) Oberer Header
-* **COM-Anzeige & ESP32-Badge:** Zeigt COM-Port (`DRY-RUN`, `COM6` oder `VIRTUAL`) sowie den Firmware-Zustand (`ESP32: AKTIV`, `NULLUNG`, `NOT-AUS!`).
-* **UDP-Badge:** Aktuelle *F1 23/24*-Paketrate (`0.0 Hz` bis `60.0 Hz`).
-* **Master-Schalter `MESSE` / `FREIZEIT`:**
-  * **`MESSE` (aktiv):** Vollautomatischer Ausstellungs-Ablauf mit QR-Warteschlange, Vollbild-Cockpit-Overlay und 15-Sekunden-Fahrerwechsel.
-  * **`FREIZEIT` (aus):** Direkter SimTools-Betrieb (`enterFreePlayMode()`): kein Gäste-Overlay, keine Queue-Abhängigkeit — einfach *F1 24* starten und sofort losfahren.
+* **COM-Anzeige, ESP32-Badge & Hardware-Watchdog:** Zeigt COM-Port (`DRY-RUN`, `COM6` oder `VIRTUAL`), Firmware-Zustand (`ESP32: AKTIV`, `NULLUNG`, `NOT-AUS!`) sowie **`WATCHDOG: OK`**.
+* **UDP-Badge & Spiel-Auswahl:** Aktuelle Paketrate (F1 24/23, ACC, EA Sports WRC, Generic UDP).
+* **Master-Schalter `MESSE` / `FREIZEIT` (plus `TURNIER` & `WARTUNG`):**
+  * **`MESSE` (aktiv):** Vollautomatischer Ausstellungs-Ablauf inkl. **Variable Standpause** (`1–120 Min`), **10s Pre-Flight Systemcheck**, **`Später & Nächsten laden`**, **`Am Stand ✓`** Handy-Ping & abschaltbarer **Hotkeys (`F8–F12`)**.
+  * **`FREIZEIT` (aus):** Direkter SimTools-Betrieb (`enterFreePlayMode()`): kein Gäste-Overlay, keine Queue-Abhängigkeit — einfach Spiel starten und sofort losfahren.
 
 ---
 

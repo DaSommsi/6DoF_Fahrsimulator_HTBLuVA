@@ -40,6 +40,11 @@
       <div id="tvTrnBracketHost"></div>
     </section>
 
+    <!-- Variable Break / Pause Countdown Banner -->
+    <div id="tvPauseBanner" class="alert-box alert-warn hidden" style="font-size: 20px; font-weight: 800; text-align: center; margin-bottom: 14px;">
+      STANDPAUSE · <span id="tvPauseReason">Gleich geht es weiter!</span> · Weiter in <span id="tvPauseTimer" class="mono">00:00</span>
+    </div>
+
     <!-- E-Stop Banner -->
     <div id="tvEStopBanner" class="alert-box alert-err hidden" style="font-size: 18px; font-weight: 700; text-align: center;">
       NOT-AUS AKTIV · Plattform gestoppt · Bitte kurz warten
@@ -230,6 +235,18 @@
         eStopBanner.classList.add("hidden");
         hwBadge.textContent = hw.connected ? `ESP32: ${hw.stateName}` : "SIMULATION / OFFLINE";
         hwBadge.className = hw.connected ? "badge badge-ok" : "badge";
+      }
+
+      const pauseBanner = document.getElementById("tvPauseBanner");
+      if (pauseBanner) {
+        const ps = state.pause;
+        if (ps && ps.active && ps.remainingSec > 0) {
+          document.getElementById("tvPauseReason").textContent = ps.reason || "Kurze Pause";
+          document.getElementById("tvPauseTimer").textContent = formatMinSec(ps.remainingSec);
+          pauseBanner.classList.remove("hidden");
+        } else {
+          pauseBanner.classList.add("hidden");
+        }
       }
 
       const activeBox = document.getElementById("tvActiveDriverBox");

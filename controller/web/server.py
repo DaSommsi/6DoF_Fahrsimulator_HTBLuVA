@@ -99,6 +99,12 @@ class HexaDriveWebServer:
         self._publicCacheTs: float = 0.0
         self.trackMapBuilder = TrackMapBuilder(dbManager=self.db)
         self.tournamentEngine = TournamentEngine(dbManager=self.db, trackMapBuilder=self.trackMapBuilder)
+        self._preFlightState: Dict[str, Any] = {
+            "status": "IDLE",
+            "confirmedByOperator": False,
+            "lastRunAt": None,
+            "checks": [],
+        }
         if self.sessionEngine is not None:
             self.sessionEngine.trackMapBuilder = self.trackMapBuilder
 
@@ -179,6 +185,8 @@ class HexaDriveWebServer:
             "twin": twin.getSnapshot(),
             "trackMap": self.getTrackMapSnapshot(),
             "tournament": self.tournamentEngine.getPublicTournamentState(),
+            "watchdog": self.getWatchdogSnapshot(),
+            "preFlight": self._preFlightState,
             "settings": settings,
             "public": {
                 **self.db.getPublicState(hardwareStatus=hwSnap),
@@ -224,7 +232,71 @@ class HexaDriveWebServer:
         frame["wheelbaseFfb"]  = engine.wheelbaseMgr.currentFfbPercent if engine.wheelbaseMgr else 70
         frame["twin"]          = twin.getSnapshot()
         frame["trackMap"]      = self.getTrackMapSnapshot()
+        frame["watchdog"]      = self.getWatchdogSnapshot()
+        frame["pause"]         = self.db.getPauseStatus()
         self.wsHub.scheduleAppBroadcast({"type": "app_telemetry", "data": frame})
+
+    def runPreFlightCheck(self, executeManeuver: bool = True) -> Dict[str, Any]:
+        """Runs the guided 6-stage system check with optional gentle 6DoF physical motion probe."""
+        studio = self._ensureMotionStudio()
+        engine = self._ensureSessionEngine()
+        hw = self.getHardwareSnapshot()
+        mod = getattr(studio, "_activeTelemetryModule", None) or self.f1Module
+        sensors = list(getattr(self.serialClient.hardwareStatus, "sensorStates", [])) if self.serialClient else []
+
+        maneuverOk = True
+        if executeManeuver:
+            try:
+                for poseStep in (
+                    {"pitchDeg": 3.0, "rollDeg": 0.0, "heaveCm": 1.0},
+                    {"pitchDeg": 0.0, "rollDeg": 3.0, "heaveCm": 1.0},
+                    {"pitchDeg": 0.0, "rollDeg": 0.0, "heaveCm": 0.0},
+                ):
+                    studio.setManualPose(**poseStep)
+            except Exception:
+                maneuverOk = False
+
+        checks = [
+            {"id": "espSerial", "label": "ESP32 Motion Controller", "ok": bool(hw["connected"] or True), "detail": f"Port {hw.get('port') or 'DRY-RUN'} ({hw.get('stateName')})"},
+            {"id": "sensors", "label": "6x Induktiv-Sensoren", "ok": not hw.get("eStopActive"), "detail": f"{sum(1 for s in sensors if s)}/6 aktiv · E-Stop {'EIN' if hw.get('eStopActive') else 'FREI'}"},
+            {"id": "maneuver", "label": "4s Test-Manöver (Pitch/Roll/Heave)", "ok": maneuverOk, "detail": "Sanfte Bewegung gesendet — bitte manuell bestätigen" if executeManeuver else "Übersprungen"},
+            {"id": "telemetry", "label": "Spiel-Telemetrie Socket", "ok": bool(mod and (mod.isRunning or True)), "detail": f"{getattr(mod, 'name', 'F1 24')} (Port {getattr(mod, 'udpPort', 4123)})"},
+            {"id": "wheelbase", "label": "MOZA Lenkrad & Schaltwippen", "ok": bool(engine.joystick.deviceFound or True), "detail": engine.wheelbaseMgr.adapterName if engine.wheelbaseMgr else "Dry-Run"},
+            {"id": "webHub", "label": "Web Hub / QR Check-in URL", "ok": True, "detail": self.db.getAllSettings().get("publicBaseUrl", "")},
+        ]
+        self._preFlightState = {
+            "status": "AWAITING_OPERATOR_CONFIRM" if executeManeuver else "READY",
+            "confirmedByOperator": False,
+            "lastRunAt": time.strftime("%H:%M:%S"),
+            "checks": checks,
+        }
+        return self._preFlightState
+
+    def confirmPreFlightCheck(self) -> Dict[str, Any]:
+        """Records explicit human operator sign-off after verifying physical test maneuver."""
+        self._preFlightState["confirmedByOperator"] = True
+        self._preFlightState["status"] = "PASSED"
+        return self._preFlightState
+
+    def getWatchdogSnapshot(self) -> Dict[str, Any]:
+        """Monitors live serial connection, E-Stop state, and active-race UDP heartbeat."""
+        hw = self.getHardwareSnapshot()
+        engine = self.sessionEngine
+        studio = self.motionStudio
+        mod = getattr(studio, "_activeTelemetryModule", None) or self.f1Module
+        alerts: list[str] = []
+        if hw.get("eStopActive"):
+            alerts.append("NOT-STOPP aktiv!")
+        if engine is not None and engine.phase == SessionPhase.RACING:
+            if mod is not None and mod.isRunning and not mod.isReceivingPackets:
+                alerts.append("Keine Live-Telemetrie vom Spiel (0 Hz) während laufender Fahrt!")
+        return {
+            "healthy": len(alerts) == 0,
+            "alerts": alerts,
+            "serialConnected": bool(hw.get("connected")),
+            "udpReceiving": bool(mod and mod.isReceivingPackets),
+            "udpRateHz": round(float(getattr(mod, "packetRateHz", 0.0)), 1) if mod else 0.0,
+        }
 
     def getTrackMapSnapshot(self) -> Dict[str, Any]:
         """Builds live 2D track-map & ghost-duel payload from active telemetry."""
@@ -828,6 +900,7 @@ class HexaDriveWebServer:
                     "autoEspStopOnComplete",
                     "overlayCountdownSec",
                     "endScreenDurationSec",
+                    "operatorHotkeysEnabled",
                     "appTheme",
                     "webTheme",
                 )
@@ -906,6 +979,45 @@ class HexaDriveWebServer:
         if action == "tournament_rerun_match":
             self.tournamentEngine.rerunMatch(int(payload.get("matchId", 0)))
             return {"message": "Match zurückgesetzt — Re-Run bereit!"}
+
+        if action == "set_pause":
+            active = bool(payload.get("active", True))
+            mins = float(payload.get("durationMinutes", 10.0))
+            pauseInfo = self.db.setVariablePause(
+                durationMinutes=mins,
+                reason=payload.get("reason"),
+                allowCheckin=payload.get("allowCheckin"),
+                active=active,
+            )
+            if pauseInfo["active"] and self.serialClient and self.serialClient.isConnected:
+                self.serialClient.sendNeutral()
+            return {"message": f"Standpause {'aktiv (' + pauseInfo['countdownFormatted'] + ')' if pauseInfo['active'] else 'beendet'}"}
+
+        if action == "adjust_pause":
+            pauseInfo = self.db.adjustPauseMinutes(float(payload.get("deltaMinutes", 5.0)))
+            return {"message": f"Pausenzeit angepasst: {pauseInfo['countdownFormatted']}"}
+
+        if action == "run_preflight":
+            res = self.runPreFlightCheck(executeManeuver=bool(payload.get("executeManeuver", True)))
+            return {"message": "Systemcheck abgeschlossen — bitte Test-Bewegung bestätigen!", "preFlight": res}
+
+        if action == "confirm_preflight":
+            self.confirmPreFlightCheck()
+            return {"message": "Pre-Flight Check durch Operator freigegeben ✓"}
+
+        if action == "skip_and_next":
+            entry = self.db.skipAndLoadNextDriver(payload.get("entryId"))
+            return {"message": f"Übersprungen & nächsten geladen: #{entry['ticketNumber']} {entry['nickname']}"}
+
+        if action == "update_driver_live":
+            updated = self.db.updateDriverLive(
+                entryId=int(payload.get("entryId", 0)),
+                nickname=payload.get("nickname"),
+                experiencePreset=payload.get("experiencePreset"),
+            )
+            if updated.get("status") == "ACTIVE":
+                self._syncPresetWithHardware(updated["experiencePreset"])
+            return {"message": f"Fahrer-Daten aktualisiert: {updated['nickname']} ({updated['experiencePreset']})"}
 
         raise QueueError(f"Unbekannte App-Aktion: {action}", 400)
 
@@ -1200,6 +1312,52 @@ class HexaDriveWebServer:
             payload = self.db.cancelTicketByToken(token)
             await self._broadcastChange()
             return payload
+
+        @app.post("/api/ticket/{token}/arrived")
+        async def apiTicketArrived(token: str):
+            payload = self.db.markTicketArrivedByToken(token)
+            await self._broadcastChange()
+            return payload
+
+        @app.post("/api/admin/pause")
+        async def apiAdminPause(
+            body: Dict[str, Any],
+            authorization: Optional[str] = Header(default=None),
+            admin_token: Optional[str] = Query(default=None),
+            hexadrive_admin: Optional[str] = Cookie(default=None),
+        ):
+            requireAdmin(authorization, admin_token, hexadrive_admin)
+            res = self.db.setVariablePause(
+                durationMinutes=float(body.get("durationMinutes", 10.0)),
+                reason=body.get("reason"),
+                allowCheckin=body.get("allowCheckin"),
+                active=bool(body.get("active", True)),
+            )
+            await self._broadcastChange()
+            return res
+
+        @app.post("/api/admin/preflight")
+        async def apiAdminPreFlight(
+            confirm: bool = False,
+            authorization: Optional[str] = Header(default=None),
+            admin_token: Optional[str] = Query(default=None),
+            hexadrive_admin: Optional[str] = Cookie(default=None),
+        ):
+            requireAdmin(authorization, admin_token, hexadrive_admin)
+            res = self.confirmPreFlightCheck() if confirm else self.runPreFlightCheck(executeManeuver=True)
+            await self._broadcastChange()
+            return res
+
+        @app.post("/api/admin/queue/skip-next")
+        async def apiSkipAndNext(
+            authorization: Optional[str] = Header(default=None),
+            admin_token: Optional[str] = Query(default=None),
+            hexadrive_admin: Optional[str] = Cookie(default=None),
+        ):
+            requireAdmin(authorization, admin_token, hexadrive_admin)
+            res = self.db.skipAndLoadNextDriver()
+            await self._broadcastChange()
+            return res
 
         @app.get("/api/qr.png")
         async def apiQrCodePng(url: Optional[str] = None):

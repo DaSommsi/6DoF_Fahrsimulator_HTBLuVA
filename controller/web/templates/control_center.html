@@ -219,12 +219,24 @@
                 <button type="button" class="btn btn-ok btn-block" onclick="confirmOverlaySession(this)">
                   2. Weiter / Starten (Bestätigen)
                 </button>
+                <button type="button" class="btn btn-outline btn-block" onclick="adminPost('/api/admin/queue/skip-next', null, this)">
+                  Später &amp; Nächsten laden
+                </button>
                 <button type="button" class="btn btn-warn btn-block" onclick="adminPost('/api/admin/session/abort', null, this)">
                   Session beenden (ESC + Soft-Park)
+                </button>
+                <button type="button" class="btn btn-outline btn-block" onclick="adminPost('/api/admin/preflight', null, this)">
+                  10s Systemcheck + Test
                 </button>
                 <button type="button" class="btn btn-err btn-block" onclick="triggerEStop(this)">
                   NOT-STOPP AUSLÖSEN
                 </button>
+              </div>
+              <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px;">
+                <button type="button" class="btn btn-outline btn-sm" onclick="adminPost('/api/admin/pause', { active: true, durationMinutes: 5 }, this)">Pause 5m</button>
+                <button type="button" class="btn btn-outline btn-sm" onclick="adminPost('/api/admin/pause', { active: true, durationMinutes: 15 }, this)">Pause 15m</button>
+                <button type="button" class="btn btn-ok btn-sm" onclick="adminPost('/api/admin/pause', { active: false, durationMinutes: 0 }, this)">Pause beenden</button>
+                <span id="ccPauseBadge" class="badge mono" style="margin-left:auto;">KEINE PAUSE</span>
               </div>
               <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
                 <button id="engClearEStopBtn" type="button" class="btn btn-ok btn-sm hidden" onclick="adminPost('/api/admin/session/emergency-stop?clear=true', null, this)">
@@ -1140,7 +1152,7 @@
             <tr data-search="${escapeHtml(searchTokens)}">
               <td class="mono" style="font-weight:700;">${item.queuePosition ? '#' + item.queuePosition : 'AKTIV'}</td>
               <td class="mono">#${String(item.ticketNumber).padStart(3, "0")}</td>
-              <td style="font-weight:700;">${escapeHtml(item.nickname)} ${item.isVip ? '<span class="badge badge-vip">VIP</span>' : ''}</td>
+              <td style="font-weight:700;">${escapeHtml(item.nickname)} ${item.isVip ? '<span class="badge badge-vip">VIP</span>' : ''} ${item.arrivedAtStand ? '<span class="badge badge-ok">Am Stand ✓</span>' : ''}</td>
               <td><span class="badge ${item.status === 'ACTIVE' ? 'badge-accent' : (item.status === 'CALLED' ? 'badge-ok' : '')}">${item.status}</span></td>
               <td>${escapeHtml(item.experiencePreset)}</td>
               <td>${contactHtml}</td>
@@ -1162,6 +1174,10 @@
           document.getElementById("ccTrnNextBtn").textContent = trn.ctaLabel || "Nächsten Lauf starten";
           if (window.HexaTournamentUI) window.HexaTournamentUI.renderBracketSvg(document.getElementById("ccTrnBracketHost"), trn);
         }
+      }
+      const ccPauseBadge = document.getElementById("ccPauseBadge");
+      if (ccPauseBadge && state.pause) {
+        ccPauseBadge.textContent = state.pause.active ? `PAUSE ${state.pause.countdownFormatted}` : "KEINE PAUSE";
       }
 
       const histBody = document.getElementById("adminHistoryBody");

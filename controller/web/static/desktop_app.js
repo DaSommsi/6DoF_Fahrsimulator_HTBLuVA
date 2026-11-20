@@ -567,6 +567,16 @@ function applyFastTelemetry(frame) {
     oscEl.style.color = minPct < 90 ? "var(--color-warn, #f59e0b)" : "var(--color-ok, #10b981)";
   }
 
+  const watchdogEl = document.getElementById("headerWatchdogPill");
+  if (watchdogEl && frame.watchdog) {
+    watchdogEl.textContent = frame.watchdog.healthy ? "WATCHDOG: OK" : `WARNUNG: ${(frame.watchdog.alerts || [])[0] || "Check"}`;
+    watchdogEl.style.color = frame.watchdog.healthy ? "var(--color-ok, #10b981)" : "#ef4444";
+  }
+
+  if (frame.pause) {
+    setText("pauseCountdownLbl", frame.pause.active ? `PAUSE ${frame.pause.countdownFormatted}` : "KEINE PAUSE");
+  }
+
   renderHexapod3D(p, cmdAngles);
   if (frame.trackMap && window.HexaTrackMapRenderer) {
     window.HexaTrackMapRenderer.updateAll(frame.trackMap);
@@ -732,6 +742,7 @@ function applyFullState(state) {
   renderDatabaseKpis(pub, recentHistory);
   renderRecentHistoryTable(recentHistory);
   renderTournamentPanel(state.tournament || pub.tournament);
+  renderPreFlightAndPause(state.preFlight, pub.pause, settings);
 
   // Serial Console & TX log
   setChecked("logTxToggle", studio.logPacketTx);
@@ -764,13 +775,15 @@ function renderQueueTable(pub, studio) {
 
   tbody.innerHTML = rows.map((d) => {
     const vipTag = d.isVip ? ' <span class="header-sub-pill" style="color:var(--color-brand); border-color:var(--color-brand);">VIP</span>' : "";
-    const isEditable = (d.status === "WAITING" || d.status === "CALLED");
+    const arrivedTag = d.arrivedAtStand ? ' <span class="header-sub-pill" style="color:#10b981; border-color:#10b981;">Am Stand ✓</span>' : "";
+    const isEditable = (d.status === "WAITING" || d.status === "CALLED" || d.status === "ACTIVE");
     const presetCell = isEditable
-      ? `<select class="glass-select" style="padding:0.28rem 1.7rem 0.28rem 0.55rem; font-size:0.78rem;" onchange="changeDriverPresetAction(${d.id}, this.value)">${presetNames.map((p) => `<option value="${escapeHtml(p)}"${p === d.experiencePreset ? " selected" : ""}>${escapeHtml(p)}</option>`).join("")}</select>`
+      ? `<select class="glass-select" style="padding:0.28rem 1.7rem 0.28rem 0.55rem; font-size:0.78rem;" onchange="changeDriverLiveAction(${d.id}, null, this.value)">${presetNames.map((p) => `<option value="${escapeHtml(p)}"${p === d.experiencePreset ? " selected" : ""}>${escapeHtml(p)}</option>`).join("")}</select>`
       : escapeHtml(d.experiencePreset);
 
-    const actionsHtml = isEditable
+    const actionsHtml = d.status !== "ACTIVE"
       ? `
+        <button type="button" class="btn-glass btn-sm" title="Name ändern" onclick="editDriverNickPrompt(${d.id}, '${escapeHtml(d.nickname)}')">Edit</button>
         <button type="button" class="btn-glass btn-sm" title="Nach oben" onclick="moveDriverOrderAction(${d.id}, 'up')">↑</button>
         <button type="button" class="btn-glass btn-sm" title="Nach unten" onclick="moveDriverOrderAction(${d.id}, 'down')">↓</button>
         <button type="button" class="btn-glass btn-sm" onclick="callDriverByIdAction(${d.id})">Aufrufen</button>
@@ -778,11 +791,14 @@ function renderQueueTable(pub, studio) {
         <button type="button" class="btn-glass btn-sm" onclick="requeueDriverAction(${d.id})">Ans Ende</button>
         <button type="button" class="btn-glass btn-danger btn-sm" title="Entfernen / No-Show" onclick="removeDriverAction(${d.id})">✕</button>
       `
-      : `<button type="button" class="btn-glass btn-accent btn-sm" onclick="completeDriverByIdAction(${d.id})">Abschließen</button>`;
+      : `
+        <button type="button" class="btn-glass btn-sm" title="Name ändern" onclick="editDriverNickPrompt(${d.id}, '${escapeHtml(d.nickname)}')">Edit</button>
+        <button type="button" class="btn-glass btn-accent btn-sm" onclick="completeDriverByIdAction(${d.id})">Abschließen</button>
+      `;
     return `
       <tr>
         <td class="font-mono">#${d.ticketNumber}</td>
-        <td>${escapeHtml(d.nickname)}${vipTag}</td>
+        <td>${escapeHtml(d.nickname)}${vipTag}${arrivedTag}</td>
         <td class="font-mono">${escapeHtml(d.status)}</td>
         <td>${presetCell}</td>
         <td style="text-align:right; display:flex; justify-content:flex-end; gap:0.35rem; flex-wrap:wrap;">${actionsHtml}</td>
@@ -820,6 +836,9 @@ function renderDatabaseKpis(pub, recentHistory) {
   setText("dbStatCompleted", recentCompleted);
   setText("dbStatLeaderboardCount", boardCount);
   setText("dbStatAvgWait", `${estMin} min`);
+  const ds = pub.dailyStats || {};
+  setText("dbStatDistKm", `${Number(ds.totalDistanceKm || 0).toFixed(1)} km`);
+  setText("dbStatThroughput", `${Number(ds.driversPerHour || 0).toFixed(1)} /h`);
 }
 
 function renderRecentHistoryTable(recentHistory) {
@@ -1240,6 +1259,59 @@ async function rerunActiveMatchAction() {
   }
   await sendAppAction("tournament_rerun_match", { matchId: activeId });
 }
+
+function renderPreFlightAndPause(preFlight, pause, settings) {
+  if (pause) {
+    setText("pauseCountdownLbl", pause.active ? `PAUSE ${pause.countdownFormatted}` : "KEINE PAUSE");
+    setChecked("pauseAllowCheckin", pause.allowCheckin !== false);
+  }
+  if (settings && settings.operatorHotkeysEnabled !== undefined) {
+    setChecked("hotkeysToggle", settings.operatorHotkeysEnabled);
+  }
+  const grid = document.getElementById("preFlightChecksGrid");
+  if (preFlight && grid) {
+    setText("preFlightBadge", preFlight.status || "BEREIT");
+    grid.innerHTML = (preFlight.checks || []).map((c) => `
+      <div class="stat-tile" style="padding:0.45rem 0.6rem; border-color:${c.ok ? '#10b981' : '#ef4444'};">
+        <div class="font-mono" style="font-weight:700; color:${c.ok ? '#10b981' : '#ef4444'};">${c.ok ? '✓' : '✕'} ${escapeHtml(c.label)}</div>
+        <div style="font-size:0.72rem; color:var(--color-text-muted);">${escapeHtml(c.detail)}</div>
+      </div>
+    `).join("");
+  }
+}
+
+async function startPauseAction(fixedMinutes = null) {
+  const mins = fixedMinutes !== null ? fixedMinutes : parseFloat(document.getElementById("pauseCustomMins")?.value || "10");
+  const reason = (document.getElementById("pauseReasonInput")?.value || "").trim();
+  const allowCheckin = Boolean(document.getElementById("pauseAllowCheckin")?.checked);
+  await sendAppAction("set_pause", { active: true, durationMinutes: mins, reason, allowCheckin });
+}
+
+async function changeDriverLiveAction(entryId, nickname, presetName) {
+  await sendAppAction("update_driver_live", { entryId, nickname, experiencePreset: presetName });
+}
+
+async function editDriverNickPrompt(entryId, curNick) {
+  const next = prompt("Neuer Fahrer-Nickname:", curNick || "");
+  if (next && next.trim() && next.trim() !== curNick) {
+    await changeDriverLiveAction(entryId, next.trim(), null);
+  }
+}
+
+async function syncHotkeysSetting() {
+  await sendAppAction("update_hud_settings", { operatorHotkeysEnabled: Boolean(document.getElementById("hotkeysToggle")?.checked) });
+}
+
+window.addEventListener("keydown", (evt) => {
+  const enabled = latestState?.settings?.operatorHotkeysEnabled !== false;
+  if (!enabled) return;
+  const tag = (evt.target && evt.target.tagName) || "";
+  if (["INPUT", "SELECT", "TEXTAREA"].includes(tag)) return;
+  if (evt.key === "F8") { evt.preventDefault(); sendAppAction("session_prepare_next"); }
+  else if (evt.key === "F9") { evt.preventDefault(); sendAppAction("session_confirm"); }
+  else if (evt.key === "F10") { evt.preventDefault(); startPauseAction(5); }
+  else if (evt.key === "F12") { evt.preventDefault(); handleEstopButton(); }
+});
 
 function connectAppWebSocket() {
   const proto = location.protocol === "https:" ? "wss" : "ws";

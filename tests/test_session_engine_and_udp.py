@@ -1807,3 +1807,95 @@ def test_tournamentAllModesBracketHotSeatGhostAndShareCard(tmp_path):
     finally:
         db.close()
 
+
+def test_operatorToolsPausePreflightStatsAndDigitalTwinReplay(tmp_path):
+    """Verifies variable Pause Timer, 10s Pre-Flight Check, Watchdog, Arrived Ping, Skip-Next, Live Edit, Stats & Twin 2.0."""
+    from controller.web.database import QueueDatabaseManager
+
+    db = QueueDatabaseManager(dbPath=str(tmp_path / "phase4.db"))
+    try:
+        ws = HexaDriveWebServer(dbManager=db, serialClient=SpySerialClient())
+
+        # 1. Variable Pause Timer (15 min -> adjust +5 -> check status & block check-in when disallowed -> end pause)
+        pRes = ws._dispatchAppAction(
+            "set_pause",
+            {"active": True, "durationMinutes": 15, "reason": "Mittagspause", "allowCheckin": False},
+        )
+        assert "Standpause aktiv" in pRes["message"]
+        pStat = db.getPauseStatus()
+        assert pStat["active"] is True
+        assert 850 <= pStat["remainingSec"] <= 905
+        ws._dispatchAppAction("adjust_pause", {"deltaMinutes": 5})
+        assert db.getPauseStatus()["remainingSec"] >= 1150
+
+        # Check-in blocked while allowCheckinDuringPause is False
+        try:
+            db.createCheckinEntry(nickname="BlockedVisitor", consentAccepted=True)
+            assert False, "Expected QueueError during disallowed pause"
+        except Exception as exc:
+            assert "Standpause aktiv" in str(exc)
+
+        ws._dispatchAppAction("set_pause", {"active": False, "durationMinutes": 0})
+        assert db.getPauseStatus()["active"] is False
+
+        # 2. Arrived at Stand ping + 1-click Skip & Load Next + Live Nick/Preset edit + Daily Stats
+        e1 = db.createCheckinEntry(nickname="AnnaOne", consentAccepted=True)
+        e2 = db.createCheckinEntry(nickname="BenTwo", consentAccepted=True)
+        db.callDriverById(e1["id"])
+        arrived = db.markTicketArrivedByToken(e1["token"])
+        assert arrived["arrivedAtStand"] is True
+
+        skipped = ws._dispatchAppAction("skip_and_next", {"entryId": e1["id"]})
+        assert "BenTwo" in skipped["message"]
+
+        edited = ws._dispatchAppAction(
+            "update_driver_live",
+            {"entryId": e2["id"], "nickname": "BenRenamed", "experiencePreset": "Intensiv / Racer"},
+        )
+        assert "BenRenamed" in edited["message"]
+
+        db.startDriverSession(e2["id"])
+        db.completeDriverSession(e2["id"], bestLapMs=73450, lapCount=3, validLaps=3, isValidLap=True)
+        stats = db.getExpandedDailyStats()
+        assert stats["completedDrivers"] == 1
+        assert stats["totalLaps"] == 3
+        assert stats["totalDistanceKm"] > 12.0
+
+        # 3. 10s Guided Pre-Flight Systemcheck + Watchdog
+        pf = ws._dispatchAppAction("run_preflight", {"executeManeuver": True})["preFlight"]
+        assert pf["status"] == "AWAITING_OPERATOR_CONFIRM"
+        assert len(pf["checks"]) == 6
+        ws._dispatchAppAction("confirm_preflight", {})
+        assert ws._preFlightState["status"] == "PASSED"
+        assert ws.getWatchdogSnapshot()["healthy"] is True
+
+        # 4. Digital Twin 2.0: Multi-Game Autopilot, CSV Replay (0.25x..2.0x), Ghost Angles & Step-Loss Diagnostics
+        twin = ws._ensureDigitalTwin()
+        resGp = twin.handleAction("set_game_profile", {"gameProfile": "EA Sports WRC"})
+        assert resGp["twin"]["gameProfile"] == "EA Sports WRC"
+
+        resRep = twin.handleAction(
+            "load_csv_replay",
+            {"csvText": "gLong,gLat,gVert,speedKmh\n-1.5,1.2,0.4,195\n1.0,-0.8,0.1,210\n"},
+        )
+        assert resRep["twin"]["replay"]["active"] is True
+        assert resRep["twin"]["replay"]["totalFrames"] == 2
+        resSpd = twin.handleAction("replay_control", {"speed": 2.0, "active": True})
+        assert resSpd["twin"]["replay"]["speed"] == 2.0
+        assert len(resSpd["twin"]["pipeline"]["stepperOutput"]["rawAnglesRad"]) == 6
+        assert "utilizationPct" in resSpd["twin"]["pipeline"]["stepperDiagnostics"]
+
+        twin.handleAction("save_custom_scenario", {"name": "HarshCurb"})
+        assert "HarshCurb" in twin.getSnapshot()["customScenarios"]
+        twin.stop()
+
+        # 5. Verify Skills & Docs + UI markers
+        assert "tvPauseBanner" in open("controller/web/templates/tv_fullscreen.html", encoding="utf-8").read()
+        assert "arrivedStandBtn" in open("controller/web/templates/ticket.html", encoding="utf-8").read()
+        assert "pauseCountdownLbl" in open("controller/web/templates/desktop_app.html", encoding="utf-8").read()
+        assert "twinOscilloscopeCanvas" in open("controller/web/static/dev_simulator.js", encoding="utf-8").read()
+        assert "IGameTelemetrySource" in open(".agent/skills/hexadrive-game-integration/SKILL.md", encoding="utf-8").read()
+        assert "90.000" in open("docs/09_Multi_Game_Turnier_und_Operator_Handbuch.md", encoding="utf-8").read()
+    finally:
+        db.close()
+

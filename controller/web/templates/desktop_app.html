@@ -126,6 +126,7 @@
         </div>
         <div id="headerEspState" class="status-pill font-mono">ESP32: WARTET</div>
         <div id="headerUdpBadge" class="status-pill font-mono">UDP: 0.0 Hz</div>
+        <div id="headerWatchdogPill" class="status-pill font-mono">WATCHDOG: OK</div>
         <label class="messe-switch-wrap" title="Messe Modus vs. Freizeit Direkt-6DoF">
           <span id="hdrMesseLbl" class="messe-switch-label">MESSE</span>
           <input type="checkbox" id="headerMesseToggle" class="premium-toggle" checked
@@ -751,8 +752,59 @@
               <div style="display:flex; flex-wrap:wrap; gap:0.7rem;">
                 <button type="button" class="btn-glass" onclick="sendAppAction('session_prepare_next')">Nächsten Fahrer laden</button>
                 <button type="button" class="btn-glass btn-accent" onclick="sendAppAction('session_confirm')">Phase bestätigen / Start</button>
+                <button type="button" class="btn-glass" onclick="sendAppAction('skip_and_next')">Später &amp; Nächsten laden</button>
                 <button type="button" class="btn-glass btn-danger" onclick="sendAppAction('session_abort')">Session abbrechen (ESC + Park)</button>
                 <button type="button" class="btn-glass" onclick="sendAppAction('test_restart_macro')">F1 Restart-Makro testen</button>
+              </div>
+            </div>
+
+            <div class="grid-2" style="margin-bottom:1.1rem;">
+              <div class="glass-card stagger">
+                <div class="card-header">
+                  <div>
+                    <h3 class="card-title">Variable Standpause &amp; Countdown</h3>
+                    <span class="card-subtitle">Frei wählbare Pause (1–120 Min) inkl. Live-Countdown auf TV &amp; Handy</span>
+                  </div>
+                  <span id="pauseCountdownLbl" class="header-sub-pill font-mono">KEINE PAUSE</span>
+                </div>
+                <div style="display:flex; gap:0.45rem; flex-wrap:wrap; margin-bottom:0.75rem;">
+                  <button type="button" class="btn-glass btn-sm" onclick="startPauseAction(5)">5 Min</button>
+                  <button type="button" class="btn-glass btn-sm" onclick="startPauseAction(10)">10 Min</button>
+                  <button type="button" class="btn-glass btn-sm" onclick="startPauseAction(15)">15 Min</button>
+                  <button type="button" class="btn-glass btn-sm" onclick="startPauseAction(30)">30 Min</button>
+                  <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('adjust_pause', { deltaMinutes: 5 })">+5 Min</button>
+                  <button type="button" class="btn-glass btn-ok btn-sm" onclick="sendAppAction('set_pause', { active: false, durationMinutes: 0 })">Beenden</button>
+                </div>
+                <div style="display:flex; gap:0.55rem; align-items:center; flex-wrap:wrap;">
+                  <input type="text" id="pauseReasonInput" class="glass-input" style="flex:1; min-width:160px;" value="Kurze Standpause — gleich geht es weiter!" placeholder="Pausen-Grund..." />
+                  <input type="number" id="pauseCustomMins" class="glass-input font-mono" style="width:5.2rem;" value="10" min="1" max="120" />
+                  <button type="button" class="btn-glass btn-accent btn-sm" onclick="startPauseAction()">Start</button>
+                </div>
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-top:0.75rem;">
+                  <label style="display:inline-flex; gap:0.45rem; align-items:center;">
+                    <input type="checkbox" id="pauseAllowCheckin" class="premium-toggle" checked />
+                    <span class="slider-label">QR Check-in während Pause erlauben</span>
+                  </label>
+                  <label style="display:inline-flex; gap:0.45rem; align-items:center;">
+                    <input type="checkbox" id="hotkeysToggle" class="premium-toggle" checked onchange="syncHotkeysSetting()" />
+                    <span class="slider-label font-mono">Hotkeys F8–F12</span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="glass-card stagger">
+                <div class="card-header">
+                  <div>
+                    <h3 class="card-title">10s Pre-Flight Systemcheck</h3>
+                    <span class="card-subtitle">Prüft ESP32, 6x Sensoren, UDP, MOZA + sanftes 4s Test-Manöver</span>
+                  </div>
+                  <span id="preFlightBadge" class="header-sub-pill font-mono">BEREIT</span>
+                </div>
+                <div style="display:flex; gap:0.55rem; flex-wrap:wrap; margin-bottom:0.75rem;">
+                  <button type="button" class="btn-glass btn-accent btn-sm" onclick="sendAppAction('run_preflight', { executeManeuver: true })">Systemcheck + Test-Manöver starten</button>
+                  <button type="button" id="preFlightConfirmBtn" class="btn-glass btn-ok btn-sm" onclick="sendAppAction('confirm_preflight')">Bewegung sauber — Freigeben ✓</button>
+                </div>
+                <div id="preFlightChecksGrid" style="display:grid; grid-template-columns:1fr 1fr; gap:0.45rem; font-size:0.78rem;"></div>
               </div>
             </div>
 
@@ -1040,6 +1092,14 @@
               <div class="stat-tile">
                 <div class="stat-label">Wartezeit Prognose</div>
                 <div id="dbStatAvgWait" class="stat-value font-mono">0 min</div>
+              </div>
+              <div class="stat-tile">
+                <div class="stat-label">Distanz Heute (km)</div>
+                <div id="dbStatDistKm" class="stat-value font-mono">0.0 km</div>
+              </div>
+              <div class="stat-tile">
+                <div class="stat-label">Durchsatz (Fahrer/h)</div>
+                <div id="dbStatThroughput" class="stat-value font-mono">0.0 /h</div>
               </div>
             </div>
 

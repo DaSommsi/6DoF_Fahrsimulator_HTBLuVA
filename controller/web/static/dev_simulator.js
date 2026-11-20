@@ -40,6 +40,9 @@
   let dragging3D = false;
   let dragLastX = 0;
   let dragLastY = 0;
+  let showGhostWireframe = true;
+  const oscHistory = [];
+  const OSC_MAX_LEN = 80;
 
   let interactiveDraft = {
     speedKmh: 180,
@@ -270,6 +273,20 @@
     const pitchRad = isRunning ? (Number(pose.pitchDeg || 0) * Math.PI) / 180 : 0;
     const yawRad = isRunning ? (Number(pose.yawDeg || 0) * Math.PI) / 180 : 0;
 
+    // A/B Ghost Wireframe: Unfiltered raw cueing pose in dashed cyan
+    if (showGhostWireframe && pipe.cueingFilter) {
+      const rawR = (Number(pipe.cueingFilter.rawRollDeg || 0) * Math.PI) / 180;
+      const rawP = (Number(pipe.cueingFilter.rawPitchDeg || 0) * Math.PI) / 180;
+      const ghostPts = PLATFORM_COORDS_CM.map((p) => {
+        const rg = rotatePoint(p, rawR, rawP, yawRad);
+        return projectPt([rg[0] + sway, rg[1] + surge, rg[2] + 68.0 + heave], camYawDeg, camPitchDeg, cx, cy, scale);
+      });
+      ctx.save();
+      ctx.setLineDash([5, 4]);
+      drawPoly(ctx, ghostPts, "rgba(56, 189, 248, 0.05)", "rgba(56, 189, 248, 0.72)", 1.6);
+      ctx.restore();
+    }
+
     const topPts3D = PLATFORM_COORDS_CM.map((p) => {
       const r = rotatePoint(p, rollRad, pitchRad, yawRad);
       return [r[0] + sway, r[1] + surge, r[2] + 68.0 + heave];
@@ -465,6 +482,7 @@
                   <span class="card-subtitle">Ziehen zum Drehen · Scroll zum Zoom · Gruene Punkte = Induktiv-Endanschlag (+85 deg)</span>
                 </div>
                 <div class="twin-cam-bar">
+                  <button type="button" id="twinGhostWireBtn" class="btn-glass btn-accent btn-sm" onclick="window.HexaDigitalTwin.toggleGhostWireframe()">A/B Ghost</button>
                   <button type="button" class="btn-glass btn-sm" onclick="window.HexaDigitalTwin.setCameraPreset('iso')">ISO</button>
                   <button type="button" class="btn-glass btn-sm" onclick="window.HexaDigitalTwin.setCameraPreset('front')">Front</button>
                   <button type="button" class="btn-glass btn-sm" onclick="window.HexaDigitalTwin.setCameraPreset('side')">Seite</button>
@@ -602,11 +620,26 @@
                   <button type="button" id="genModeInteractive" class="btn-glass btn-sm btn-accent"
                     onclick="window.HexaDigitalTwin.setGeneratorMode('INTERACTIVE', true)">Modus 1: Interaktiv / WASD</button>
                   <button type="button" id="genModeAutopilot" class="btn-glass btn-sm"
-                    onclick="window.HexaDigitalTwin.setGeneratorMode('AUTOPILOT', true)">Modus 2: Strecken-Autopilot</button>
+                    onclick="window.HexaDigitalTwin.setGeneratorMode('AUTOPILOT', true)">Modus 2: Multi-Game Autopilot</button>
                   <button type="button" id="genModeWaveform" class="btn-glass btn-sm"
                     onclick="window.HexaDigitalTwin.setGeneratorMode('WAVEFORM', true)">Modus 3: Signal-Generator</button>
+                  <button type="button" id="genModeReplay" class="btn-glass btn-sm"
+                    onclick="window.HexaDigitalTwin.sendTwinAction('load_csv_replay', {})">Modus 4: CSV-Replay</button>
                 </div>
-                <div style="display:flex; gap:0.5rem; align-items:center;">
+                <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+                  <select id="twinGameProfileSel" class="glass-select" style="width:auto;"
+                    onchange="window.HexaDigitalTwin.sendTwinAction('set_game_profile', { gameProfile: this.value })">
+                    <option value="F1 24">F1 24</option>
+                    <option value="Assetto Corsa Competizione">GT3 (ACC)</option>
+                    <option value="EA Sports WRC">Rallye (WRC)</option>
+                  </select>
+                  <select id="twinReplaySpeedSel" class="glass-select" style="width:auto;"
+                    onchange="window.HexaDigitalTwin.sendTwinAction('replay_control', { speed: parseFloat(this.value) })">
+                    <option value="0.25">0.25x</option>
+                    <option value="0.5">0.5x</option>
+                    <option value="1" selected>1.0x</option>
+                    <option value="2">2.0x</option>
+                  </select>
                   <button type="button" id="twinGenPauseBtn" class="btn-glass btn-sm"
                     onclick="window.HexaDigitalTwin.toggleGeneratorActive()">Generator: PAUSE</button>
                   <button type="button" id="twinUdpDropBtn" class="btn-glass btn-sm"
@@ -700,6 +733,16 @@
                 <h4>6x Stepper Ausgabe</h4>
                 <div id="pipeStage4" class="twin-pipe-body font-mono">--</div>
               </div>
+            </div>
+            <div class="glass-card" style="margin-top:0.85rem;">
+              <div class="card-header" style="margin-bottom:0.5rem;">
+                <div>
+                  <h4 class="card-title">Live 6-Kanal Oszilloskop (M1–M6 Ist-Winkel) &amp; Step-Loss Wächter</h4>
+                  <span class="card-subtitle font-mono">Überwachung gegen 90°/s Firmware-Limit (1000 µs)</span>
+                </div>
+                <span id="twinStepLossBadge" class="badge font-mono">Auslastung: 0%</span>
+              </div>
+              <canvas id="twinOscilloscopeCanvas" style="width:100%; height:130px; display:block; background:rgba(7,10,18,0.55); border-radius:8px;"></canvas>
             </div>
           </div>
 
@@ -847,10 +890,25 @@
     const st2 = pipe.cueingFilter || {};
     const st3 = pipe.stewartPose || {};
     const st4 = pipe.stepperOutput || {};
+    const diag = pipe.stepperDiagnostics || {};
     setText("pipeStage1", `gLong: ${Number(st1.gLong || 0).toFixed(2)}G\ngLat : ${Number(st1.gLat || 0).toFixed(2)}G\ngVert: ${Number(st1.gVert || 0).toFixed(2)}G\nyaw  : ${Number(st1.yawRate || 0).toFixed(2)}r/s`);
     setText("pipeStage2", `Gain : ${st2.masterIntensity ?? 1.0}x\nAlpha: ${st2.smoothingAlpha ?? 0.45}\nPitch: ${Number(st2.rawPitchDeg || 0).toFixed(1)}°\nRoll : ${Number(st2.rawRollDeg || 0).toFixed(1)}°`);
     setText("pipeStage3", `Surge: ${Number(st3.surgeCm || 0).toFixed(1)}cm\nSway : ${Number(st3.swayCm || 0).toFixed(1)}cm\nHeave: ${Number(st3.heaveCm || 0).toFixed(1)}cm\nR/P/Y: ${Number(st3.rollDeg || 0).toFixed(1)}/${Number(st3.pitchDeg || 0).toFixed(1)}/${Number(st3.yawDeg || 0).toFixed(1)}°`);
     setText("pipeStage4", `Intv : ${st4.runningIntervalUs || 3200} us\nCMD  : ${(st4.cmdAnglesRad || []).map((v) => Number(v).toFixed(2)).join(",")}\nFrame: ${st4.packetAscii || ""}`);
+
+    const lossBadge = el("twinStepLossBadge");
+    if (lossBadge) {
+      const util = Number(diag.utilizationPct || 0);
+      lossBadge.textContent = diag.stepLossWarning
+        ? `STEP-LOSS WARNUNG: ${util}% (${diag.curArmDegPerSec}/${diag.allowedDegPerSec} °/s)`
+        : `Motor-Last: ${util}% (${diag.allowedDegPerSec || 28.1} °/s Cap)`;
+      lossBadge.className = "badge font-mono " + (diag.stepLossWarning ? "badge-err" : "badge-ok");
+    }
+    if (Array.isArray(st4.cmdAnglesRad)) {
+      oscHistory.push(st4.cmdAnglesRad.map((v) => Number(v || 0)));
+      if (oscHistory.length > OSC_MAX_LEN) oscHistory.shift();
+      drawOscilloscope();
+    }
 
     // Scenarios & Serial Monitor
     setText("twinScenarioStatus", `Status: ${scen.status || "IDLE"}${scen.activeTitle ? " · " + scen.activeTitle : ""}`);
@@ -993,5 +1051,40 @@
         btn.classList.toggle("btn-accent", wasdEnabled);
       }
     },
+    toggleGhostWireframe() {
+      showGhostWireframe = !showGhostWireframe;
+      const btn = el("twinGhostWireBtn");
+      if (btn) btn.classList.toggle("btn-accent", showGhostWireframe);
+      if (latestTwin) drawPlatform3D(latestTwin);
+    },
   };
+
+  function drawOscilloscope() {
+    const canvas = el("twinOscilloscopeCanvas");
+    if (!canvas || !oscHistory.length) return;
+    const ctx = canvas.getContext("2d");
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(240, rect.width || 480);
+    const h = 130;
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    ctx.clearRect(0, 0, w, h);
+    const colors = ["#ef4444", "#38bdf8", "#10b981", "#f59e0b", "#a855f7", "#e2e8f0"];
+    for (let ch = 0; ch < 6; ch++) {
+      ctx.beginPath();
+      ctx.strokeStyle = colors[ch];
+      ctx.lineWidth = 1.6;
+      oscHistory.forEach((sample, idx) => {
+        const x = (idx / Math.max(1, OSC_MAX_LEN - 1)) * w;
+        const val = Number(sample[ch] ?? 0.1);
+        const norm = (val - (-0.9)) / 2.4;
+        const y = h - 10 - Math.max(0, Math.min(1, norm)) * (h - 20);
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+  }
 })();

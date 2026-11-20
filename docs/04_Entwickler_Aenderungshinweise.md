@@ -25,6 +25,8 @@ HEXADRIVE ist konsequent über Interfaces und entkoppelte Services strukturiert:
 Beliebige Spiele (*Assetto Corsa*, *iRacing*, *BeamNG.drive*, *rFactor 2*) können integriert werden, ohne Kinematik, Overlay oder ESP32 zu verändern.
 
 ### Schritt 1: Telemetrie-Klasse implementieren
+> **Vollständiger Agent- & Entwickler-Skill:** Siehe [../.agent/skills/hexadrive-game-integration/SKILL.md](../.agent/skills/hexadrive-game-integration/SKILL.md) inkl. Koordinatensystem-Tabelle (`ACC`, `WRC`, `Forza`, `F1`), `TrackMapBuilder`-Anbindung und Unit-Test-Checkliste.
+
 Erstelle eine neue Datei unter `controller/games/` (z. B. `assetto_telemetry.py`) und erbe von `IGameTelemetrySource`:
 
 ```python

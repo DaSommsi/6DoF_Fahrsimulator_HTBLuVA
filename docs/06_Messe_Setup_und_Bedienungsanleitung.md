@@ -111,6 +111,8 @@ Im Web Control Center (**Tab 2: Admin-Leitstand** & **Tab 3: Settings**) sorgt d
 3. Optional zusätzlich im Tab **SimTools Studio → Hardware & Ports** **Mock-F1 60Hz Test** starten oder direkt **F1 24** auf Port `4123` senden lassen — siehe [07 — 1:1 Digital Twin Handbuch](07_Digital_Twin_und_Dev_Simulator_Handbuch.md).
 
 ### Nach der Messe (DSGVO & Herunterfahren)
-1. Im Tab **„3. Settings, Strecken & DSGVO“** optional **„CSV-Export herunterladen“** sichern.
+1. Im Tab **„3. Settings, Strecken & DSGVO“** optional **„CSV-Export herunterladen“** sichern (inkl. Tagesstatistik: Gesamtdistanz `km`, Runden, Durchsatz `Fahrer/h`).
 2. Auf **„Kontaktdaten anonymisieren (DSGVO)“** klicken (löscht freiwillige E-Mails & Telefonnummern unwiderruflich; Nicknames und Bestzeiten bleiben erhalten).
 3. Mit **„Tages-Warteschlange zurücksetzen“** offene Tickets bereinigen, oben rechts im Control Hub **`STOP / EINSTIEG`** drücken und nach Stillstand das Programm schließen.
+
+> **Tipp vor Event-Beginn:** Starte einmalig unter **Messe & HUD → 10s Pre-Flight Systemcheck** das sanfte 4s Test-Manöver, prüfe Watchdog & Sensoren und gib das System per **„Bewegung sauber — Freigeben ✓“** frei. Alle neuen Turnier- & Operator-Tools sind in [09 — Multi-Game, Turnier & Operator-Handbuch](09_Multi_Game_Turnier_und_Operator_Handbuch.md) beschrieben.
