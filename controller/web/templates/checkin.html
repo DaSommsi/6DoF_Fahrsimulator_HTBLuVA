@@ -86,6 +86,12 @@
           </p>
         </div>
 
+        <div id="trnExtraFields" class="hidden" style="margin-bottom: 12px; padding: 10px; background: var(--bg-muted); border: 1px solid var(--accent-primary); border-radius: var(--radius);">
+          <div style="font-size: 13px; font-weight: 700; margin-bottom: 6px;" id="trnCheckinInfo">Turnier-Anmeldung</div>
+          <label class="form-label" for="trnTeamInput">Klasse / Team (für Cup-Wertung)</label>
+          <input id="trnTeamInput" class="input" type="text" placeholder="z.B. 4AHET oder Team RedBull" />
+        </div>
+
         <label class="checkbox-row" style="margin-top: 4px;">
           <input type="checkbox" id="cbConsentAll" required />
           <span>
@@ -252,8 +258,11 @@
     }
     applyWebThemeClass("{{ webTheme }}");
 
+    let currentBoothMode = "MESSE";
+
     function applyPublicState(state) {
       const s = state.settings;
+      currentBoothMode = s.operatingMode || "MESSE";
       applyWebThemeClass(s.webTheme);
       document.getElementById("trackBadge").textContent = s.activeTrack;
       document.getElementById("waitingCountVal").textContent = `${state.queueCount} / ${s.maxQueueSize}`;
@@ -264,6 +273,24 @@
       const closedCard  = document.getElementById("closedStateCard");
       const closedBox   = document.getElementById("closedReasonBox");
       const formCard    = document.getElementById("checkinFormCard");
+      const trnExtra    = document.getElementById("trnExtraFields");
+
+      if (s.operatingMode === "TURNIER") {
+        statusBadge.textContent = "TURNIER-ANMELDUNG";
+        statusBadge.className = "badge badge-accent";
+        const trn = state.tournament || {};
+        document.getElementById("waitEstimateVal").textContent = trn.active ? `${(trn.participants || []).length} Starter` : "Turnier";
+        document.getElementById("submitBtn").textContent = "Zum Turnier anmelden";
+        if (trnExtra) {
+          trnExtra.classList.toggle("hidden", !(trn.requireTeam || trn.requireClass || trn.format === "TEAM_CUP"));
+          document.getElementById("trnCheckinInfo").textContent = `${trn.name || "Turnier"} · ${trn.formatLabel || ""}`;
+        }
+        closedCard.classList.add("hidden");
+        formCard.classList.remove("hidden");
+        return;
+      }
+      if (trnExtra) trnExtra.classList.add("hidden");
+      document.getElementById("submitBtn").textContent = "Jetzt in Warteschlange einreihen";
 
       if (s.operatingMode !== "MESSE") {
         statusBadge.textContent = `MODUS: ${s.operatingMode}`;
@@ -321,16 +348,24 @@
       errBox.classList.add("hidden");
       submitBtn.disabled = true;
 
-      const payload = {
-        nickname: document.getElementById("nicknameInput").value.trim(),
-        experiencePreset: "Standard",
-        phone: document.getElementById("phoneInput").value.trim(),
-        email: document.getElementById("emailInput").value.trim(),
-        consentAccepted: document.getElementById("cbConsentAll").checked,
-      };
+      const payload = currentBoothMode === "TURNIER"
+        ? {
+            nickname: document.getElementById("nicknameInput").value.trim(),
+            teamName: (document.getElementById("trnTeamInput")?.value || "").trim(),
+            schoolClass: (document.getElementById("trnTeamInput")?.value || "").trim(),
+            consentAccepted: document.getElementById("cbConsentAll").checked,
+          }
+        : {
+            nickname: document.getElementById("nicknameInput").value.trim(),
+            experiencePreset: "Standard",
+            phone: document.getElementById("phoneInput").value.trim(),
+            email: document.getElementById("emailInput").value.trim(),
+            consentAccepted: document.getElementById("cbConsentAll").checked,
+          };
 
       try {
-        const res = await fetch("/api/checkin", {
+        const endpoint = currentBoothMode === "TURNIER" ? "/api/tournament/register" : "/api/checkin";
+        const res = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),

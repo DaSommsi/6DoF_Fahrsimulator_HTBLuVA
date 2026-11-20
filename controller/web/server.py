@@ -45,10 +45,14 @@ from controller.web.models import (
     SYSTEM_NAME,
     SYSTEM_SUBTITLE,
     SettingsUpdateRequest,
+    TournamentCreateRequest,
+    TournamentRegisterRequest,
+    TournamentResultSubmitRequest,
     VipInsertRequest,
 )
 from controller.web.qr_generator import detectNgrokPublicUrl, generateQrPngBytes
 from controller.web.share_card import ShareCardGenerator
+from controller.web.tournament_engine import TournamentEngine
 from controller.web.ws_hub import WebSocketHub
 from controller.wheelbase import WheelbaseManager
 
@@ -94,6 +98,7 @@ class HexaDriveWebServer:
         self._publicCache: Optional[Dict[str, Any]] = None
         self._publicCacheTs: float = 0.0
         self.trackMapBuilder = TrackMapBuilder(dbManager=self.db)
+        self.tournamentEngine = TournamentEngine(dbManager=self.db, trackMapBuilder=self.trackMapBuilder)
         if self.sessionEngine is not None:
             self.sessionEngine.trackMapBuilder = self.trackMapBuilder
 
@@ -173,8 +178,13 @@ class HexaDriveWebServer:
             "motion": self.getMotionSnapshot(),
             "twin": twin.getSnapshot(),
             "trackMap": self.getTrackMapSnapshot(),
+            "tournament": self.tournamentEngine.getPublicTournamentState(),
             "settings": settings,
-            "public": {**self.db.getPublicState(hardwareStatus=hwSnap), "trackMap": self.getTrackMapSnapshot()},
+            "public": {
+                **self.db.getPublicState(hardwareStatus=hwSnap),
+                "trackMap": self.getTrackMapSnapshot(),
+                "tournament": self.tournamentEngine.getPublicTournamentState(),
+            },
             "adminQueue": adminFull,
             "recentHistory": adminFull.get("adminQueue", {}).get("recentHistory", []),
             "hardware": hwSnap,
@@ -225,11 +235,16 @@ class HexaDriveWebServer:
         engine = self.sessionEngine
         driverName = "Bereit"
         deltaMs = 0
-        if engine is not None and engine.driverEntry is not None:
+        oppGhost = self.tournamentEngine.getActiveOpponentGhost()
+        activeHeat = self.tournamentEngine._activeHeat
+        if activeHeat and activeHeat.get("participant"):
+            driverName = str(activeHeat["participant"].get("nickname", "Fahrer"))
+        elif engine is not None and engine.driverEntry is not None:
             driverName = str(engine.driverEntry.get("nickname", "Fahrer"))
         if mod is not None and snap is not None and snap.isConnected and hasattr(mod, "computeLiveDeltaMs"):
             refMs = (
-                (engine.bestValidLapMs if engine else None)
+                (oppGhost.get("lapTimeMs") if oppGhost else None)
+                or (engine.bestValidLapMs if engine else None)
                 or (snap.bestSessionLapMs if snap.bestSessionLapMs > 0 else None)
             )
             deltaMs = int(mod.computeLiveDeltaMs(refMs))
@@ -238,6 +253,7 @@ class HexaDriveWebServer:
             activeTrack=activeTrack,
             driverNickname=driverName,
             deltaMs=deltaMs,
+            externalGhost=oppGhost,
         )
 
     def _ensureSessionEngine(self) -> AutomatedSessionEngine:
@@ -430,6 +446,7 @@ class HexaDriveWebServer:
         else:
             self._publicCache["hardware"] = hwSnap
         self._publicCache["trackMap"] = self.getTrackMapSnapshot()
+        self._publicCache["tournament"] = self.tournamentEngine.getPublicTournamentState()
         return self._publicCache
 
     async def _broadcastChange(self) -> None:
@@ -439,6 +456,8 @@ class HexaDriveWebServer:
             self.db,
             self.getHardwareSnapshot(),
             trackMapSnapshot=self.getTrackMapSnapshot(),
+            tournamentSnapshot=self.tournamentEngine.getPublicTournamentState(),
+            tournamentEngine=self.tournamentEngine,
         )
         if self.wsHub.hasAppClients:
             await self.wsHub.broadcastAppFrame({"type": "app_state", "data": self.getDesktopAppState()})
@@ -469,6 +488,8 @@ class HexaDriveWebServer:
             self.db,
             self.getHardwareSnapshot(),
             trackMapSnapshot=self.getTrackMapSnapshot(),
+            tournamentSnapshot=self.tournamentEngine.getPublicTournamentState(),
+            tournamentEngine=self.tournamentEngine,
         )
         if self.wsHub.hasAppClients:
             self.wsHub.scheduleAppBroadcast({"type": "app_state", "data": self.getDesktopAppState()})
@@ -834,6 +855,58 @@ class HexaDriveWebServer:
             self.trackMapBuilder.resetTrackLayout(trackName)
             return {"message": f"Streckenkarte für '{trackName}' zurückgesetzt — lernt mit nächster Fahrt neu."}
 
+        if action == "tournament_create":
+            res = self.tournamentEngine.createTournament(
+                name=str(payload.get("name", "HEXADRIVE Cup")),
+                format=str(payload.get("format", "QUALI_KO")),
+                trackName=payload.get("trackName"),
+                lockedPreset=str(payload.get("lockedPreset", "Standard")),
+                lapsPerRun=int(payload.get("lapsPerRun", 2)),
+                bracketSize=int(payload.get("bracketSize", 8)),
+                trackLimitRule=str(payload.get("trackLimitRule", "PENALTY_2S")),
+                requireTeam=bool(payload.get("requireTeam", False)),
+                requireClass=bool(payload.get("requireClass", False)),
+                activateMode=bool(payload.get("activateMode", True)),
+            )
+            return {"message": f"Turnier '{res['name']}' erstellt & TURNIER-Modus aktiv!"}
+
+        if action == "tournament_register":
+            part = self.tournamentEngine.registerParticipant(
+                nickname=str(payload.get("nickname", "")),
+                teamName=str(payload.get("teamName", "")),
+                schoolClass=str(payload.get("schoolClass", "")),
+            )
+            return {"message": f"Turnier-Startplatz #{part['ticketNumber']} für {part['nickname']} angelegt"}
+
+        if action == "tournament_generate_bracket":
+            self.tournamentEngine.generateBracketOrAdvance(shuffleDirect=bool(payload.get("shuffle", False)))
+            return {"message": "Turnierbaum / Runden-Paarungen generiert!"}
+
+        if action == "tournament_start_next":
+            res = self.tournamentEngine.startNextTournamentStep()
+            heat = res.get("heat")
+            if heat:
+                self._syncPresetWithHardware(heat.get("lockedPreset", "Standard"))
+                if self.serialClient and self.serialClient.isConnected:
+                    self.serialClient.sendRemoteStart()
+                return {"message": f"Lauf gestartet: {heat['participant']['nickname']} ({heat.get('roundLabel', 'Quali')})"}
+            return {"message": "Turnier abgeschlossen — Podium steht fest!"}
+
+        if action == "tournament_submit_result":
+            self.tournamentEngine.submitActiveRunResult(
+                lapTimeMs=payload.get("lapTimeMs"),
+                lapTimeStr=payload.get("lapTimeStr"),
+                isValid=bool(payload.get("isValid", True)),
+                participantId=payload.get("participantId"),
+                matchId=payload.get("matchId"),
+            )
+            self._maybeAutoStopHardware()
+            return {"message": "Turnier-Ergebnis verbucht!"}
+
+        if action == "tournament_rerun_match":
+            self.tournamentEngine.rerunMatch(int(payload.get("matchId", 0)))
+            return {"message": "Match zurückgesetzt — Re-Run bereit!"}
+
         raise QueueError(f"Unbekannte App-Aktion: {action}", 400)
 
     def triggerCallNext(self) -> Dict[str, Any]:
@@ -992,7 +1065,103 @@ class HexaDriveWebServer:
         async def apiPublicState():
             data = self.db.getPublicState(hardwareStatus=self.getHardwareSnapshot())
             data["trackMap"] = self.getTrackMapSnapshot()
+            data["tournament"] = self.tournamentEngine.getPublicTournamentState()
             return data
+
+        @app.get("/api/tournament/state")
+        async def apiTournamentState():
+            return self.tournamentEngine.getPublicTournamentState()
+
+        @app.post("/api/tournament/register")
+        async def apiTournamentRegister(body: TournamentRegisterRequest):
+            if not body.consentAccepted:
+                raise QueueError("Bitte Nutzungsbedingungen bestätigen.", 400)
+            payload = self.tournamentEngine.registerParticipant(
+                nickname=body.nickname,
+                teamName=body.teamName,
+                schoolClass=body.schoolClass,
+            )
+            await self._broadcastChange()
+            return payload
+
+        @app.post("/api/admin/tournament/create")
+        async def apiAdminTournamentCreate(
+            body: TournamentCreateRequest,
+            authorization: Optional[str] = Header(default=None),
+            admin_token: Optional[str] = Query(default=None),
+            hexadrive_admin: Optional[str] = Cookie(default=None),
+        ):
+            requireAdmin(authorization, admin_token, hexadrive_admin)
+            res = self.tournamentEngine.createTournament(
+                name=body.name,
+                format=body.format,
+                trackName=body.trackName,
+                lockedPreset=body.lockedPreset,
+                lapsPerRun=body.lapsPerRun,
+                bracketSize=body.bracketSize,
+                trackLimitRule=body.trackLimitRule,
+                requireTeam=body.requireTeam,
+                requireClass=body.requireClass,
+                activateMode=body.activateMode,
+            )
+            await self._broadcastChange()
+            return res
+
+        @app.post("/api/admin/tournament/generate-bracket")
+        async def apiAdminTournamentGenerate(
+            authorization: Optional[str] = Header(default=None),
+            admin_token: Optional[str] = Query(default=None),
+            hexadrive_admin: Optional[str] = Cookie(default=None),
+        ):
+            requireAdmin(authorization, admin_token, hexadrive_admin)
+            res = self.tournamentEngine.generateBracketOrAdvance()
+            await self._broadcastChange()
+            return res
+
+        @app.post("/api/admin/tournament/start-next")
+        async def apiAdminTournamentStartNext(
+            authorization: Optional[str] = Header(default=None),
+            admin_token: Optional[str] = Query(default=None),
+            hexadrive_admin: Optional[str] = Cookie(default=None),
+        ):
+            requireAdmin(authorization, admin_token, hexadrive_admin)
+            res = self.tournamentEngine.startNextTournamentStep()
+            heat = res.get("heat")
+            if heat:
+                self._syncPresetWithHardware(heat.get("lockedPreset", "Standard"))
+            await self._broadcastChange()
+            return res
+
+        @app.post("/api/admin/tournament/submit-result")
+        async def apiAdminTournamentSubmitResult(
+            body: TournamentResultSubmitRequest,
+            authorization: Optional[str] = Header(default=None),
+            admin_token: Optional[str] = Query(default=None),
+            hexadrive_admin: Optional[str] = Cookie(default=None),
+        ):
+            requireAdmin(authorization, admin_token, hexadrive_admin)
+            res = self.tournamentEngine.submitActiveRunResult(
+                lapTimeMs=body.lapTimeMs,
+                lapTimeStr=body.lapTimeStr,
+                isValid=body.isValid,
+                participantId=body.participantId,
+                matchId=body.matchId,
+            )
+            self._maybeAutoStopHardware()
+            await self._broadcastChange()
+            return res
+
+        @app.post("/api/admin/tournament/rerun/{matchId}")
+        async def apiAdminTournamentRerun(
+            matchId: int,
+            authorization: Optional[str] = Header(default=None),
+            admin_token: Optional[str] = Query(default=None),
+            hexadrive_admin: Optional[str] = Cookie(default=None),
+        ):
+            requireAdmin(authorization, admin_token, hexadrive_admin)
+            res = self.tournamentEngine.rerunMatch(matchId)
+            await self._broadcastChange()
+            return res
 
         @app.post("/api/checkin")
         async def apiCheckin(body: CheckinRequest, request: Request):
@@ -1017,7 +1186,8 @@ class HexaDriveWebServer:
 
         @app.get("/api/ticket/{token}")
         async def apiGetTicket(token: str):
-            return self.db.getTicketStatusPayload(token)
+            tData = self.tournamentEngine.getParticipantTicketPayload(token)
+            return tData if tData is not None else self.db.getTicketStatusPayload(token)
 
         @app.post("/api/ticket/{token}/snooze")
         async def apiSnoozeTicket(token: str):
@@ -1045,7 +1215,7 @@ class HexaDriveWebServer:
 
         @app.get("/api/ticket/{token}/share-card.png")
         async def apiShareCardPng(token: str, download: int = 0):
-            payload   = self.db.getTicketStatusPayload(token)
+            payload   = self.tournamentEngine.getParticipantTicketPayload(token) or self.db.getTicketStatusPayload(token)
             settings  = self.db.getAllSettings()
             pngBytes  = ShareCardGenerator.renderShareCardPng(
                 payload,
@@ -1777,13 +1947,14 @@ class HexaDriveWebServer:
                     })
                 elif role == "ticket" and token:
                     try:
-                        tData = self.db.getTicketStatusPayload(token)
+                        tData = self.tournamentEngine.getParticipantTicketPayload(token) or self.db.getTicketStatusPayload(token)
                         await websocket.send_json({"type": "ticket", "data": tData})
                     except QueueError:
                         await websocket.send_json({"type": "error", "detail": "Ticket nicht gefunden."})
                 else:
                     pubData = self.db.getPublicState(hardwareStatus=self.getHardwareSnapshot())
                     pubData["trackMap"] = self.getTrackMapSnapshot()
+                    pubData["tournament"] = self.tournamentEngine.getPublicTournamentState()
                     await websocket.send_json({
                         "type": "state",
                         "data": pubData,

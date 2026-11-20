@@ -6,6 +6,7 @@
   <title>{{ systemName }} · Control Center</title>
   <link rel="stylesheet" href="/static/styles.css" />
   <script src="/static/track_map_renderer.js"></script>
+  <script src="/static/tournament_ui.js"></script>
 </head>
 <body class="{{ webTheme }}">
   <header class="topbar">
@@ -287,6 +288,20 @@
             </div>
           </div>
 
+          <!-- Standalone Tournament Quick Control (shown/active in TURNIER mode) -->
+          <div id="ccTournamentCard" class="card hidden" style="border-color: #fbbf24; border-width: 2px;">
+            <div class="card-title">
+              <span>Turnier-Leitstand (<span id="ccTrnName">--</span>)</span>
+              <div style="display:flex; gap:8px; align-items:center;">
+                <span id="ccTrnStatusBadge" class="badge badge-accent mono">--</span>
+                <button type="button" id="ccTrnNextBtn" class="btn btn-ok btn-sm" onclick="adminPost('/api/admin/tournament/start-next', null, this)">
+                  Nächsten Lauf starten
+                </button>
+              </div>
+            </div>
+            <div id="ccTrnBracketHost"></div>
+          </div>
+
           <!-- Admin Full Queue Table (with search filter, PII contact tools & move controls) -->
           <div class="card">
             <div class="queue-toolbar">
@@ -480,6 +495,7 @@
                 <label class="form-label">Betriebsmodus</label>
                 <select id="setMode" class="select">
                   <option value="MESSE">MESSE (Regulärer Besucher-Check-in &amp; Queue aktiv)</option>
+                  <option value="TURNIER">TURNIER (Standalone Turnierbaum &amp; 1v1 Ghost Duel)</option>
                   <option value="FREE_PLAY">FREE_PLAY (VIP / Vorführung / Demo — Check-in zu)</option>
                   <option value="WARTUNG">WARTUNG (Pause / Wartung / Kalibrierung)</option>
                 </select>
@@ -1134,6 +1150,19 @@
         }).join("");
       }
       filterAdminQueueRows();
+
+      const trnCard = document.getElementById("ccTournamentCard");
+      const trn = state.tournament;
+      if (trnCard && state.settings) {
+        const showTrn = state.settings.operatingMode === "TURNIER" || (trn && trn.active && trn.status !== "FINISHED");
+        trnCard.classList.toggle("hidden", !showTrn);
+        if (trn && trn.active) {
+          document.getElementById("ccTrnName").textContent = trn.name || "Turnier";
+          document.getElementById("ccTrnStatusBadge").textContent = `${trn.formatLabel} · ${trn.status}`;
+          document.getElementById("ccTrnNextBtn").textContent = trn.ctaLabel || "Nächsten Lauf starten";
+          if (window.HexaTournamentUI) window.HexaTournamentUI.renderBracketSvg(document.getElementById("ccTrnBracketHost"), trn);
+        }
+      }
 
       const histBody = document.getElementById("adminHistoryBody");
       const hist     = aq.recentHistory || [];

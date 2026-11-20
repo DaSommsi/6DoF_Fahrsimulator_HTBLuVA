@@ -65,6 +65,18 @@
           <span class="glass-tooltip">Datenbank · Queue · Rekorde</span>
         </button>
 
+        <button type="button" class="nav-item" data-tab="tabTournament" aria-label="Turnier &amp; K.O. Events">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6 4h12v4a6 6 0 0 1-12 0V4z"></path>
+            <path d="M6 6H3v2a3 3 0 0 0 3 3"></path>
+            <path d="M18 6h3v2a3 3 0 0 1-3 3"></path>
+            <line x1="12" y1="14" x2="12" y2="20"></line>
+            <line x1="8" y1="20" x2="16" y2="20"></line>
+          </svg>
+          <span class="nav-inline-label">Turnier</span>
+          <span class="glass-tooltip">Turnier · K.O.-Baum · 1v1 Ghost</span>
+        </button>
+
         <button type="button" class="nav-item" data-tab="tabDevSim" aria-label="1:1 Digital Twin &amp; Simulator">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 2l8.5 5v10L12 22l-8.5-5V7L12 2z"></path>
@@ -887,6 +899,7 @@
                     <span class="slider-label">Betriebsmodus</span>
                     <select id="operatingModeSelect" class="glass-select" onchange="syncBoothDisplaySettings()">
                       <option value="MESSE">MESSE (Queue &amp; Overlay)</option>
+                      <option value="TURNIER">TURNIER (Standalone K.O. / Cup)</option>
                       <option value="FREE_PLAY">FREE_PLAY (Freizeit 6DoF)</option>
                       <option value="WARTUNG">WARTUNG (Gesperrt)</option>
                     </select>
@@ -1072,6 +1085,120 @@
                 </table>
               </div>
             </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             TAB 4B: STANDALONE TURNIER & EVENTS (DAU 3-Klick + SVG Bracket)
+             ================================================================ -->
+        <section id="tabTournament" class="view-panel">
+          <div class="domain-header stagger">
+            <div>
+              <div class="domain-kicker">Standalone Wettbewerb · 6 Turnier-Modi</div>
+              <h2 class="domain-title">Turnier &amp; Events</h2>
+              <p class="domain-subtitle">Unabhängig vom Messe-Betrieb · 1-Klick Laufsteuerung, 1v1 Hot-Seat Ghost Duel &amp; Live SVG-Turnierbaum</p>
+            </div>
+            <div style="display:flex; gap:0.65rem; align-items:center;">
+              <span id="trnStatusBadge" class="header-sub-pill font-mono">KEIN TURNIER</span>
+              <button type="button" id="trnNextCtaBtn" class="btn-glass btn-ok" style="font-weight:700; padding:0.7rem 1.25rem;"
+                onclick="sendAppAction('tournament_start_next')">Nächsten Lauf starten</button>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="glass-card stagger">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">1. Turnier-Assistent (3-Klick Setup)</h3>
+                  <span class="card-subtitle">Erstellt ein eigenständiges Turnier &amp; sperrt optional Preset/Regeln</span>
+                </div>
+              </div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.75rem;">
+                <label style="display:flex; flex-direction:column; gap:0.3rem;">
+                  <span class="stat-label">Turnier-Name</span>
+                  <input type="text" id="trnNameInput" class="glass-input" value="HTBLuVA Tag der offenen Tür Cup" />
+                </label>
+                <label style="display:flex; flex-direction:column; gap:0.3rem;">
+                  <span class="stat-label">Turnier-Format</span>
+                  <select id="trnFormatSelect" class="glass-select">
+                    <option value="QUALI_KO">Qualifying + K.O.-Baum</option>
+                    <option value="DIRECT_KO">Direktes 1v1 K.O.</option>
+                    <option value="TIME_ATTACK">Time-Attack Shootout</option>
+                    <option value="TEAM_CUP">Schulklassen / Team-Cup</option>
+                    <option value="ELIMINATOR">Eliminator (Ausscheidung)</option>
+                    <option value="KING_OF_THE_HILL">King of the Hill</option>
+                  </select>
+                </label>
+                <label style="display:flex; flex-direction:column; gap:0.3rem;">
+                  <span class="stat-label">Bracket-Größe / Runden</span>
+                  <select id="trnSizeSelect" class="glass-select">
+                    <option value="4">Top 4 (Halbfinale + Finale)</option>
+                    <option value="8" selected>Top 8 (Viertelfinale)</option>
+                    <option value="16">Top 16 (Achtelfinale)</option>
+                  </select>
+                </label>
+                <label style="display:flex; flex-direction:column; gap:0.3rem;">
+                  <span class="stat-label">Fester Schwierigkeitsgrad (Locked Preset)</span>
+                  <select id="trnPresetSelect" class="glass-select">
+                    <option value="Sanft / Besucher">Sanft / Besucher</option>
+                    <option value="Standard" selected>Standard</option>
+                    <option value="Intensiv / Racer">Intensiv / Racer</option>
+                    <option value="Ferner Modus">Ferner Modus</option>
+                  </select>
+                </label>
+                <label style="display:flex; flex-direction:column; gap:0.3rem;">
+                  <span class="stat-label">Track-Limit Regel</span>
+                  <select id="trnRuleSelect" class="glass-select">
+                    <option value="PENALTY_2S">+2.0s Zeitstrafe (Empfohlen)</option>
+                    <option value="DISQUALIFY">Runde ungültig (DQ)</option>
+                  </select>
+                </label>
+                <label style="display:flex; flex-direction:column; gap:0.3rem;">
+                  <span class="stat-label">Runden pro Lauf</span>
+                  <input type="number" id="trnLapsInput" class="glass-input font-mono" value="2" min="1" max="15" />
+                </label>
+              </div>
+              <div style="display:flex; gap:1rem; flex-wrap:wrap; margin-top:0.85rem; align-items:center;">
+                <label style="display:inline-flex; gap:0.45rem; align-items:center;">
+                  <input type="checkbox" id="trnReqTeamToggle" class="premium-toggle" />
+                  <span class="slider-label">Team / Klasse abfragen</span>
+                </label>
+                <button type="button" class="btn-glass btn-accent" style="margin-left:auto;" onclick="createTournamentAction()">Turnier starten</button>
+              </div>
+            </div>
+
+            <div class="glass-card stagger">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">2. Teilnehmer &amp; Match-Leitstand</h3>
+                  <span id="trnActiveHeatHint" class="card-subtitle font-mono">Bereit für Teilnehmer oder nächsten Lauf</span>
+                </div>
+              </div>
+              <div style="display:grid; grid-template-columns:1fr 1fr auto; gap:0.55rem; margin-bottom:0.85rem;">
+                <input type="text" id="trnAddNick" class="glass-input" placeholder="Fahrer-Nickname..." />
+                <input type="text" id="trnAddTeam" class="glass-input" placeholder="Klasse / Team (opt.)" />
+                <button type="button" class="btn-glass btn-sm" onclick="registerTournamentPlayerAction()">+ Anmelden</button>
+              </div>
+              <div style="display:flex; gap:0.55rem; flex-wrap:wrap; margin-bottom:0.85rem;">
+                <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('tournament_generate_bracket')">Bracket / Paarungen erstellen</button>
+                <button type="button" id="trnRerunBtn" class="btn-glass btn-sm" onclick="rerunActiveMatchAction()">Match wiederholen (Re-Run)</button>
+              </div>
+              <div style="display:flex; gap:0.55rem; align-items:center;">
+                <input type="text" id="trnResultLapInput" class="glass-input font-mono" style="flex:1;" placeholder="Rundenzeit z.B. 1:14.820" />
+                <button type="button" class="btn-glass btn-ok btn-sm" onclick="submitTournamentResultAction(true)">Valid verbuchen</button>
+                <button type="button" class="btn-glass btn-danger btn-sm" onclick="submitTournamentResultAction(false)">+Strafe / DQ</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="glass-card stagger" style="margin-top:1.1rem;">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">Live SVG Turnierbaum &amp; Standings</h3>
+                <span id="trnSummaryMeta" class="card-subtitle font-mono">--</span>
+              </div>
+            </div>
+            <div id="trnBracketSvgHost"></div>
           </div>
         </section>
 
@@ -1324,6 +1451,7 @@
 
   <script id="initialAppState" type="application/json">{{ initialAppStateJson | safe }}</script>
   <script src="/static/track_map_renderer.js"></script>
+  <script src="/static/tournament_ui.js"></script>
   <script src="/static/dev_simulator.js"></script>
   <script src="/static/desktop_app.js"></script>
 </body>

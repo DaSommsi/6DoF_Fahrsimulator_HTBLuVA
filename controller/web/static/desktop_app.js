@@ -16,6 +16,7 @@ const TAB_TITLES = {
   tabSimtools: "SimTools 6DoF Studio",
   tabMesse: "Messe & Stand-Betrieb",
   tabDatabase: "SQLite Datenbank & Queue",
+  tabTournament: "Turnier & K.O.-Events",
   tabDevSim: "1:1 Digital Twin & Dev Simulator",
   tabSettings: "App & GUI Settings",
 };
@@ -725,11 +726,12 @@ function applyFullState(state) {
   const onlineLink = document.getElementById("linkOnlineAdmin");
   if (onlineLink && state.localUrls?.admin) onlineLink.href = state.localUrls.admin;
 
-  // Queue, Leaderboard & History Tables (Database Tab)
+  // Queue, Leaderboard, History & Tournament Panels
   renderQueueTable(pub, studio);
   renderLeaderboardTable(pub);
   renderDatabaseKpis(pub, recentHistory);
   renderRecentHistoryTable(recentHistory);
+  renderTournamentPanel(state.tournament || pub.tournament);
 
   // Serial Console & TX log
   setChecked("logTxToggle", studio.logPacketTx);
@@ -1173,6 +1175,71 @@ function drawPolygon(ctx, pts) {
 /* ============================================================================
    WEBSOCKET CONNECTION & BOOTSTRAP
    ============================================================================ */
+
+function renderTournamentPanel(trn) {
+  const host = document.getElementById("trnBracketSvgHost");
+  if (!trn || !trn.active) {
+    setText("trnStatusBadge", "KEIN TURNIER");
+    setText("trnSummaryMeta", "Noch kein Turnier angelegt");
+    setText("trnNextCtaBtn", "Nächsten Lauf starten");
+    if (host && window.HexaTournamentUI) window.HexaTournamentUI.renderBracketSvg(host, trn);
+    return;
+  }
+  setText("trnStatusBadge", `${trn.formatLabel} · ${trn.status}`);
+  setText("trnSummaryMeta", `${trn.name} · ${(trn.participants || []).length} Teilnehmer · Preset Lock: ${trn.lockedPreset}`);
+  setText("trnNextCtaBtn", trn.ctaLabel || "Nächsten Lauf starten");
+  if (trn.activeHeat && trn.activeHeat.participant) {
+    const oppTxt = trn.activeHeat.opponentGhost ? ` · Hot-Seat Ghost: ${trn.activeHeat.opponentGhost.nickname}` : "";
+    setText("trnActiveHeatHint", `Aktiver Lauf: ${trn.activeHeat.participant.nickname}${oppTxt}`);
+  } else {
+    setText("trnActiveHeatHint", "Bereit — grünen Start-Button klicken");
+  }
+  if (host && window.HexaTournamentUI) {
+    window.HexaTournamentUI.renderBracketSvg(host, trn);
+  }
+}
+
+async function createTournamentAction() {
+  const reqTeam = Boolean(document.getElementById("trnReqTeamToggle")?.checked);
+  await sendAppAction("tournament_create", {
+    name: document.getElementById("trnNameInput")?.value || "HEXADRIVE Cup",
+    format: document.getElementById("trnFormatSelect")?.value || "QUALI_KO",
+    bracketSize: parseInt(document.getElementById("trnSizeSelect")?.value || "8", 10),
+    lockedPreset: document.getElementById("trnPresetSelect")?.value || "Standard",
+    trackLimitRule: document.getElementById("trnRuleSelect")?.value || "PENALTY_2S",
+    lapsPerRun: parseInt(document.getElementById("trnLapsInput")?.value || "2", 10),
+    requireTeam: reqTeam,
+    requireClass: reqTeam,
+    activateMode: true,
+  });
+}
+
+async function registerTournamentPlayerAction() {
+  const nickEl = document.getElementById("trnAddNick");
+  const teamEl = document.getElementById("trnAddTeam");
+  const nickname = (nickEl?.value || "").trim();
+  if (!nickname) {
+    showToast("Bitte Fahrer-Nickname eingeben");
+    return;
+  }
+  await sendAppAction("tournament_register", { nickname, schoolClass: (teamEl?.value || "").trim(), teamName: (teamEl?.value || "").trim() });
+  if (nickEl) nickEl.value = "";
+}
+
+async function submitTournamentResultAction(isValid) {
+  const lapStr = (document.getElementById("trnResultLapInput")?.value || "").trim() || "1:15.200";
+  await sendAppAction("tournament_submit_result", { lapTimeStr: lapStr, isValid });
+}
+
+async function rerunActiveMatchAction() {
+  const trn = latestState?.tournament;
+  const activeId = trn?.activeMatch?.id || trn?.activeHeat?.matchId;
+  if (!activeId) {
+    showToast("Kein aktives Match zum Wiederholen ausgewählt");
+    return;
+  }
+  await sendAppAction("tournament_rerun_match", { matchId: activeId });
+}
 
 function connectAppWebSocket() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
