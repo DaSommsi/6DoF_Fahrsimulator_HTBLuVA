@@ -21,8 +21,11 @@ def buildF1MotionPacket(
     sessionTime: float = 0.0,
     playerCarIndex: int = 0,
     packetFormat: int = 2024,
+    worldX: float = 0.0,
+    worldY: float = 0.0,
+    worldZ: float = 0.0,
 ) -> bytes:
-    """Encodes a valid F1 23/24 Motion packet (packetId = 0) for unit tests or simulation."""
+    """Encodes a valid F1 23/24 Motion packet (packetId = 0) with world position and G-forces."""
     buf = bytearray(F1TelemetryModule.HEADER_SIZE + 22 * F1TelemetryModule.MOTION_CAR_SIZE)
     struct.pack_into(
         F1TelemetryModule.HEADER_FORMAT,
@@ -30,7 +33,9 @@ def buildF1MotionPacket(
         0,
         packetFormat, 24, 1, 0, 1, 0, 999999, sessionTime, 1, 1, playerCarIndex, 255,
     )
-    offset = F1TelemetryModule.HEADER_SIZE + (playerCarIndex * F1TelemetryModule.MOTION_CAR_SIZE) + F1TelemetryModule.MOTION_OFFSET
+    carStart = F1TelemetryModule.HEADER_SIZE + (playerCarIndex * F1TelemetryModule.MOTION_CAR_SIZE)
+    struct.pack_into("<fff", buf, carStart, float(worldX), float(worldY), float(worldZ))
+    offset = carStart + F1TelemetryModule.MOTION_OFFSET
     struct.pack_into(F1TelemetryModule.MOTION_FORMAT, buf, offset, gLat, gLong, gVert, yaw, pitch, roll)
     return bytes(buf)
 
@@ -288,6 +293,11 @@ class F1MockUdpSender:
                 s1Ms        = 22410 if lapFrac >= 0.33 else 0
                 s2Ms        = 26180 if lapFrac >= 0.66 else 0
 
+                # Parametric closed-circuit 2D track loop resembling Red Bull Ring corners
+                theta = lapFrac * 2.0 * math.pi
+                wx = 480.0 * math.cos(theta) + 120.0 * math.cos(2.0 * theta) - 65.0 * math.sin(3.0 * theta)
+                wz = 310.0 * math.sin(theta) + 95.0 * math.sin(2.0 * theta)
+
                 motionPkt = buildF1MotionPacket(
                     gLat=gLat,
                     gLong=gLong,
@@ -296,6 +306,9 @@ class F1MockUdpSender:
                     pitch=0.04 * gLong,
                     roll=0.05 * gLat,
                     sessionTime=simTime,
+                    worldX=wx,
+                    worldY=4.0 * math.sin(theta * 2.0),
+                    worldZ=wz,
                 )
                 sessionPkt = buildF1SessionPacket(
                     trackId=self.trackId,

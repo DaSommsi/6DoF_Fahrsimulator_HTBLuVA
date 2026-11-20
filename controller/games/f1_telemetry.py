@@ -147,6 +147,10 @@ class F1TelemetryModule(IGameTelemetrySource):
         self._staleLastLapMs: int    = 0
         self._bestDistMapLapMs: int  = 0
         self._smoothFallbackDeltaMs: float = 0.0
+        self.lastWorldX: float       = 0.0
+        self.lastWorldY: float       = 0.0
+        self.lastWorldZ: float       = 0.0
+        self._lastSurfaceRumble: float = 0.0
 
         self._packetCountWindow: int   = 0
         self._rateWindowStartTs: float = time.time()
@@ -231,6 +235,13 @@ class F1TelemetryModule(IGameTelemetrySource):
                 bestSector2Ms=self._bestSector2Ms,
                 bestSector3Ms=self._bestSector3Ms,
                 deltaToBestMs=self._deltaToBestMs,
+                worldX=self.lastWorldX,
+                worldY=self.lastWorldY,
+                worldZ=self.lastWorldZ,
+                normalizedTrackPos=max(0.0, min(1.0, self._lapDistance / max(100.0, self._trackLengthMeters))),
+                trackLengthMeters=self._trackLengthMeters,
+                isPointToPointStage=False,
+                surfaceRumble=self._lastSurfaceRumble,
             )
 
     def _computeLiveDeltaLocked(self, refLapMs: Optional[int]) -> int:
@@ -346,6 +357,7 @@ class F1TelemetryModule(IGameTelemetrySource):
         self._sessionTimeSec = sessionTime
 
         if packetId == 0:
+            self._extractPlayerWorldPos(packetData, playerCarIndex)
             motionValues = self._extractPlayerMotion(packetData, playerCarIndex)
             if motionValues is not None:
                 self._processMotionFrame(*motionValues, cliPrint=cliPrint)
@@ -410,6 +422,17 @@ class F1TelemetryModule(IGameTelemetrySource):
                 self._mirrorSock.close()
                 self._mirrorSock = None
             self._serialClient.appendLog("UDP: F1 24 Listener gestoppt.")
+
+    def _extractPlayerWorldPos(self, packetData: bytes, playerCarIndex: int) -> None:
+        """Extracts world-space car coordinates (bytes 0..12 of CarMotionData) for 2D track mapping."""
+        carOffset = self.HEADER_SIZE + (playerCarIndex * self.MOTION_CAR_SIZE)
+        if len(packetData) < carOffset + 12:
+            return
+        wx, wy, wz = struct.unpack_from("<fff", packetData, carOffset)
+        if math.isfinite(wx) and math.isfinite(wy) and math.isfinite(wz):
+            self.lastWorldX = float(wx)
+            self.lastWorldY = float(wy)
+            self.lastWorldZ = float(wz)
 
     def _extractPlayerMotion(
         self, packetData: bytes, playerCarIndex: int
@@ -646,7 +669,14 @@ class F1TelemetryModule(IGameTelemetrySource):
             deltaYaw += 2.0 * math.pi
         self._lastYaw = yaw
 
-        yawRate   = max(-4.0, min(4.0, deltaYaw / dt))
+        yawRate = max(-4.0, min(4.0, deltaYaw / dt))
+        rumble = max(0.0, min(1.0, abs(gVert) / 2.2))
+        if hasattr(self._kinematics, "updateDynamicContext"):
+            self._kinematics.updateDynamicContext(
+                speedKmh=self._speedKmh,
+                surfaceRumble=rumble,
+                revLightsPercent=self._revLightsPercent,
+            )
         pose      = self._kinematics.convertTelemetryToPose(gLong, gLat, gVert, roll, pitch, yawRate)
         anglesRad = self._kinematics.calculateServoAnglesRad(pose)
 
@@ -664,6 +694,7 @@ class F1TelemetryModule(IGameTelemetrySource):
             self.lastYawRate   = yawRate
             self.lastPose      = pose
             self.lastAnglesRad = anglesRad
+            self._lastSurfaceRumble = rumble
 
         self._sendMirrorVisualizerPacket(pose, anglesRad, gLong, gLat, gVert, nowTime)
 

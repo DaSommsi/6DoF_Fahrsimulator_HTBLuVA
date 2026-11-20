@@ -1417,3 +1417,189 @@ def test_digitalTwinEmulatorAndDevSimRoutes(tmp_path, monkeypatch):
     finally:
         hub.shutdown()
         db.close()
+
+
+def test_multiGameTelemetryAdaptersAndStudioSwitch(tmp_path):
+    """Verifies ACC, EA Sports WRC, Generic UDP adapters and hot game switching in Studio."""
+    import json as _json
+    import struct as _struct
+    from controller.games import (
+        AccTelemetryModule,
+        GenericUdpTelemetryModule,
+        WrcTelemetryModule,
+        createTelemetryModule,
+    )
+    from controller.gui.app_window import SimulatorControlCenterApp
+    from controller.config import MotionTuningConfig
+
+    kin = StewartKinematics(MotionTuningConfig())
+    serialSpy = SpySerialClient()
+
+    assert isinstance(createTelemetryModule("F1 24", kin, serialSpy), F1TelemetryModule)
+    accMod = createTelemetryModule("Assetto Corsa Competizione", kin, serialSpy)
+    wrcMod = createTelemetryModule("EA Sports WRC", kin, serialSpy)
+    genMod = createTelemetryModule("Generic UDP JSON", kin, serialSpy)
+    assert isinstance(accMod, AccTelemetryModule)
+    assert isinstance(wrcMod, WrcTelemetryModule)
+    assert isinstance(genMod, GenericUdpTelemetryModule)
+
+    # Generic UDP JSON adapter parses motion + world coords
+    genPayload = _json.dumps({
+        "gLong": -1.5,
+        "gLat": 1.2,
+        "gVert": 0.4,
+        "speedKmh": 185,
+        "gear": 5,
+        "rpm": 9500,
+        "worldX": 120.5,
+        "worldZ": -84.2,
+        "lapDistM": 640.0,
+    }).encode("utf-8")
+    genMod.setMotionStreaming(True)
+    genMod.injectPacket(genPayload)
+    snapGen = genMod.getSnapshot()
+    assert snapGen.speedKmh == 185
+    assert snapGen.gear == 5
+    assert abs(snapGen.worldX - 120.5) < 0.01
+    assert len(serialSpy.sentAngles) >= 1
+
+    # EA Sports WRC 66-float binary packet parses speed (m/s -> km/h), world pos & point-to-point flag
+    floats = [0.0] * 66
+    floats[4] = 15.0     # worldX
+    floats[5] = 2.0      # worldY
+    floats[6] = -30.0    # worldZ
+    floats[7] = 25.0     # xv -> 90 km/h
+    floats[33] = 4.0     # gear
+    floats[34] = 1.05    # gLat in G
+    floats[35] = -1.15   # gLong in G
+    floats[37] = 650.0   # RPM * 10 = 6500
+    wrcPacket = _struct.pack("<66f", *floats)
+    wrcMod.setMotionStreaming(True)
+    wrcMod.injectPacket(wrcPacket)
+    snapWrc = wrcMod.getSnapshot()
+    assert snapWrc.isPointToPointStage is True
+    assert snapWrc.speedKmh == 90
+    assert snapWrc.gear == 4
+    assert abs(snapWrc.gLat - 1.05) < 0.05
+
+    # ACC JSON fallback parses telemetry cleanly
+    accPayload = _json.dumps({
+        "gLong": 0.8,
+        "gLat": -1.4,
+        "speedKmh": 210,
+        "gear": 4,
+        "rpm": 7200,
+        "surfaceRumble": 0.35,
+    }).encode("utf-8")
+    accMod.injectPacket(accPayload)
+    snapAcc = accMod.getSnapshot()
+    assert snapAcc.speedKmh == 210
+    assert abs(snapAcc.surfaceRumble - 0.35) < 0.01
+
+    # Studio game switch cleanly updates selectedGame and telemetry adapter
+    cfgPath = tmp_path / "sim_cfg.json"
+    prof = ProfileManager(configPath=str(cfgPath))
+    studio = SimulatorControlCenterApp(profileManager=prof, serialClient=serialSpy)
+    assert studio.setActiveGame("EA Sports WRC") == "EA Sports WRC"
+    assert isinstance(studio._activeTelemetryModule, WrcTelemetryModule)
+    assert studio.setActiveGame("F1 24") == "F1 24"
+    assert studio._activeTelemetryModule is studio._f1Module
+
+
+def test_antiOscillationAntiPogoWashoutAndPresetSpeeds(tmp_path):
+    """Verifies kids pendulum damping, throttle pumping damping, washout decay, and preset motor speeds."""
+    from controller.config import MotionTuningConfig
+    from controller.web.database import QueueDatabaseManager
+
+    # 1. Anti-Oscillation dampens rapid left/right steering reversals while leaving normal turns untouched
+    tuning = MotionTuningConfig()
+    tuning.fromDict({
+        "antiOscillationEnabled": True,
+        "oscillationReversalThreshold": 3,
+        "oscillationWindowSec": 2.0,
+        "oscillationDampingPct": 0.35,
+        "antiPogoEnabled": True,
+        "pogoReversalThreshold": 3,
+        "pogoDampingPct": 0.45,
+        "washoutEnabled": False,
+        "softRampEnabled": False,
+        "speedScalingEnabled": False,
+    })
+    # Compare rapid steering reversals with vs without Anti-Oscillation
+    kinRaw = StewartKinematics(MotionTuningConfig())
+    kinRaw._tuning.fromDict({"antiOscillationEnabled": False, "softRampEnabled": False, "speedScalingEnabled": False})
+    kin = StewartKinematics(tuning)
+    now = time.monotonic()
+    kin.updateDynamicContext(speedKmh=120, revLightsPercent=50)
+    kin.convertTelemetryToPose(0.0, 2.0, 0.0, nowTs=now)
+    assert kin.getFilterDiagnostics()["latDampingPct"] == 100
+
+    # Inject >=5 rapid reversals in < 0.8s
+    for idx, gVal in enumerate((1.5, -1.5, 1.5, -1.5, 1.5, -1.5, 1.5)):
+        kin.updateDynamicContext(speedKmh=120, revLightsPercent=55)
+        oscPose = kin.convertTelemetryToPose(0.0, gVal, 0.0, nowTs=now + (idx + 1) * 0.08)
+        rawPose = kinRaw.convertTelemetryToPose(0.0, gVal, 0.0, nowTs=now + (idx + 1) * 0.08)
+
+    diag = kin.getFilterDiagnostics()
+    assert diag["latDampingPct"] < 65
+    assert diag["oscillationActive"] is True
+    assert abs(oscPose.rollDeg) < abs(rawPose.rollDeg) * 0.75
+
+    # 2. Anti-Pogo dampens rapid throttle/brake reversals while preserving single heavy brake dive
+    kinPogo = StewartKinematics(tuning)
+    kinRawPogo = StewartKinematics(MotionTuningConfig())
+    kinRawPogo._tuning.fromDict({"antiPogoEnabled": False, "softRampEnabled": False, "speedScalingEnabled": False})
+    kinPogo.updateDynamicContext(speedKmh=220, revLightsPercent=80)
+    kinPogo.convertTelemetryToPose(-2.5, 0.0, 0.0, nowTs=now)
+    assert kinPogo.getFilterDiagnostics()["longDampingPct"] == 100
+
+    for idx, gLon in enumerate((2.0, -2.0, 2.0, -2.0, 2.0, -2.0, 2.0)):
+        kinPogo.updateDynamicContext(speedKmh=100, revLightsPercent=45)
+        pogoPose = kinPogo.convertTelemetryToPose(gLon, 0.0, 0.0, nowTs=now + (idx + 1) * 0.08)
+        rawPogoPose = kinRawPogo.convertTelemetryToPose(gLon, 0.0, 0.0, nowTs=now + (idx + 1) * 0.08)
+    assert kinPogo.getFilterDiagnostics()["longDampingPct"] < 70
+    assert kinPogo.getFilterDiagnostics()["pogoActive"] is True
+    assert abs(pogoPose.pitchDeg) < abs(rawPogoPose.pitchDeg) * 0.80
+
+    # 3. Washout filter gradually decays sustained constant lateral sway displacement toward center
+    washTuning = MotionTuningConfig()
+    washTuning.fromDict({"washoutEnabled": True, "washoutDecayHz": 0.9, "softRampEnabled": False, "smoothingAlpha": 1.0})
+    kinWash = StewartKinematics(washTuning)
+    kinWash.updateDynamicContext(speedKmh=150, revLightsPercent=60)
+    initialSwayCm = abs(kinWash.convertTelemetryToPose(0.0, 2.0, 0.0, nowTs=now).swayCm)
+    decayedSwayCm = initialSwayCm
+    for idx in range(1, 30):
+        decayedSwayCm = abs(kinWash.convertTelemetryToPose(0.0, 2.0, 0.0, nowTs=now + idx * 0.12).swayCm)
+    assert decayedSwayCm < initialSwayCm
+
+    # 4. Per-preset motor runningIntervalUs & WebServer live protection toggles
+    cfgPath = tmp_path / "preset_speed_cfg.json"
+    prof = ProfileManager(configPath=str(cfgPath))
+    serialSpy = SpySerialClient()
+    prof.selectPreset("Sanft / Besucher")
+    assert prof.hardware.runningIntervalUs == 3800
+    prof.selectPreset("Ferner Modus")
+    assert prof.hardware.runningIntervalUs == 2200
+
+    db = QueueDatabaseManager(dbPath=str(tmp_path / "phase1.db"))
+    try:
+        ws = HexaDriveWebServer(dbManager=db, profileManager=prof, serialClient=serialSpy)
+        desktopAppHtml = open("controller/web/templates/desktop_app.html", encoding="utf-8").read()
+        controlCenterHtml = open("controller/web/templates/control_center.html", encoding="utf-8").read()
+        assert "tune_runningIntervalUs" in desktopAppHtml
+        assert "oscStatusBadge" in desktopAppHtml
+        assert "motionAntiOscToggle" in controlCenterHtml
+
+        prof.applyLiveOverride(
+            antiOscillationEnabled=False,
+            washoutEnabled=True,
+            runningIntervalUs=1800,
+        )
+        snap = ws.getMotionSnapshot()
+        assert snap["antiOscillationEnabled"] is False
+        assert snap["washoutEnabled"] is True
+        assert snap["runningIntervalUs"] == 1800
+        assert snap["runningSpeedDegPerSec"] == 50.0
+    finally:
+        db.close()
+

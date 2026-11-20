@@ -116,7 +116,10 @@ class LiveMotionUpdateRequest(BaseModel):
     masterIntensity: Optional[float] = Field(default=None, ge=0.0, le=2.5)
     smoothingAlpha: Optional[float] = Field(default=None, ge=0.05, le=1.0)
     axisScale: Optional[float] = Field(default=None, ge=0.0, le=2.0)
-    runningIntervalUs: Optional[int] = Field(default=None, ge=1200, le=10000)
+    runningIntervalUs: Optional[int] = Field(default=None, ge=1000, le=10000)
+    antiOscillationEnabled: Optional[bool] = None
+    antiPogoEnabled: Optional[bool] = None
+    washoutEnabled: Optional[bool] = None
 
 
 class MoveEntryRequest(BaseModel):

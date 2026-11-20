@@ -343,11 +343,26 @@
                 </div>
                 <div>
                   <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:600; margin-bottom:4px;">
-                    <span>ESP32 Schritt-Intervall</span>
-                    <span id="motionIntervalVal" class="mono">2500 us</span>
+                    <span>Motor-Speed (ESP32 µs)</span>
+                    <span id="motionIntervalVal" class="mono">2500 us · 36.0 °/s</span>
                   </div>
-                  <input id="motionIntervalSlider" type="range" min="1500" max="4500" step="50" value="2500" style="width:100%;" oninput="updateSliderLabels()" />
+                  <input id="motionIntervalSlider" type="range" min="1000" max="5000" step="100" value="2500" style="width:100%;" oninput="updateSliderLabels()" />
                 </div>
+              </div>
+
+              <div style="display:flex; gap:12px; flex-wrap:wrap; margin-bottom:12px; font-size:12px; font-weight:600;">
+                <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;">
+                  <input id="motionAntiOscToggle" type="checkbox" checked onchange="applyLiveMotion()" />
+                  <span>Kinder-Schutz (Anti-Oscillation)</span>
+                </label>
+                <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;">
+                  <input id="motionAntiPogoToggle" type="checkbox" checked onchange="applyLiveMotion()" />
+                  <span>Anti-Pogo (Gas-Pumpen)</span>
+                </label>
+                <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;">
+                  <input id="motionWashoutToggle" type="checkbox" onchange="applyLiveMotion()" />
+                  <span>Washout-Filter</span>
+                </label>
               </div>
 
               <div class="grid-2" style="gap: 8px;">
@@ -1125,7 +1140,8 @@
       document.getElementById("motionMasterVal").textContent   = Number(document.getElementById("motionMasterSlider").value).toFixed(2);
       document.getElementById("motionAlphaVal").textContent    = Number(document.getElementById("motionAlphaSlider").value).toFixed(2);
       document.getElementById("motionScaleVal").textContent    = Number(document.getElementById("motionScaleSlider").value).toFixed(2);
-      document.getElementById("motionIntervalVal").textContent = `${document.getElementById("motionIntervalSlider").value} us`;
+      const us = Number(document.getElementById("motionIntervalSlider").value || 2500);
+      document.getElementById("motionIntervalVal").textContent = `${us} us · ${(90000.0 / Math.max(1000, us)).toFixed(1)} °/s`;
     }
 
     function renderSessionAndMotion(sess, motion) {
@@ -1227,9 +1243,15 @@
         if (motion.smoothingAlpha !== undefined)  document.getElementById("motionAlphaSlider").value    = motion.smoothingAlpha;
         if (motion.axisScale !== undefined)       document.getElementById("motionScaleSlider").value    = motion.axisScale;
         if (motion.runningIntervalUs !== undefined) document.getElementById("motionIntervalSlider").value = motion.runningIntervalUs;
+        const antiOscEl = document.getElementById("motionAntiOscToggle");
+        if (antiOscEl && motion.antiOscillationEnabled !== undefined) antiOscEl.checked = Boolean(motion.antiOscillationEnabled);
+        const antiPogoEl = document.getElementById("motionAntiPogoToggle");
+        if (antiPogoEl && motion.antiPogoEnabled !== undefined) antiPogoEl.checked = Boolean(motion.antiPogoEnabled);
+        const washoutEl = document.getElementById("motionWashoutToggle");
+        if (washoutEl && motion.washoutEnabled !== undefined) washoutEl.checked = Boolean(motion.washoutEnabled);
         updateSliderLabels();
         document.getElementById("motionFfbHint").textContent =
-          `Aktives Preset: ${motion.activePreset} (${motion.wheelbaseFfbPercent || 70}% Wheelbase FFB) · Gilt temporär bis zum nächsten Fahrer.`;
+          `Aktives Preset: ${motion.activePreset} (${motion.wheelbaseFfbPercent || 70}% Wheelbase FFB · ${motion.runningSpeedDegPerSec || 40.9} °/s) · Gilt temporär bis zum nächsten Fahrer.`;
       }
     }
 
@@ -1321,6 +1343,9 @@
             smoothingAlpha: Number(document.getElementById("motionAlphaSlider").value),
             axisScale: Number(document.getElementById("motionScaleSlider").value),
             runningIntervalUs: Number(document.getElementById("motionIntervalSlider").value),
+            antiOscillationEnabled: Boolean(document.getElementById("motionAntiOscToggle")?.checked),
+            antiPogoEnabled: Boolean(document.getElementById("motionAntiPogoToggle")?.checked),
+            washoutEnabled: Boolean(document.getElementById("motionWashoutToggle")?.checked),
           };
       const data = await adminPost("/api/admin/motion/live", payload);
       if (data) renderSessionAndMotion(null, data);

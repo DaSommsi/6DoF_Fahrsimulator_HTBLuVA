@@ -153,7 +153,7 @@
                   <input type="checkbox" id="dashUdpToggle" class="premium-toggle"
                     onchange="sendAppAction('toggle_f1_udp', { enabled: this.checked })" title="F1 UDP Listener umschalten" />
                 </div>
-                <h3 class="card-title" style="font-size:1.12rem; margin-bottom:0.35rem;">F1 24 Telemetrie</h3>
+                <h3 id="dashGameTitle" class="card-title" style="font-size:1.12rem; margin-bottom:0.35rem;">F1 24 Telemetrie</h3>
                 <p id="dashUdpDesc" class="card-subtitle font-mono">UDP Port <span id="dashUdpPort">4123</span> · 0.0 Hz</p>
               </div>
               <div style="display:flex; align-items:center; justify-content:space-between; gap:0.65rem; margin-top:1.15rem; padding-top:0.85rem; border-top:1px solid var(--color-border);">
@@ -350,7 +350,7 @@
                     </label>
                   </div>
                   <div style="display:flex; align-items:center; justify-content:space-between;">
-                    <span class="slider-label">F1 23/24 UDP Listener aktiv</span>
+                    <span class="slider-label">Aktiven Spiel-Listener (UDP / SharedMem) starten</span>
                     <input type="checkbox" id="f1UdpToggle" class="premium-toggle"
                       onchange="sendAppAction('toggle_f1_udp', { enabled: this.checked, udpPort: parseInt(document.getElementById('udpPortInput').value || '4123', 10) })" />
                   </div>
@@ -431,10 +431,45 @@
                   <div class="card-title" style="margin-bottom:0.25rem;">Master &amp; Signalfilter</div>
                   <div id="masterTuningSliders"></div>
                 </div>
-                <div style="text-align:right; min-width:110px;">
-                  <div class="stat-label">Master Gain</div>
+                <div style="text-align:right; min-width:160px;">
+                  <div class="stat-label">Master Gain &amp; Schutzstatus</div>
                   <div id="tuningMasterPctBadge" class="font-mono text-brand" style="font-size:2.1rem; font-weight:600;">100%</div>
+                  <div id="oscStatusBadge" class="header-sub-pill font-mono" style="margin-top:0.3rem;">Schutz: Bereit · 100%</div>
                 </div>
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="glass-card stagger">
+                <div class="card-header">
+                  <div>
+                    <h3 class="card-title">Preset-Motorgeschwindigkeit &amp; Soft-Protection</h3>
+                    <span class="card-subtitle">Eigene Stepper-Speed je Fahrer-Preset (50:1 Getriebe · Safe-Cap 90°/s)</span>
+                  </div>
+                </div>
+                <div class="slider-row">
+                  <span class="slider-label">Motor-Speed (Lauf-Intervall)</span>
+                  <input type="range" class="glass-slider" id="tune_runningIntervalUs" min="1000" max="6000" step="100" value="3200"
+                    oninput="onIntervalSliderInput('runningIntervalUs', this.value)" />
+                  <span id="tuneVal_runningIntervalUs" class="slider-val font-mono" style="width:8.5rem;">3200 µs (28.1°/s)</span>
+                </div>
+                <div class="slider-row">
+                  <span class="slider-label">Ein-/Ausstieg Speed (Transit)</span>
+                  <input type="range" class="glass-slider" id="tune_transitIntervalUs" min="1500" max="8000" step="100" value="4000"
+                    oninput="onIntervalSliderInput('transitIntervalUs', this.value)" />
+                  <span id="tuneVal_transitIntervalUs" class="slider-val font-mono" style="width:8.5rem;">4000 µs (22.5°/s)</span>
+                </div>
+                <div id="protectionTuningControls" style="margin-top:0.65rem;"></div>
+              </div>
+
+              <div class="glass-card stagger">
+                <div class="card-header">
+                  <div>
+                    <h3 class="card-title">Washout, Straße, RPM &amp; Komfort-Filter</h3>
+                    <span class="card-subtitle">Aufschwing-Dämpfung, Dauer-G Rückführung &amp; Feinvibrationen</span>
+                  </div>
+                </div>
+                <div id="comfortFilterControls"></div>
               </div>
             </div>
 

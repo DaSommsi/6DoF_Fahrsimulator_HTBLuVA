@@ -174,6 +174,32 @@ class MotionTuningConfig:
 
         self.smoothingAlpha       = 0.45
 
+        self.runningIntervalUs            = DEFAULT_RUNNING_INTERVAL_US
+        self.transitIntervalUs            = DEFAULT_TRANSIT_INTERVAL_US
+
+        # Anti-oscillation & Kinder-Schutz (steering waving + throttle pumping)
+        self.antiOscillationEnabled       = True
+        self.oscillationReversalThreshold = 3
+        self.oscillationWindowSec         = 1.8
+        self.oscillationDampingPct        = 0.35
+
+        self.antiPogoEnabled              = True
+        self.pogoReversalThreshold        = 3
+        self.pogoDampingPct               = 0.40
+        self.maxAngularSlewRadPerSec      = 3.50
+
+        # Washout high-pass return-to-center & immersion filters
+        self.washoutEnabled               = False
+        self.washoutDecayHz               = 0.35
+        self.roadTextureEnabled           = True
+        self.roadTextureGain              = 0.35
+        self.rpmVibrationEnabled          = False
+        self.rpmVibrationGain             = 0.20
+        self.speedScalingEnabled          = True
+        self.speedScalingGain             = 0.25
+        self.softRampEnabled              = True
+        self.softKneeEnabled              = True
+
     def toDict(self):
         """Serializes all tuning parameters into a JSON-compatible dictionary."""
         return {
@@ -199,6 +225,26 @@ class MotionTuningConfig:
             "verticalHeaveCmPerG": float(self.verticalHeaveCmPerG),
             "yawDegPerRadSec": float(self.yawDegPerRadSec),
             "smoothingAlpha": float(self.smoothingAlpha),
+            "runningIntervalUs": int(self.runningIntervalUs),
+            "transitIntervalUs": int(self.transitIntervalUs),
+            "antiOscillationEnabled": bool(self.antiOscillationEnabled),
+            "oscillationReversalThreshold": int(self.oscillationReversalThreshold),
+            "oscillationWindowSec": float(self.oscillationWindowSec),
+            "oscillationDampingPct": float(self.oscillationDampingPct),
+            "antiPogoEnabled": bool(self.antiPogoEnabled),
+            "pogoReversalThreshold": int(self.pogoReversalThreshold),
+            "pogoDampingPct": float(self.pogoDampingPct),
+            "maxAngularSlewRadPerSec": float(self.maxAngularSlewRadPerSec),
+            "washoutEnabled": bool(self.washoutEnabled),
+            "washoutDecayHz": float(self.washoutDecayHz),
+            "roadTextureEnabled": bool(self.roadTextureEnabled),
+            "roadTextureGain": float(self.roadTextureGain),
+            "rpmVibrationEnabled": bool(self.rpmVibrationEnabled),
+            "rpmVibrationGain": float(self.rpmVibrationGain),
+            "speedScalingEnabled": bool(self.speedScalingEnabled),
+            "speedScalingGain": float(self.speedScalingGain),
+            "softRampEnabled": bool(self.softRampEnabled),
+            "softKneeEnabled": bool(self.softKneeEnabled),
         }
 
     def fromDict(self, data):
@@ -206,9 +252,32 @@ class MotionTuningConfig:
         if not isinstance(data, dict):
             return
 
+        boolFields = {
+            "antiOscillationEnabled",
+            "antiPogoEnabled",
+            "washoutEnabled",
+            "roadTextureEnabled",
+            "rpmVibrationEnabled",
+            "speedScalingEnabled",
+            "softRampEnabled",
+            "softKneeEnabled",
+        }
+        intFields = {
+            "runningIntervalUs",
+            "transitIntervalUs",
+            "oscillationReversalThreshold",
+            "pogoReversalThreshold",
+        }
         for key in self.toDict().keys():
-            if key in data:
-                setattr(self, key, float(data[key]))
+            if key not in data:
+                continue
+            val = data[key]
+            if key in boolFields:
+                setattr(self, key, bool(val))
+            elif key in intFields:
+                setattr(self, key, int(val))
+            else:
+                setattr(self, key, float(val))
 
 
 BUILTIN_PRESETS = {
@@ -235,6 +304,23 @@ BUILTIN_PRESETS = {
         "verticalHeaveCmPerG": 4.5,
         "yawDegPerRadSec": 6.5,
         "smoothingAlpha": 0.30,
+        "runningIntervalUs": 3800,
+        "transitIntervalUs": 4200,
+        "antiOscillationEnabled": True,
+        "oscillationReversalThreshold": 2,
+        "oscillationDampingPct": 0.25,
+        "antiPogoEnabled": True,
+        "pogoDampingPct": 0.30,
+        "maxAngularSlewRadPerSec": 2.4,
+        "washoutEnabled": True,
+        "washoutDecayHz": 0.45,
+        "roadTextureEnabled": True,
+        "roadTextureGain": 0.20,
+        "rpmVibrationEnabled": False,
+        "speedScalingEnabled": True,
+        "speedScalingGain": 0.20,
+        "softRampEnabled": True,
+        "softKneeEnabled": True,
     },
     "Standard": {
         "masterIntensity": 1.0,
@@ -259,6 +345,23 @@ BUILTIN_PRESETS = {
         "verticalHeaveCmPerG": 6.5,
         "yawDegPerRadSec": 9.0,
         "smoothingAlpha": 0.45,
+        "runningIntervalUs": 3200,
+        "transitIntervalUs": 3800,
+        "antiOscillationEnabled": True,
+        "oscillationReversalThreshold": 3,
+        "oscillationDampingPct": 0.35,
+        "antiPogoEnabled": True,
+        "pogoDampingPct": 0.40,
+        "maxAngularSlewRadPerSec": 3.5,
+        "washoutEnabled": False,
+        "washoutDecayHz": 0.35,
+        "roadTextureEnabled": True,
+        "roadTextureGain": 0.35,
+        "rpmVibrationEnabled": False,
+        "speedScalingEnabled": True,
+        "speedScalingGain": 0.25,
+        "softRampEnabled": True,
+        "softKneeEnabled": True,
     },
     "Intensiv / Racer": {
         "masterIntensity": 1.35,
@@ -283,6 +386,24 @@ BUILTIN_PRESETS = {
         "verticalHeaveCmPerG": 8.0,
         "yawDegPerRadSec": 11.5,
         "smoothingAlpha": 0.65,
+        "runningIntervalUs": 2800,
+        "transitIntervalUs": 3200,
+        "antiOscillationEnabled": True,
+        "oscillationReversalThreshold": 4,
+        "oscillationDampingPct": 0.55,
+        "antiPogoEnabled": True,
+        "pogoDampingPct": 0.60,
+        "maxAngularSlewRadPerSec": 4.8,
+        "washoutEnabled": True,
+        "washoutDecayHz": 0.30,
+        "roadTextureEnabled": True,
+        "roadTextureGain": 0.50,
+        "rpmVibrationEnabled": True,
+        "rpmVibrationGain": 0.25,
+        "speedScalingEnabled": True,
+        "speedScalingGain": 0.30,
+        "softRampEnabled": True,
+        "softKneeEnabled": True,
     },
     "Ferner Modus": {
         "masterIntensity": 1.75,
@@ -307,5 +428,23 @@ BUILTIN_PRESETS = {
         "verticalHeaveCmPerG": 9.5,
         "yawDegPerRadSec": 14.0,
         "smoothingAlpha": 0.85,
+        "runningIntervalUs": 2200,
+        "transitIntervalUs": 2600,
+        "antiOscillationEnabled": False,
+        "oscillationReversalThreshold": 5,
+        "oscillationDampingPct": 0.70,
+        "antiPogoEnabled": False,
+        "pogoDampingPct": 0.75,
+        "maxAngularSlewRadPerSec": 6.28,
+        "washoutEnabled": True,
+        "washoutDecayHz": 0.25,
+        "roadTextureEnabled": True,
+        "roadTextureGain": 0.70,
+        "rpmVibrationEnabled": True,
+        "rpmVibrationGain": 0.35,
+        "speedScalingEnabled": True,
+        "speedScalingGain": 0.35,
+        "softRampEnabled": False,
+        "softKneeEnabled": True,
     },
 }

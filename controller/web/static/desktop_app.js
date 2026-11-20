@@ -82,6 +82,33 @@ const CUE_TUNING_SPECS = [
   { key: "yawDegPerRadSec", label: "Gieren (°/rad/s)", min: 0.0, max: 20.0, step: 0.5 },
 ];
 
+const PROTECTION_TOGGLE_SPECS = [
+  { key: "antiOscillationEnabled", label: "Anti-Oscillation (Kinder Lenk-Pendel-Schutz)" },
+  { key: "antiPogoEnabled", label: "Anti-Pogo (Gas/Bremse Hüpf-Schutz)" },
+  { key: "softRampEnabled", label: "Soft-Ramp (Sanfter Start / Stopp)" },
+  { key: "softKneeEnabled", label: "Soft-Knee (Sanfte Endanschlags-Kompression)" },
+];
+
+const PROTECTION_SLIDER_SPECS = [
+  { key: "oscillationReversalThreshold", label: "Pendel-Schwelle (Wechsel)", min: 2, max: 8, step: 1, decimals: 0 },
+  { key: "oscillationDampingPct", label: "Pendel-Restamplitude", min: 0.15, max: 1.0, step: 0.05, decimals: 2 },
+  { key: "maxAngularSlewRadPerSec", label: "Max. Dreh-Slew (rad/s)", min: 1.0, max: 8.0, step: 0.25, decimals: 2 },
+];
+
+const COMFORT_TOGGLE_SPECS = [
+  { key: "washoutEnabled", label: "Washout Filter (Lange Kurven/G zurückführen)" },
+  { key: "roadTextureEnabled", label: "Road & Curb Texture (Kerbs & Asphalt)" },
+  { key: "rpmVibrationEnabled", label: "Motor-RPM Feinvibration" },
+  { key: "speedScalingEnabled", label: "Speed-Scaling (Schutz bei Höchsttempo)" },
+];
+
+const COMFORT_SLIDER_SPECS = [
+  { key: "washoutDecayHz", label: "Washout Decay (Hz)", min: 0.05, max: 1.5, step: 0.05, decimals: 2 },
+  { key: "roadTextureGain", label: "Road/Curb Gain", min: 0.0, max: 1.5, step: 0.05, decimals: 2 },
+  { key: "rpmVibrationGain", label: "RPM-Vibration Gain", min: 0.0, max: 1.0, step: 0.05, decimals: 2 },
+  { key: "speedScalingGain", label: "Speed-Scaling Stärke", min: 0.0, max: 1.0, step: 0.05, decimals: 2 },
+];
+
 const MANUAL_POSE_SPECS = [
   { key: "surgeCm", label: "Surge [cm]", min: -9.0, max: 9.0, step: 0.5 },
   { key: "swayCm", label: "Sway [cm]", min: -9.0, max: 9.0, step: 0.5 },
@@ -309,6 +336,20 @@ function buildDynamicControls() {
   const cueBox = document.getElementById("cueingTuningSliders");
   if (cueBox) cueBox.innerHTML = CUE_TUNING_SPECS.map((s) => renderTuningSliderHtml(s, false)).join("");
 
+  const protBox = document.getElementById("protectionTuningControls");
+  if (protBox) {
+    protBox.innerHTML =
+      PROTECTION_TOGGLE_SPECS.map((t) => renderTuningToggleHtml(t)).join("")
+      + PROTECTION_SLIDER_SPECS.map((s) => renderTuningSliderHtml(s, false)).join("");
+  }
+
+  const comfBox = document.getElementById("comfortFilterControls");
+  if (comfBox) {
+    comfBox.innerHTML =
+      COMFORT_TOGGLE_SPECS.map((t) => renderTuningToggleHtml(t)).join("")
+      + COMFORT_SLIDER_SPECS.map((s) => renderTuningSliderHtml(s, false)).join("");
+  }
+
   const poseBox = document.getElementById("manualPoseSliders");
   if (poseBox) {
     poseBox.innerHTML = MANUAL_POSE_SPECS.map((s) => `
@@ -356,16 +397,27 @@ function buildDynamicControls() {
   }
 }
 
+function renderTuningToggleHtml(spec) {
+  return `
+    <div style="display:flex; align-items:center; justify-content:space-between; padding:0.35rem 0; border-bottom:1px solid var(--color-border-subtle, rgba(255,255,255,0.06));">
+      <span class="slider-label">${spec.label}</span>
+      <input type="checkbox" id="toggle_${spec.key}" class="premium-toggle"
+        onchange="sendAppAction('update_tuning', { key: '${spec.key}', value: this.checked })" />
+    </div>
+  `;
+}
+
 function renderTuningSliderHtml(spec, hasDir) {
   const dirHtml = hasDir && spec.dirKey
     ? `<input type="checkbox" id="dir_${spec.dirKey}" class="premium-toggle" title="Invertieren"
          onchange="sendAppAction('toggle_invert', { key: '${spec.dirKey}', inverted: this.checked })" />`
     : "";
+  const decimals = spec.decimals !== undefined ? spec.decimals : 2;
   return `
     <div class="slider-row">
       <span class="slider-label">${spec.label}</span>
       <input type="range" class="glass-slider" id="tune_${spec.key}" min="${spec.min}" max="${spec.max}" step="${spec.step}" value="1"
-        oninput="onTuningInput('${spec.key}', this.value)" />
+        oninput="onTuningInput('${spec.key}', this.value, ${decimals})" />
       <div class="slider-meta">
         <span id="tuneVal_${spec.key}" class="slider-val font-mono">1.00</span>
         ${dirHtml}
@@ -374,15 +426,22 @@ function renderTuningSliderHtml(spec, hasDir) {
   `;
 }
 
-function onTuningInput(key, rawVal) {
+function onTuningInput(key, rawVal, decimals = 2) {
   const val = parseFloat(rawVal);
-  setText(`tuneVal_${key}`, val.toFixed(2));
+  setText(`tuneVal_${key}`, val.toFixed(decimals));
   if (key === "masterIntensity") {
     const pct = `${Math.round(val * 100)}%`;
     setText("tuningMasterPctBadge", pct);
     setText("dashMasterBadge", pct);
   }
   sendAppAction("update_tuning", { key, value: val });
+}
+
+function onIntervalSliderInput(key, rawVal) {
+  const us = Math.max(1000, parseInt(rawVal || "3200", 10));
+  const degSec = (90000.0 / us).toFixed(1);
+  setText(`tuneVal_${key}`, `${us} µs (${degSec}°/s)`);
+  sendAppAction("update_tuning", { key, value: us });
 }
 
 function onManualPoseInput(key, rawVal) {
@@ -495,6 +554,18 @@ function applyFastTelemetry(frame) {
   setText("csvStatusText", csvInfo.active ? `AKTIV (${csvInfo.rows || 0} Zeilen)` : "Inaktiv");
   setText("csvPathText", csvInfo.path || "Keine aktive Datei");
 
+  const oscEl = document.getElementById("oscStatusBadge");
+  if (oscEl && frame.filterDiagnostics) {
+    const oscPct = Math.round(Number(frame.filterDiagnostics.latDampingPct ?? 100));
+    const pogoPct = Math.round(Number(frame.filterDiagnostics.longDampingPct ?? 100));
+    const minPct = Math.min(oscPct, pogoPct);
+    const loadPct = Math.round(Number(frame.filterDiagnostics.motorLoadPct ?? 0));
+    oscEl.textContent = minPct < 90
+      ? `Kinder-Schutz aktiv: ${minPct}% · Motorlast ${loadPct}%`
+      : `Schutzfilter Bereit · 100% · Last ${loadPct}%`;
+    oscEl.style.color = minPct < 90 ? "var(--color-warn, #f59e0b)" : "var(--color-ok, #10b981)";
+  }
+
   renderHexapod3D(p, cmdAngles);
   if (frame.twin && window.HexaDigitalTwin) {
     window.HexaDigitalTwin.update(frame.twin);
@@ -534,6 +605,7 @@ function applyFullState(state) {
   syncSelectOptions("gameSelect", studio.availableGames || ["F1 24"], studio.selectedGame);
 
   setText("dashPresetName", studio.activePreset || "Standard");
+  setText("dashGameTitle", `${studio.selectedGame || "F1 24"} Telemetrie`);
   const masterPct = `${Math.round(Number(tuning.masterIntensity ?? 1.0) * 100)}%`;
   setText("dashMasterBadge", masterPct);
   setText("tuningMasterPctBadge", masterPct);
@@ -551,12 +623,21 @@ function applyFullState(state) {
     ? "Messe-Autopilot aktiv — Warteschlange, F1 UDP & In-Game Overlay gekoppelt."
     : "Freizeit-Modus aktiv — Uneingeschränktes direktes 6DoF Fahren.");
 
-  // Tuning sliders
-  [...MASTER_TUNING_SPECS, ...AXIS_TUNING_SPECS, ...CUE_TUNING_SPECS].forEach((spec) => {
-    syncSliderValue(`tune_${spec.key}`, `tuneVal_${spec.key}`, tuning[spec.key], 2);
+  // Tuning sliders & protection toggles
+  [...MASTER_TUNING_SPECS, ...AXIS_TUNING_SPECS, ...CUE_TUNING_SPECS, ...PROTECTION_SLIDER_SPECS, ...COMFORT_SLIDER_SPECS].forEach((spec) => {
+    syncSliderValue(`tune_${spec.key}`, `tuneVal_${spec.key}`, tuning[spec.key], spec.decimals !== undefined ? spec.decimals : 2);
     if (spec.dirKey) {
       setChecked(`dir_${spec.dirKey}`, Number(tuning[spec.dirKey] || 1) < 0);
     }
+  });
+  [...PROTECTION_TOGGLE_SPECS, ...COMFORT_TOGGLE_SPECS].forEach((spec) => {
+    setChecked(`toggle_${spec.key}`, tuning[spec.key]);
+  });
+  ["runningIntervalUs", "transitIntervalUs"].forEach((intKey) => {
+    const val = Number(tuning[intKey] ?? (intKey === "runningIntervalUs" ? 3200 : 4000));
+    const el = document.getElementById(`tune_${intKey}`);
+    if (el && document.activeElement !== el) el.value = val;
+    setText(`tuneVal_${intKey}`, `${val} µs (${(90000.0 / Math.max(1000, val)).toFixed(1)}°/s)`);
   });
 
   // Single motors & Sine state
