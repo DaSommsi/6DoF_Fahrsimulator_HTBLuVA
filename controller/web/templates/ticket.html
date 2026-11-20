@@ -174,9 +174,11 @@
     }
 
     function playChimeAndVibrate(stage) {
-      if (navigator.vibrate) {
-        if (stage === 2) navigator.vibrate([300, 120, 300, 120, 450]);
-        else navigator.vibrate([200, 100, 200]);
+      if (soundUnlocked && navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) {
+        try {
+          if (stage === 2) navigator.vibrate([300, 120, 300, 120, 450]);
+          else navigator.vibrate([200, 100, 200]);
+        } catch (_err) {}
       }
       if (!soundUnlocked || !audioCtx) return;
       try {
@@ -195,6 +197,12 @@
           osc.stop(now + idx * 0.14 + 0.28);
         });
       } catch (_err) {}
+    }
+
+    function escapeHtml(text) {
+      return String(text || "").replace(/[&<>"']/g, (c) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[c]));
     }
 
     function formatWait(sec) {

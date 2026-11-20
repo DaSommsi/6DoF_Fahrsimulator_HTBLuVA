@@ -91,8 +91,10 @@ Unten auf dem **Dashboard** (und detaillierter unter **Messe & HUD → Session S
   * `Leaderboard`: Streckenbezogene Bestenliste (Heute vs. All-Time).
   * `Wartung & Export`: CSV-Download, `Tages-Queue leeren` und `DSGVO Anonymisierung ausführen`.
 * **Settings (`App & GUI Settings`):**
+  * **Interaktives 18-Schritte App-Tutorial:** Ganz oben unter *1. GUI & Erscheinungsbild* startet **`Interaktives Tutorial starten`** (oder der **`Tutorial`**-Button oben rechts im Header) eine geführte Live-Tour durch jeden Tab, Sub-Tab und wichtigen Button inklusive Spotlight-Hervorhebung (`Zurück` / `Weiter` / `Beenden` bzw. Pfeiltasten & `ESC`).
   * **Unabhängige Dual-Themes:** Links wählst du das Farb-Theme für die **Desktop-App (`/app`)**, direkt darunter ein eigenes Farb-Theme für **Website, Stand-TV (`/tv`), Handy-Ticket (`/ticket`), Online-Admin (`/`) & 9:16 Share-Card**!
   * Layout-Auswahl, Glas-Unschärfe (`Blur`), Animations-Toggle, `E-STOP Quittieren` und Backup Export/Import (`simulator_config.json`).
+  * **Vollständige Feature-Liste:** Alle Funktionen des Simulators findest du kompakt unter [10 — Alle Features Gesamtverzeichnis](10_Alle_Features_Gesamtverzeichnis.md).
 
 ---
 

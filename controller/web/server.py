@@ -8,6 +8,7 @@ import asyncio
 import json
 import os
 import secrets
+import sys
 import tempfile
 import threading
 import time
@@ -94,6 +95,7 @@ class HexaDriveWebServer:
 
         self._server: Optional[uvicorn.Server] = None
         self._thread: Optional[threading.Thread] = None
+        self._startupError: Optional[str] = None
         self.onStateChanged: Optional[Callable[[], None]] = None
         self._publicCache: Optional[Dict[str, Any]] = None
         self._publicCacheTs: float = 0.0
@@ -440,11 +442,25 @@ class HexaDriveWebServer:
             self._lastHwKey = key
             self.wsHub.scheduleBroadcast(self.db, snap)
 
-    def startInBackground(self) -> None:
-        """Launches Uvicorn ASGI server in a background daemon thread."""
-        if self._thread is not None and self._thread.is_alive():
-            return
+    def _runUvicornServer(self) -> None:
+        """Runs Uvicorn and records startup/bind errors for explicit readiness feedback."""
+        try:
+            assert self._server is not None
+            self._server.run()
+        except BaseException as exc:
+            self._startupError = str(exc) or exc.__class__.__name__
+            print(
+                f"[HEXADRIVE] Webserver-Fehler auf {self._host}:{self._port}: {self._startupError}",
+                file=sys.stderr,
+                flush=True,
+            )
 
+    def startInBackground(self, waitReadySec: float = 5.0) -> bool:
+        """Launches Uvicorn ASGI server in a background thread and waits until socket is ready."""
+        if self._thread is not None and self._thread.is_alive():
+            return bool(self._server is not None and getattr(self._server, "started", False))
+
+        self._startupError = None
         config = uvicorn.Config(
             app=self.app,
             host=self._host,
@@ -453,8 +469,17 @@ class HexaDriveWebServer:
             access_log=False,
         )
         self._server = uvicorn.Server(config)
-        self._thread = threading.Thread(target=self._server.run, daemon=True)
+        self._thread = threading.Thread(target=self._runUvicornServer, daemon=True)
         self._thread.start()
+
+        deadline = time.monotonic() + max(0.0, float(waitReadySec))
+        while time.monotonic() < deadline:
+            if getattr(self._server, "started", False):
+                return True
+            if not self._thread.is_alive():
+                return False
+            time.sleep(0.05)
+        return bool(getattr(self._server, "started", False))
 
     def stop(self) -> None:
         """Signals Uvicorn background server and owned automation helpers to exit cleanly."""
@@ -1093,6 +1118,16 @@ class HexaDriveWebServer:
         # HTML VIEWS
         # ---------------------------------------------------------------------
 
+        @app.get("/favicon.ico")
+        async def faviconSvg():
+            svg = (
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
+                'stroke="#a855f7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+                '<polygon points="12 2 21 7 21 17 12 22 3 17 3 7"/>'
+                '<polygon points="12 7 16 10 16 14 12 17 8 14 8 10"/></svg>'
+            )
+            return Response(content=svg, media_type="image/svg+xml")
+
         @app.get("/app", response_class=HTMLResponse)
         async def viewDesktopApp(request: Request):
             ctx = baseContext(request)
@@ -1423,6 +1458,8 @@ class HexaDriveWebServer:
             state  = self.db.getAdminState(hardwareStatus=self.getHardwareSnapshot())
             state["session"] = engine.getEngineSnapshot()
             state["motion"]  = self.getMotionSnapshot()
+            state["trackMap"] = self.getTrackMapSnapshot()
+            state["tournament"] = self.tournamentEngine.getPublicTournamentState()
             return state
 
         @app.post("/api/admin/pin")

@@ -87,6 +87,7 @@ class HexaDriveControlHubApp:
         self._miniOverlay: Optional[OverlayThreadRunner] = None
         self._ngrokProc: Optional[subprocess.Popen] = None
         self._uiShellProc: Optional[subprocess.Popen] = None
+        self._uiShellStartedAt: float = 0.0
         self._lastReconnectAttempt: float = 0.0
         self._ngrokPublicUrl: str = ""
 
@@ -136,7 +137,7 @@ class HexaDriveControlHubApp:
         if self._sessionEngine is not None:
             self._sessionEngine.start()
             modeNow = self._webServer.db.getAllSettings().get("operatingMode", "MESSE") if self._webServer else "FREE_PLAY"
-            if modeNow != "MESSE":
+            if modeNow == "FREE_PLAY":
                 self._sessionEngine.enterFreePlayMode()
 
         self._autoStartNgrokTunnel()
@@ -148,9 +149,16 @@ class HexaDriveControlHubApp:
         try:
             while not self._stopEvent.is_set():
                 if self._uiShellProc is not None and self._uiShellProc.poll() is not None:
+                    elapsed = time.monotonic() - self._uiShellStartedAt
                     self._uiShellProc = None
-                    # Exit gracefully when the user closes the dedicated Chrome/Edge app window.
-                    break
+                    # Edge/Chrome hand off single-instance launches quickly (<5s); only auto-exit when window itself closed.
+                    if elapsed >= 5.0:
+                        break
+                    if self._webServer is not None:
+                        print(
+                            f"[HEXADRIVE] Browser-Fenster wurde an laufende Instanz übergeben — Webserver läuft weiter auf http://127.0.0.1:{self._webServer.port}/app (STRG+C zum Beenden).",
+                            flush=True,
+                        )
                 time.sleep(0.25)
         except KeyboardInterrupt:
             pass
@@ -220,6 +228,7 @@ class HexaDriveControlHubApp:
         if exe:
             profileDir = os.path.join(os.path.expanduser("~"), ".hexadrive_app_shell")
             try:
+                self._uiShellStartedAt = time.monotonic()
                 self._uiShellProc = subprocess.Popen(
                     [
                         exe,

@@ -144,7 +144,12 @@ def main() -> None:
         host=webHost,
         port=args.web_port,
     )
-    webServer.startInBackground()
+    serverReady = webServer.startInBackground()
+    if not serverReady:
+        print(
+            f"[HEXADRIVE WARNUNG] Webserver auf Port {args.web_port} konnte nicht gestartet werden (Port bereits belegt?).",
+            flush=True,
+        )
 
     hub = HexaDriveControlHubApp(profileManager=profileMgr, webServer=webServer)
     hub.run()

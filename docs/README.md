@@ -19,7 +19,8 @@ docs/
 ├── 06_Messe_Setup_und_Bedienungsanleitung.md    <- Messe-Checkliste, Freizeit- vs. Messe-Modus & Tagesabschluss
 ├── 07_Digital_Twin_und_Dev_Simulator_Handbuch.md <- 1:1 Digital Twin, Schaltschrank, Induktiv-Sensoren & /dev-sim
 ├── 08_Master_Roadmap_und_Spezifikation.md       <- Gesamtspezifikation (50:1 Getriebe, Multi-Game, Turnier, Map)
-└── 09_Multi_Game_Turnier_und_Operator_Handbuch.md <- DAU-Handbuch für Multi-Game, Kinder-Schutz, 2D Map, Turnier & Pause
+├── 09_Multi_Game_Turnier_und_Operator_Handbuch.md <- DAU-Handbuch für Multi-Game, Kinder-Schutz, 2D Map, Turnier & Pause
+└── 10_Alle_Features_Gesamtverzeichnis.md        <- Vollständiges A–Z Gesamtverzeichnis aller HEXADRIVE-Features
 ```
 
 ---
@@ -28,6 +29,7 @@ docs/
 
 | Zielgruppe | Empfohlenes Dokument | Inhalt |
 | :--- | :--- | :--- |
+| **Alle Features auf einen Blick** | [10_Alle_Features_Gesamtverzeichnis.md](10_Alle_Features_Gesamtverzeichnis.md) | Komplettes A–Z Nachschlagewerk jeder einzelnen Funktion (Hardware, Apps, Turnier, Filter, Twin) |
 | **Neuer PC / Erst-Installation** | [../README.md](../README.md) | `pip install -r requirements.txt`, Startparameter, Ngrok & Portabilität |
 | **Überblick & Grundlagen** | [01_System_Overview_Simple.md](01_System_Overview_Simple.md) | Funktionsweise einer 6DoF Stewart-Plattform, Motion-Cueing & Achsen |
 | **Multi-Game, Turnier & Kinder-Schutz** | [09_Multi_Game_Turnier_und_Operator_Handbuch.md](09_Multi_Game_Turnier_und_Operator_Handbuch.md) | ACC/WRC Setup, 50:1 Motor-Speed, Anti-Oscillation, Battle-Zoom, 6 Turnier-Modi & Pause |

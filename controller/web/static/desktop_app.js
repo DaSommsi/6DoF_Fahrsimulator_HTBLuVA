@@ -123,6 +123,8 @@ let latestState = null;
 let latestTelemetry = null;
 let toastTimerId = null;
 let wsSocket = null;
+let wsReconnectTimerId = null;
+let wsHeartbeatTimerId = null;
 let camYawDeg = 38;
 let camPitchDeg = 22;
 let isDragging3D = false;
@@ -298,30 +300,60 @@ function resetUiAppearanceDefaults() {
 }
 
 /**
+ * Updates live Server/WebSocket status pill in the global header.
+ */
+function setServerConnectionStatus(connected, labelText) {
+  const dot = document.getElementById("headerServerDot");
+  const txt = document.getElementById("headerServerText");
+  if (dot) dot.className = "pulse-dot " + (connected ? "online" : "alarm");
+  if (txt && labelText) txt.textContent = labelText;
+}
+
+/**
  * Sends an authenticated action payload to /api/app/action and applies returned state.
  */
 async function sendAppAction(action, payload = {}) {
+  let res;
   try {
     const headers = { "Content-Type": "application/json" };
     if (ADMIN_TOKEN) headers["Authorization"] = `Bearer ${ADMIN_TOKEN}`;
-    const res = await fetch("/api/app/action", {
+    res = await fetch("/api/app/action", {
       method: "POST",
       headers,
       credentials: "same-origin",
       body: JSON.stringify({ action, payload }),
     });
-    const data = await res.json();
-    if (!res.ok) {
-      showToast(data.detail || "Aktion fehlgeschlagen");
-      return null;
-    }
-    if (data.message) showToast(data.message);
-    if (data.state) applyFullState(data.state);
-    return data;
-  } catch (_err) {
+  } catch (netErr) {
+    console.error("[HEXADRIVE Action Network]", action, netErr);
+    setServerConnectionStatus(false, "SERVER: OFFLINE");
     showToast("Verbindungsfehler zum lokalen Server");
     return null;
   }
+
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401) {
+    setServerConnectionStatus(false, "SERVER: AUTH");
+    showToast("Sitzung abgelaufen — Seite wird neu geladen");
+    setTimeout(() => location.reload(), 650);
+    return null;
+  }
+  if (!res.ok) {
+    setServerConnectionStatus(true, "SERVER: LIVE");
+    showToast(data.detail || `Server-Fehler (HTTP ${res.status})`);
+    return null;
+  }
+
+  setServerConnectionStatus(true, "SERVER: LIVE");
+  if (data.message) showToast(data.message);
+  if (data.state) {
+    try {
+      applyFullState(data.state);
+    } catch (uiErr) {
+      console.error("[HEXADRIVE UI Render]", action, uiErr);
+      showToast("UI-Anzeigefehler (siehe Browser-Konsole)");
+    }
+  }
+  return data;
 }
 
 /**
@@ -577,13 +609,25 @@ function applyFastTelemetry(frame) {
     setText("pauseCountdownLbl", frame.pause.active ? `PAUSE ${frame.pause.countdownFormatted}` : "KEINE PAUSE");
   }
 
-  renderHexapod3D(p, cmdAngles);
+  try {
+    renderHexapod3D(p, cmdAngles);
+  } catch (err) {
+    console.error("[HEXADRIVE 3D Canvas]", err);
+  }
   if (frame.trackMap && window.HexaTrackMapRenderer) {
-    window.HexaTrackMapRenderer.updateAll(frame.trackMap);
-    setText("dashTrackMapSub", `${frame.trackMap.trackName || "--"} · Δ ${frame.trackMap.deltaFormatted || "--"} · ${frame.trackMap.rideCount || 0} Fahrten gelernt`);
+    try {
+      window.HexaTrackMapRenderer.updateAll(frame.trackMap);
+      setText("dashTrackMapSub", `${frame.trackMap.trackName || "--"} · Δ ${frame.trackMap.deltaFormatted || "--"} · ${frame.trackMap.rideCount || 0} Fahrten gelernt`);
+    } catch (err) {
+      console.error("[HEXADRIVE TrackMap Render]", err);
+    }
   }
   if (frame.twin && window.HexaDigitalTwin) {
-    window.HexaDigitalTwin.update(frame.twin);
+    try {
+      window.HexaDigitalTwin.update(frame.twin);
+    } catch (err) {
+      console.error("[HEXADRIVE DigitalTwin Render]", err);
+    }
   }
 }
 
@@ -604,6 +648,8 @@ function applyFullState(state) {
     ...studio,
     twin: state.twin,
     trackMap: state.trackMap || pub.trackMap,
+    watchdog: state.watchdog,
+    pause: pub.pause || state.pause,
     sessionPhase: session.phase,
     messeMode: state.messeMode,
     overlayVisible: state.overlayVisible,
@@ -1303,6 +1349,7 @@ async function syncHotkeysSetting() {
 }
 
 window.addEventListener("keydown", (evt) => {
+  if (window.HexaTutorial && window.HexaTutorial.isActive()) return;
   const enabled = latestState?.settings?.operatorHotkeysEnabled !== false;
   if (!enabled) return;
   const tag = (evt.target && evt.target.tagName) || "";
@@ -1314,24 +1361,76 @@ window.addEventListener("keydown", (evt) => {
 });
 
 function connectAppWebSocket() {
+  if (wsReconnectTimerId) {
+    clearTimeout(wsReconnectTimerId);
+    wsReconnectTimerId = null;
+  }
+  if (wsHeartbeatTimerId) {
+    clearInterval(wsHeartbeatTimerId);
+    wsHeartbeatTimerId = null;
+  }
+  if (wsSocket && (wsSocket.readyState === WebSocket.OPEN || wsSocket.readyState === WebSocket.CONNECTING)) {
+    try { wsSocket.close(); } catch (_err) {}
+  }
+
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const url = `${proto}://${location.host}/ws/app?admin_token=${encodeURIComponent(ADMIN_TOKEN)}`;
+  setServerConnectionStatus(false, "SERVER: VERBINDE");
   wsSocket = new WebSocket(url);
 
+  wsSocket.onopen = () => {
+    setServerConnectionStatus(true, "SERVER: LIVE");
+    wsHeartbeatTimerId = setInterval(() => {
+      if (wsSocket && wsSocket.readyState === WebSocket.OPEN) {
+        try { wsSocket.send("ping"); } catch (_err) {}
+      }
+    }, 15000);
+  };
+
   wsSocket.onmessage = (evt) => {
+    if (evt.data === "pong") return;
+    let msg;
     try {
-      const msg = JSON.parse(evt.data);
+      msg = JSON.parse(evt.data);
+    } catch (parseErr) {
+      console.error("[HEXADRIVE WS JSON]", parseErr);
+      return;
+    }
+    try {
       if (msg.type === "app_state" && msg.data) {
         applyFullState(msg.data);
       } else if (msg.type === "app_telemetry" && msg.data) {
-        requestAnimationFrame(() => applyFastTelemetry(msg.data));
+        requestAnimationFrame(() => {
+          try {
+            applyFastTelemetry(msg.data);
+          } catch (telErr) {
+            console.error("[HEXADRIVE Telemetry Render]", telErr);
+          }
+        });
       }
-    } catch (_err) {
-      // Ignore malformed frame safely
+    } catch (renderErr) {
+      console.error("[HEXADRIVE WS Render]", renderErr);
     }
   };
 
-  wsSocket.onclose = () => setTimeout(connectAppWebSocket, 1500);
+  wsSocket.onerror = (err) => {
+    console.warn("[HEXADRIVE WS Error]", err);
+    setServerConnectionStatus(false, "SERVER: STÖRUNG");
+  };
+
+  wsSocket.onclose = (evt) => {
+    if (wsHeartbeatTimerId) {
+      clearInterval(wsHeartbeatTimerId);
+      wsHeartbeatTimerId = null;
+    }
+    if (evt && evt.code === 4001) {
+      setServerConnectionStatus(false, "SERVER: AUTH");
+      showToast("Admin-Token abgelaufen — Seite bitte neu laden");
+      return;
+    }
+    setServerConnectionStatus(false, "SERVER: VERBINDE...");
+    wsReconnectTimerId = setTimeout(connectAppWebSocket, 1500);
+  };
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
@@ -1378,16 +1477,23 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (initialJsonEl && initialJsonEl.textContent.trim()) {
     try {
       applyFullState(JSON.parse(initialJsonEl.textContent));
-    } catch (_err) {
-      // Fallback to HTTP fetch below
+    } catch (initErr) {
+      console.error("[HEXADRIVE Initial State]", initErr);
     }
   }
 
   try {
     const res = await fetch(`/api/app/state?admin_token=${encodeURIComponent(ADMIN_TOKEN)}`, { credentials: "same-origin" });
-    if (res.ok) applyFullState(await res.json());
-  } catch (_err) {
-    // WebSocket hydrates live state on connect
+    if (res.ok) {
+      applyFullState(await res.json());
+      setServerConnectionStatus(true, "SERVER: LIVE");
+    } else {
+      console.warn("[HEXADRIVE Initial Fetch] HTTP", res.status);
+      setServerConnectionStatus(false, `SERVER: HTTP ${res.status}`);
+    }
+  } catch (fetchErr) {
+    console.error("[HEXADRIVE Initial Fetch]", fetchErr);
+    setServerConnectionStatus(false, "SERVER: OFFLINE");
   }
 
   connectAppWebSocket();

@@ -106,8 +106,10 @@
 
   async function sendTwinAction(subAction, payload = {}) {
     const body = Object.assign({ subAction }, payload);
+    let res;
+    let data = {};
     try {
-      const res = await fetch("/api/dev-sim/action", {
+      res = await fetch("/api/dev-sim/action", {
         method: "POST",
         credentials: "same-origin",
         headers: {
@@ -116,23 +118,31 @@
         },
         body: JSON.stringify(body),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        showTwinToast(data.detail || "Digital-Twin Fehler");
-        return null;
-      }
-      if (data.message && !["set_interactive_telemetry", "set_waveform"].includes(subAction)) {
-        showTwinToast(data.message);
-      }
+      data = await res.json().catch(() => ({}));
+    } catch (netErr) {
+      console.error("[HEXADRIVE Twin Network]", netErr);
+      showTwinToast("Verbindung zu /api/dev-sim/action unterbrochen");
+      return null;
+    }
+
+    if (!res.ok) {
+      showTwinToast(data.detail || `Digital-Twin Fehler (HTTP ${res.status})`);
+      return null;
+    }
+    if (data.message && !["set_interactive_telemetry", "set_waveform"].includes(subAction)) {
+      showTwinToast(data.message);
+    }
+
+    try {
       if (data.twin) update(data.twin);
       if (data.state && typeof window.applyFullState === "function") {
         window.applyFullState(data.state);
       }
-      return data.twin || null;
-    } catch (_err) {
-      showTwinToast("Verbindung zu /api/dev-sim/action unterbrochen");
-      return null;
+    } catch (uiErr) {
+      console.error("[HEXADRIVE Twin Render]", uiErr);
+      showTwinToast("UI-Anzeigefehler im Digital Twin (siehe Konsole)");
     }
+    return data.twin || null;
   }
 
   function switchWorkbenchTab(tabId, btnEl) {
@@ -224,7 +234,8 @@
     ctx.clearRect(0, 0, cssW, cssH);
 
     const esp = twin.esp || {};
-    const pose = (twin.pipeline && twin.pipeline.stewartPose) || {};
+    const pipe = twin.pipeline || {};
+    const pose = pipe.stewartPose || {};
     const actAngles = esp.actAnglesRad || Array(6).fill(-0.78);
     const cmdAngles = esp.cmdAnglesRad || actAngles;
     const sensors = esp.sensorStates || Array(6).fill(false);
@@ -443,6 +454,7 @@
       </div>
     `).join("");
 
+    const tokenQuery = adminToken ? `?admin_token=${encodeURIComponent(adminToken)}` : "";
     return `
       <div class="twin-shell">
         <!-- TOP BAR: COUPLING, E2E RUNNER SHORTCUTS & RECORDER -->
@@ -465,8 +477,8 @@
             <button type="button" id="twinRecToggleBtn" class="btn-glass btn-sm"
               onclick="window.HexaDigitalTwin.sendTwinAction('recorder_toggle', {})">REC Start</button>
             <span id="twinRecCount" class="font-mono" style="font-size:0.78rem; color:var(--color-text-muted);">0 Samples</span>
-            <a href="/api/dev-sim/export.csv" target="_blank" class="btn-glass btn-sm">CSV</a>
-            <a href="/api/dev-sim/export.json" target="_blank" class="btn-glass btn-sm">JSON</a>
+            <a href="/api/dev-sim/export.csv${tokenQuery}" target="_blank" class="btn-glass btn-sm">CSV</a>
+            <a href="/api/dev-sim/export.json${tokenQuery}" target="_blank" class="btn-glass btn-sm">JSON</a>
             ${isStandalone ? "" : '<a href="/dev-sim" target="_blank" class="btn-glass btn-accent btn-sm">Vollbild /dev-sim</a>'}
           </div>
         </div>

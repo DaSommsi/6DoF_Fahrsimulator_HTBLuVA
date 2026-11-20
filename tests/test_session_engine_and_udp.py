@@ -1899,3 +1899,55 @@ def test_operatorToolsPausePreflightStatsAndDigitalTwinReplay(tmp_path):
     finally:
         db.close()
 
+
+def test_webserverStartupResilienceTutorialAndFeatureCatalog(tmp_path):
+    """Verifies JS/template bugfixes, server startInBackground readiness, 18-step tutorial, and feature docs."""
+    import inspect
+    from controller.web.database import QueueDatabaseManager
+
+    # 1. dev_simulator.js pipe declaration & token export links + desktop_app.js decoupled error handling
+    devSimJs = open("controller/web/static/dev_simulator.js", encoding="utf-8").read()
+    assert "const pipe = twin.pipeline || {};" in devSimJs
+    assert "/api/dev-sim/export.csv${tokenQuery}" in devSimJs
+    assert "/api/dev-sim/export.json${tokenQuery}" in devSimJs
+
+    appJs = open("controller/web/static/desktop_app.js", encoding="utf-8").read()
+    assert "setServerConnectionStatus" in appJs
+    assert "window.HexaTutorial && window.HexaTutorial.isActive()" in appJs
+
+    # 2. ticket.html escapeHtml & tv_fullscreen.html unique IDs
+    ticketHtml = open("controller/web/templates/ticket.html", encoding="utf-8").read()
+    assert "function escapeHtml(" in ticketHtml
+    tvHtml = open("controller/web/templates/tv_fullscreen.html", encoding="utf-8").read()
+    assert tvHtml.count('id="tvLeaderboardCard"') == 1
+    assert 'id="tvQueueCard"' in tvHtml
+
+    # 3. Interactive Tutorial JS & Settings trigger + unique DOM IDs in desktop_app.html
+    tutJs = open("controller/web/static/app_tutorial.js", encoding="utf-8").read()
+    assert "window.HexaTutorial" in tutJs or "global.HexaTutorial" in tutJs
+    assert tutJs.count("tab: ") >= 15
+    appHtml = open("controller/web/templates/desktop_app.html", encoding="utf-8").read()
+    assert "/static/app_tutorial.js" in appHtml
+    assert "startTutorialBtn" in appHtml
+    assert "headerServerPill" in appHtml
+    assert appHtml.count('id="dashHeroCardsGrid"') == 1
+
+    # 4. startInBackground readiness wait + /api/admin/state includes trackMap & tournament
+    sig = inspect.signature(HexaDriveWebServer.startInBackground)
+    assert "waitReadySec" in sig.parameters
+    serverPy = open("controller/web/server.py", encoding="utf-8").read()
+    assert 'state["trackMap"] = self.getTrackMapSnapshot()' in serverPy
+    assert 'state["tournament"] = self.tournamentEngine.getPublicTournamentState()' in serverPy
+
+    # 5. Master feature directory exists & is linked from docs/README.md and README.md
+    featDoc = open("docs/10_Alle_Features_Gesamtverzeichnis.md", encoding="utf-8").read()
+    assert "Interaktives 18-Schritte App-Tutorial" in featDoc
+    assert "10_Alle_Features_Gesamtverzeichnis.md" in open("docs/README.md", encoding="utf-8").read()
+    assert "10_Alle_Features_Gesamtverzeichnis.md" in open("README.md", encoding="utf-8").read()
+
+    # 6. Verify control_hub preserves TURNIER mode rather than clobbering it to FREE_PLAY
+    hubPy = open("controller/gui/control_hub.py", encoding="utf-8").read()
+    assert 'if modeNow == "FREE_PLAY":' in hubPy
+    assert "elapsed >= 5.0" in hubPy
+
+
