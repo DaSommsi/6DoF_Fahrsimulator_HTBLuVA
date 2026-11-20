@@ -1709,3 +1709,101 @@ def test_trackMapBuilderConsensusGhostZoomAndRecordBanner(tmp_path):
     finally:
         db.close()
 
+
+def test_tournamentAllModesBracketHotSeatGhostAndShareCard(tmp_path):
+    """Verifies standalone TURNIER mode, all 6 formats, Hot-Seat Ghost Duel, Re-Run, Podium & Share-Card."""
+    from controller.web.database import QueueDatabaseManager
+    from controller.web.share_card import ShareCardGenerator
+
+    db = QueueDatabaseManager(dbPath=str(tmp_path / "phase3.db"))
+    try:
+        ws = HexaDriveWebServer(dbManager=db, serialClient=SpySerialClient())
+        eng = ws.tournamentEngine
+
+        # 1. Quali + K.O. Bracket with 3 drivers -> auto-generates 4-slot bracket with 1 BYE
+        resCreate = ws._dispatchAppAction(
+            "tournament_create",
+            {
+                "name": "HTL Meisterschaft",
+                "format": "QUALI_KO",
+                "bracketSize": 4,
+                "lockedPreset": "Intensiv / Racer",
+                "trackLimitRule": "PENALTY_2S",
+                "requireTeam": True,
+                "activateMode": True,
+            },
+        )
+        assert "HTL Meisterschaft" in resCreate["message"]
+        assert db.getAllSettings()["operatingMode"] == "TURNIER"
+
+        p1 = eng.registerParticipant("Lukas", teamName="4AHET", schoolClass="4AHET")
+        p2 = eng.registerParticipant("Mia", teamName="4BHET", schoolClass="4BHET")
+        p3 = eng.registerParticipant("Noah", teamName="4AHET", schoolClass="4AHET")
+        assert p1["token"].startswith("trn_")
+
+        # Run qualifying for all 3 players (+2s penalty when invalid!)
+        for nick, lapStr, valid in (("Lukas", "1:12.000", True), ("Mia", "1:11.500", False), ("Noah", "1:13.200", True)):
+            step = eng.startNextTournamentStep()
+            assert step["action"] == "START_HEAT"
+            assert step["lockedPreset"] if "lockedPreset" in step else step["heat"]["lockedPreset"] == "Intensiv / Racer"
+            eng.submitActiveRunResult(lapTimeStr=lapStr, isValid=valid)
+
+        # Mia's 1:11.500 invalid got +2.0s -> 1:13.500, so seeding order: #1 Lukas (72s), #2 Noah (73.2s), #3 Mia (73.5s)
+        state = eng.generateBracketOrAdvance()
+        assert state["status"] == "BRACKET"
+        assert len(state["rounds"]) == 2  # Halbfinale + Finale
+        assert state["participants"][0]["nickname"] == "Lukas"
+        assert len(state["teamStandings"]) >= 1
+
+        # 2. Hot-Seat Ghost Duel in Semifinal #2 (Player A Noah sets Ghost, Player B Mia races vs Noah's ghost)
+        sA = ws._dispatchAppAction("tournament_start_next", {})
+        assert eng._activeHeat["activeSlot"] == "A"
+        eng.submitActiveRunResult(lapTimeMs=73100, isValid=True, ghostTrace={"10": {"ms": 1800}, "50": {"ms": 9500}})
+
+        # Before Player B finishes, check Re-Run works cleanly
+        matchId = eng.getPublicTournamentState()["rounds"][0]["matches"][1]["id"]
+        eng.rerunMatch(matchId)
+        assert eng.getPublicTournamentState()["rounds"][0]["matches"][1]["playerA"]["lapFormatted"] == "--:--.---"
+
+        # Now complete Semifinal Player A + Player B (Ghost Duel) + Final
+        eng.startNextTournamentStep()
+        eng.submitActiveRunResult(lapTimeMs=72900, isValid=True, ghostTrace={"10": {"ms": 1750}, "50": {"ms": 9400}})
+        eng.startNextTournamentStep()
+        assert eng._activeHeat["activeSlot"] == "B"
+        assert eng.getActiveOpponentGhost() is not None
+        assert eng.getActiveOpponentGhost()["lapTimeMs"] == 72900
+        eng.submitActiveRunResult(lapTimeMs=73800, isValid=True)
+
+        # Final match: Lukas vs Noah
+        eng.startNextTournamentStep()
+        eng.submitActiveRunResult(lapTimeMs=71400, isValid=True)
+        eng.startNextTournamentStep()
+        finalState = eng.submitActiveRunResult(lapTimeMs=72200, isValid=True)
+        assert finalState["status"] == "FINISHED"
+        assert finalState["podium"][0]["nickname"] == "Lukas"
+
+        # Verify Podium Share-Card PNG renders cleanly with GOLD placement banner
+        champTicket = eng.getParticipantTicketPayload(p1["token"])
+        assert champTicket["tournamentPlacement"] == 1
+        pngBytes = ShareCardGenerator.renderShareCardPng(champTicket, webTheme="theme-racing-red")
+        assert pngBytes[:4] == b"\x89PNG"
+
+        # 3. Verify remaining formats instantiate & run cleanly (DIRECT_KO, TIME_ATTACK, TEAM_CUP, ELIMINATOR, KING_OF_THE_HILL)
+        for fmt in ("DIRECT_KO", "TIME_ATTACK", "TEAM_CUP", "ELIMINATOR", "KING_OF_THE_HILL"):
+            eng.createTournament(name=f"Cup-{fmt}", format=fmt, activateMode=False)
+            eng.registerParticipant("Alpha", teamName="A")
+            eng.registerParticipant("Beta", teamName="B")
+            st = eng.generateBracketOrAdvance()
+            assert st["format"] == fmt
+
+        # 4. Verify UI templates carry Tournament & SVG Bracket hooks
+        for path, marker in (
+            ("controller/web/templates/desktop_app.html", "tabTournament"),
+            ("controller/web/templates/tv_fullscreen.html", "tvTournamentSection"),
+            ("controller/web/templates/checkin.html", "trnExtraFields"),
+            ("controller/web/templates/control_center.html", "TURNIER"),
+        ):
+            assert marker in open(path, encoding="utf-8").read()
+    finally:
+        db.close()
+

@@ -235,6 +235,73 @@ class QueueDatabaseManager:
                 """
             )
 
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS tournaments (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    format TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'REGISTRATION',
+                    trackName TEXT NOT NULL,
+                    lockedPreset TEXT NOT NULL DEFAULT 'Standard',
+                    lapsPerRun INTEGER NOT NULL DEFAULT 2,
+                    bracketSize INTEGER NOT NULL DEFAULT 8,
+                    trackLimitRule TEXT NOT NULL DEFAULT 'PENALTY_2S',
+                    requireTeam INTEGER NOT NULL DEFAULT 0,
+                    requireClass INTEGER NOT NULL DEFAULT 0,
+                    currentRound INTEGER NOT NULL DEFAULT 0,
+                    kingParticipantId INTEGER NULL,
+                    createdAt REAL NOT NULL,
+                    startedAt REAL NULL,
+                    finishedAt REAL NULL
+                );
+                """
+            )
+
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS tournament_participants (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    tournamentId INTEGER NOT NULL,
+                    token TEXT NOT NULL UNIQUE,
+                    ticketNumber INTEGER NOT NULL DEFAULT 1,
+                    nickname TEXT NOT NULL,
+                    teamName TEXT NOT NULL DEFAULT '',
+                    schoolClass TEXT NOT NULL DEFAULT '',
+                    seedRank INTEGER NULL,
+                    qualiLapMs INTEGER NULL,
+                    bestTournamentLapMs INTEGER NULL,
+                    streakWins INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'REGISTERED',
+                    eliminatedRound INTEGER NULL,
+                    createdAt REAL NOT NULL,
+                    FOREIGN KEY (tournamentId) REFERENCES tournaments(id) ON DELETE CASCADE
+                );
+                """
+            )
+
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS tournament_matches (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    tournamentId INTEGER NOT NULL,
+                    roundIdx INTEGER NOT NULL,
+                    matchOrder INTEGER NOT NULL,
+                    roundLabel TEXT NOT NULL,
+                    playerAId INTEGER NULL,
+                    playerBId INTEGER NULL,
+                    playerALapMs INTEGER NULL,
+                    playerBLapMs INTEGER NULL,
+                    playerAGhostJson TEXT NOT NULL DEFAULT '{}',
+                    winnerId INTEGER NULL,
+                    status TEXT NOT NULL DEFAULT 'PENDING',
+                    isGhostDuel INTEGER NOT NULL DEFAULT 0,
+                    updatedAt REAL NOT NULL,
+                    FOREIGN KEY (tournamentId) REFERENCES tournaments(id) ON DELETE CASCADE
+                );
+                """
+            )
+
             cur.execute("CREATE INDEX IF NOT EXISTS idx_queue_status_order ON queue_entries(status, positionOrder, id);")
             cur.execute("CREATE INDEX IF NOT EXISTS idx_laps_track_date ON lap_records(trackName, sessionDate, lapTimeMs);")
             self._conn.commit()

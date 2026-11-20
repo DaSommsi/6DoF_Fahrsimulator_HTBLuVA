@@ -162,7 +162,11 @@ class ShareCardGenerator:
             ticketPayload.get("completedAt") or ticketPayload.get("createdAt") or datetime.now().timestamp()
         ).strftime("%d.%m.%Y")
         badgeText = f"OFFICIAL TELEMETRY  ·  {dateStr}"
-        draw.rounded_rectangle([64, 232, 620, 290], radius=29, fill=(*brandRgba[:3], 34), outline=brandRgba, width=2)
+        placement = ticketPayload.get("tournamentPlacement")
+        if placement in (1, 2, 3):
+            medalMap = {1: "GOLD · CHAMPION #1", 2: "SILBER · PLATZ #2", 3: "BRONZE · PLATZ #3"}
+            badgeText = f"TURNIER PODIUM · {medalMap[placement]}"
+        draw.rounded_rectangle([64, 232, 680, 290], radius=29, fill=(*brandRgba[:3], 34), outline=brandRgba, width=2)
         draw.text((92, 247), badgeText, font=fTag, fill=txtMain)
 
     @staticmethod

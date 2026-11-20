@@ -55,18 +55,24 @@ class WebSocketHub:
         dbManager: QueueDatabaseManager,
         hardwareStatus: Dict[str, Any],
         trackMapSnapshot: Optional[Dict[str, Any]] = None,
+        tournamentSnapshot: Optional[Dict[str, Any]] = None,
+        tournamentEngine: Optional[Any] = None,
     ) -> None:
         """Serializes and pushes updated snapshots to all subscribed WebSocket clients."""
         if self._publicClients:
             publicState = dbManager.getPublicState(hardwareStatus=hardwareStatus)
             if trackMapSnapshot is not None:
                 publicState["trackMap"] = trackMapSnapshot
+            if tournamentSnapshot is not None:
+                publicState["tournament"] = tournamentSnapshot
             await self._sendToSet(self._publicClients, {"type": "state", "data": publicState})
 
         if self._adminClients:
             adminState = dbManager.getAdminState(hardwareStatus=hardwareStatus)
             if trackMapSnapshot is not None:
                 adminState["trackMap"] = trackMapSnapshot
+            if tournamentSnapshot is not None:
+                adminState["tournament"] = tournamentSnapshot
             await self._sendToSet(self._adminClients, {"type": "admin_state", "data": adminState})
 
         if self._ticketClients:
@@ -74,7 +80,8 @@ class WebSocketHub:
             payloadCache: Dict[str, Dict[str, Any]] = {}
             for tok in uniqueTokens:
                 try:
-                    payloadCache[tok] = dbManager.getTicketStatusPayload(tok)
+                    tPayload = tournamentEngine.getParticipantTicketPayload(tok) if tournamentEngine is not None else None
+                    payloadCache[tok] = tPayload if tPayload is not None else dbManager.getTicketStatusPayload(tok)
                 except QueueError:
                     continue
 
@@ -96,11 +103,19 @@ class WebSocketHub:
         dbManager: QueueDatabaseManager,
         hardwareStatus: Dict[str, Any],
         trackMapSnapshot: Optional[Dict[str, Any]] = None,
+        tournamentSnapshot: Optional[Dict[str, Any]] = None,
+        tournamentEngine: Optional[Any] = None,
     ) -> None:
         """Triggers a WebSocket broadcast safely from synchronous background threads."""
         if self._loop is not None and not self._loop.is_closed():
             asyncio.run_coroutine_threadsafe(
-                self.broadcastAll(dbManager, hardwareStatus, trackMapSnapshot=trackMapSnapshot),
+                self.broadcastAll(
+                    dbManager,
+                    hardwareStatus,
+                    trackMapSnapshot=trackMapSnapshot,
+                    tournamentSnapshot=tournamentSnapshot,
+                    tournamentEngine=tournamentEngine,
+                ),
                 self._loop,
             )
 

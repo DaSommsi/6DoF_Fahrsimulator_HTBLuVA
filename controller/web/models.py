@@ -44,6 +44,51 @@ class OperatingMode(str, Enum):
     MESSE     = "MESSE"
     FREE_PLAY = "FREE_PLAY"
     WARTUNG   = "WARTUNG"
+    TURNIER   = "TURNIER"
+
+
+TOURNAMENT_FORMATS = {
+    "QUALI_KO": "Qualifying + K.O.-Baum",
+    "DIRECT_KO": "Direktes 1v1 K.O.-Turnier",
+    "TIME_ATTACK": "Time-Attack Shootout",
+    "TEAM_CUP": "Team / Klassen-Cup",
+    "ELIMINATOR": "Eliminator (Ausscheidung)",
+    "KING_OF_THE_HILL": "King of the Hill",
+}
+
+
+class TournamentCreateRequest(BaseModel):
+    """Configuration payload to launch a standalone tournament event."""
+
+    name: str = Field(default="HEXADRIVE Cup", min_length=2, max_length=60)
+    format: str = Field(default="QUALI_KO")
+    trackName: Optional[str] = None
+    lockedPreset: str = "Standard"
+    lapsPerRun: int = Field(default=2, ge=1, le=20)
+    bracketSize: int = Field(default=8, ge=2, le=32)
+    trackLimitRule: str = Field(default="PENALTY_2S")
+    requireTeam: bool = False
+    requireClass: bool = False
+    activateMode: bool = True
+
+
+class TournamentRegisterRequest(BaseModel):
+    """Visitor registration request for active standalone tournament mode."""
+
+    nickname: str = Field(default="", min_length=2, max_length=32)
+    teamName: str = Field(default="", max_length=40)
+    schoolClass: str = Field(default="", max_length=24)
+    consentAccepted: bool = True
+
+
+class TournamentResultSubmitRequest(BaseModel):
+    """Result submission payload for active qualifying or bracket match heat."""
+
+    participantId: Optional[int] = None
+    matchId: Optional[int] = None
+    lapTimeMs: Optional[int] = None
+    lapTimeStr: Optional[str] = None
+    isValid: bool = True
 
 
 class CheckinRequest(BaseModel):

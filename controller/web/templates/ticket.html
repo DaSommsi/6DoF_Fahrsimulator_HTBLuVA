@@ -232,6 +232,14 @@
       const closedView = document.getElementById("closedTicketView");
       const pausedBox  = document.getElementById("pausedNoticeBox");
 
+      if (t.isTournament) {
+        document.getElementById("ticketHeaderNr").textContent = `Turnier #${String(t.ticketNumber).padStart(3, "0")} · ${t.tournamentName || "Cup"}`;
+        if (t.opponentNickname) {
+          document.getElementById("alertStage1").classList.remove("hidden");
+          document.getElementById("alertStage1").innerHTML = `<div style="font-size:18px;font-weight:800;">${escapeHtml(t.stageLabel || "K.O.-RUNDE")}</div><div>Dein nächster Gegner: <strong>${escapeHtml(t.opponentNickname)}</strong></div>`;
+        }
+      }
+
       if (t.status === "COMPLETED") {
         localStorage.removeItem(TOKEN_STORAGE_KEY);
         statusView.classList.add("hidden");

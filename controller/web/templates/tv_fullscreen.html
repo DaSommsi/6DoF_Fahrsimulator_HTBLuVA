@@ -25,6 +25,21 @@
       NEUER STRECKENREKORD! <span id="tvRecordText" class="mono"></span>
     </div>
 
+    <!-- Tournament Mode Broadcast Card (1v1 VS + SVG Bracket + Top-3 Podium) -->
+    <section id="tvTournamentSection" class="card hidden" style="border-color: #fbbf24; border-width: 2px; margin-bottom: 16px;">
+      <div class="card-title" style="font-size: 17px;">
+        <span id="tvTrnTitle">TURNIER LIVE</span>
+        <span id="tvTrnFormatBadge" class="badge badge-accent mono">--</span>
+      </div>
+      <div id="tvTrnDuelBanner" class="alert-box hidden" style="display:flex; justify-content:space-around; align-items:center; font-size:20px; font-weight:800; background:rgba(16,185,129,0.12); border:1px solid #10b981; margin-bottom:12px;">
+        <span id="tvTrnDuelA">--</span>
+        <span class="badge badge-accent">1v1 GHOST DUELL</span>
+        <span id="tvTrnDuelB">--</span>
+      </div>
+      <div id="tvTrnPodiumBanner" class="alert-box hidden" style="text-align:center; font-size:18px; font-weight:800; background:rgba(251,191,36,0.16); border:1px solid #fbbf24; margin-bottom:12px;"></div>
+      <div id="tvTrnBracketHost"></div>
+    </section>
+
     <!-- E-Stop Banner -->
     <div id="tvEStopBanner" class="alert-box alert-err hidden" style="font-size: 18px; font-weight: 700; text-align: center;">
       NOT-AUS AKTIV · Plattform gestoppt · Bitte kurz warten
@@ -150,6 +165,7 @@
   </main>
 
   <script src="/static/track_map_renderer.js"></script>
+  <script src="/static/tournament_ui.js"></script>
   <script>
     let latestState = null;
     let lastQrBaseUrl = "";
@@ -320,6 +336,40 @@
 
       const attractPill = document.getElementById("tvAttractPill");
       if (attractPill) attractPill.classList.toggle("hidden", Boolean(state.activeDriver));
+
+      // Tournament Broadcast Panel
+      const trnSec = document.getElementById("tvTournamentSection");
+      const trn = state.tournament;
+      if (trnSec) {
+        if (s.operatingMode === "TURNIER" && trn && trn.active) {
+          trnSec.classList.remove("hidden");
+          document.getElementById("tvTrnTitle").textContent = `${trn.name} · ${trn.status}`;
+          document.getElementById("tvTrnFormatBadge").textContent = trn.formatLabel || trn.format;
+
+          const duelEl = document.getElementById("tvTrnDuelBanner");
+          if (trn.activeMatch) {
+            duelEl.classList.remove("hidden");
+            document.getElementById("tvTrnDuelA").textContent = `${trn.activeMatch.playerA?.nickname || "--"} (${trn.activeMatch.playerA?.lapFormatted || "--"})`;
+            document.getElementById("tvTrnDuelB").textContent = `${trn.activeMatch.playerB?.nickname || "BYE"} (${trn.activeMatch.playerB?.lapFormatted || "--"})`;
+          } else {
+            duelEl.classList.add("hidden");
+          }
+
+          const podEl = document.getElementById("tvTrnPodiumBanner");
+          if (trn.status === "FINISHED" && Array.isArray(trn.podium) && trn.podium.length) {
+            podEl.classList.remove("hidden");
+            podEl.innerHTML = trn.podium.map((p) => `#${p.place} ${escapeHtml(p.nickname)} (${escapeHtml(p.bestLapFormatted)})`).join(" &nbsp;|&nbsp; ");
+          } else {
+            podEl.classList.add("hidden");
+          }
+
+          if (window.HexaTournamentUI) {
+            window.HexaTournamentUI.renderBracketSvg(document.getElementById("tvTrnBracketHost"), trn);
+          }
+        } else {
+          trnSec.classList.add("hidden");
+        }
+      }
     }
 
     setInterval(() => {
