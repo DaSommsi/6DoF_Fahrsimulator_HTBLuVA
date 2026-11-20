@@ -65,6 +65,7 @@ class AutomatedSessionEngine:
         self.joystick      = joystickReader or WindowsJoystickReader()
         self.mockSender    = mockSender
         self.onStateChanged = onStateChanged
+        self.trackMapBuilder: Optional[Any] = None
 
         self._lock = threading.RLock()
         self._thread: Optional[threading.Thread] = None
@@ -769,6 +770,13 @@ class AutomatedSessionEngine:
                 validLaps=(1 if isValidLap and finalMs else 0),
                 isValidLap=isValidLap,
             )
+            if self.trackMapBuilder is not None:
+                self.trackMapBuilder.commitCompletedLap(
+                    trackName=completed["trackName"],
+                    nickname=completed["nickname"],
+                    lapTimeMs=finalMs,
+                    isValid=isValidLap,
+                )
 
             self.lastSummary = {
                 "nickname": completed["nickname"],

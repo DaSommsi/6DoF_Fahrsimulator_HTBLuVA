@@ -26,6 +26,7 @@ from controller.kinematics import StewartKinematics
 from controller.profile_manager import ProfileManager
 from controller.serial_client import EspSerialClient
 from controller.session_engine import AutomatedSessionEngine, SessionPhase
+from controller.track_map_builder import TrackMapBuilder
 from controller.web.database import QueueDatabaseManager, QueueError
 from controller.web.legal_texts import getLegalDocuments
 from controller.web.models import (
@@ -92,6 +93,9 @@ class HexaDriveWebServer:
         self.onStateChanged: Optional[Callable[[], None]] = None
         self._publicCache: Optional[Dict[str, Any]] = None
         self._publicCacheTs: float = 0.0
+        self.trackMapBuilder = TrackMapBuilder(dbManager=self.db)
+        if self.sessionEngine is not None:
+            self.sessionEngine.trackMapBuilder = self.trackMapBuilder
 
         webRoot          = os.path.dirname(os.path.abspath(__file__))
         self._staticDir  = os.path.join(webRoot, "static")
@@ -122,6 +126,8 @@ class HexaDriveWebServer:
             self.motionStudio = motionStudio
         if controlHub is not None:
             self.controlHub = controlHub
+        if sessionEngine is not None:
+            sessionEngine.trackMapBuilder = self.trackMapBuilder
         self._ownsAutomation = False
 
     def _ensureMotionStudio(self) -> Any:
@@ -166,8 +172,9 @@ class HexaDriveWebServer:
             "session": engine.getEngineSnapshot(),
             "motion": self.getMotionSnapshot(),
             "twin": twin.getSnapshot(),
+            "trackMap": self.getTrackMapSnapshot(),
             "settings": settings,
-            "public": self.db.getPublicState(hardwareStatus=hwSnap),
+            "public": {**self.db.getPublicState(hardwareStatus=hwSnap), "trackMap": self.getTrackMapSnapshot()},
             "adminQueue": adminFull,
             "recentHistory": adminFull.get("adminQueue", {}).get("recentHistory", []),
             "hardware": hwSnap,
@@ -206,7 +213,32 @@ class HexaDriveWebServer:
         frame["activePreset"]  = self.profileMgr.activePreset if self.profileMgr else "Standard"
         frame["wheelbaseFfb"]  = engine.wheelbaseMgr.currentFfbPercent if engine.wheelbaseMgr else 70
         frame["twin"]          = twin.getSnapshot()
+        frame["trackMap"]      = self.getTrackMapSnapshot()
         self.wsHub.scheduleAppBroadcast({"type": "app_telemetry", "data": frame})
+
+    def getTrackMapSnapshot(self) -> Dict[str, Any]:
+        """Builds live 2D track-map & ghost-duel payload from active telemetry."""
+        settings = self.db.getAllSettings()
+        activeTrack = str(settings.get("activeTrack", "Red Bull Ring (Spielberg)"))
+        mod = getattr(self.motionStudio, "_activeTelemetryModule", None) or self.f1Module
+        snap = mod.getSnapshot() if mod is not None else None
+        engine = self.sessionEngine
+        driverName = "Bereit"
+        deltaMs = 0
+        if engine is not None and engine.driverEntry is not None:
+            driverName = str(engine.driverEntry.get("nickname", "Fahrer"))
+        if mod is not None and snap is not None and snap.isConnected and hasattr(mod, "computeLiveDeltaMs"):
+            refMs = (
+                (engine.bestValidLapMs if engine else None)
+                or (snap.bestSessionLapMs if snap.bestSessionLapMs > 0 else None)
+            )
+            deltaMs = int(mod.computeLiveDeltaMs(refMs))
+        return self.trackMapBuilder.ingestTelemetry(
+            snap=snap,
+            activeTrack=activeTrack,
+            driverNickname=driverName,
+            deltaMs=deltaMs,
+        )
 
     def _ensureSessionEngine(self) -> AutomatedSessionEngine:
         """Lazily initializes an isolated SessionEngine for standalone web-only or test runs."""
@@ -241,6 +273,7 @@ class HexaDriveWebServer:
             mockSender=self.mockSender,
             onStateChanged=self._broadcastFromSyncThread,
         )
+        self.sessionEngine.trackMapBuilder = self.trackMapBuilder
         self._ownsAutomation = True
         return self.sessionEngine
 
@@ -396,12 +429,17 @@ class HexaDriveWebServer:
             self._publicCacheTs = nowMono
         else:
             self._publicCache["hardware"] = hwSnap
+        self._publicCache["trackMap"] = self.getTrackMapSnapshot()
         return self._publicCache
 
     async def _broadcastChange(self) -> None:
         """Broadcasts updated queue/settings state via WebSockets and notifies local UI callback."""
         self._publicCacheTs = 0.0
-        await self.wsHub.broadcastAll(self.db, self.getHardwareSnapshot())
+        await self.wsHub.broadcastAll(
+            self.db,
+            self.getHardwareSnapshot(),
+            trackMapSnapshot=self.getTrackMapSnapshot(),
+        )
         if self.wsHub.hasAppClients:
             await self.wsHub.broadcastAppFrame({"type": "app_state", "data": self.getDesktopAppState()})
         self._invokeLocalStateCallback()
@@ -427,7 +465,11 @@ class HexaDriveWebServer:
     def _broadcastFromSyncThread(self) -> None:
         """Schedules WebSocket broadcast from synchronous UI threads and triggers local listener."""
         self._publicCacheTs = 0.0
-        self.wsHub.scheduleBroadcast(self.db, self.getHardwareSnapshot())
+        self.wsHub.scheduleBroadcast(
+            self.db,
+            self.getHardwareSnapshot(),
+            trackMapSnapshot=self.getTrackMapSnapshot(),
+        )
         if self.wsHub.hasAppClients:
             self.wsHub.scheduleAppBroadcast({"type": "app_state", "data": self.getDesktopAppState()})
         self._invokeLocalStateCallback()
@@ -787,6 +829,11 @@ class HexaDriveWebServer:
             except ValueError as exc:
                 raise QueueError(str(exc), 400) from exc
 
+        if action == "reset_track_map":
+            trackName = str(payload.get("trackName") or self.db.getAllSettings().get("activeTrack", ""))
+            self.trackMapBuilder.resetTrackLayout(trackName)
+            return {"message": f"Streckenkarte für '{trackName}' zurückgesetzt — lernt mit nächster Fahrt neu."}
+
         raise QueueError(f"Unbekannte App-Aktion: {action}", 400)
 
     def triggerCallNext(self) -> Dict[str, Any]:
@@ -943,7 +990,9 @@ class HexaDriveWebServer:
 
         @app.get("/api/state")
         async def apiPublicState():
-            return self.db.getPublicState(hardwareStatus=self.getHardwareSnapshot())
+            data = self.db.getPublicState(hardwareStatus=self.getHardwareSnapshot())
+            data["trackMap"] = self.getTrackMapSnapshot()
+            return data
 
         @app.post("/api/checkin")
         async def apiCheckin(body: CheckinRequest, request: Request):
@@ -1270,7 +1319,21 @@ class HexaDriveWebServer:
                 "session": engine.getEngineSnapshot(),
                 "motion": self.getMotionSnapshot(),
                 "hardware": self.getHardwareSnapshot(),
+                "trackMap": self.getTrackMapSnapshot(),
             }
+
+        @app.post("/api/admin/track-map/reset")
+        async def apiResetTrackMap(
+            trackName: Optional[str] = Query(default=None),
+            authorization: Optional[str] = Header(default=None),
+            admin_token: Optional[str] = Query(default=None),
+            hexadrive_admin: Optional[str] = Cookie(default=None),
+        ):
+            requireAdmin(authorization, admin_token, hexadrive_admin)
+            target = trackName or self.db.getAllSettings().get("activeTrack", "Red Bull Ring (Spielberg)")
+            self.trackMapBuilder.resetTrackLayout(target)
+            await self._broadcastChange()
+            return {"status": "reset", "trackName": target, "trackMap": self.getTrackMapSnapshot()}
 
         @app.post("/api/session/overlay/select")
         async def apiOverlaySelect(body: OverlaySelectRequest):
@@ -1719,9 +1782,11 @@ class HexaDriveWebServer:
                     except QueueError:
                         await websocket.send_json({"type": "error", "detail": "Ticket nicht gefunden."})
                 else:
+                    pubData = self.db.getPublicState(hardwareStatus=self.getHardwareSnapshot())
+                    pubData["trackMap"] = self.getTrackMapSnapshot()
                     await websocket.send_json({
                         "type": "state",
-                        "data": self.db.getPublicState(hardwareStatus=self.getHardwareSnapshot()),
+                        "data": pubData,
                     })
 
                 while True:

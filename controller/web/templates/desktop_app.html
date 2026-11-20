@@ -265,6 +265,27 @@
               </div>
             </div>
           </div>
+
+          <div class="glass-card stagger" style="margin-top: 1.1rem;">
+            <div class="card-header">
+              <div>
+                <h3 class="card-title">Live 2D Streckenkarte &amp; Battle-Zoom</h3>
+                <span id="dashTrackMapSub" class="card-subtitle font-mono">Fahrer vs. #1 Ghost · Dynamischer ±120m Sektor-Zoom</span>
+              </div>
+              <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
+                <select id="dashTrackZoomSelect" class="glass-select" style="padding:0.25rem 0.65rem; font-size:0.78rem;"
+                  onchange="if (window.HexaTrackMapRenderer) window.HexaTrackMapRenderer.setZoomAll(this.value)">
+                  <option value="auto">Zoom: Auto-Duell</option>
+                  <option value="on">Lupe: Immer An</option>
+                  <option value="off">Lupe: Aus</option>
+                </select>
+                <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('reset_track_map')">Karte neu anlernen</button>
+              </div>
+            </div>
+            <div style="position:relative; width:100%; height:235px; border-radius:var(--radius-md, 12px); background:rgba(6, 10, 18, 0.52); border:1px solid var(--color-border); overflow:hidden;">
+              <canvas id="dashTrackMapCanvas" style="width:100%; height:100%; display:block;"></canvas>
+            </div>
+          </div>
         </section>
 
         <!-- ================================================================
@@ -1302,6 +1323,7 @@
   <div id="app-toast" role="status" aria-live="polite"></div>
 
   <script id="initialAppState" type="application/json">{{ initialAppStateJson | safe }}</script>
+  <script src="/static/track_map_renderer.js"></script>
   <script src="/static/dev_simulator.js"></script>
   <script src="/static/desktop_app.js"></script>
 </body>
