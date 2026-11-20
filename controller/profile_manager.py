@@ -8,10 +8,21 @@ from controller.config import (
     BUILTIN_PRESETS,
     DEFAULT_CONFIG_PATH,
     DEFAULT_RUNNING_INTERVAL_US,
+    DEFAULT_TRANSIT_INTERVAL_US,
     HardwareConfig,
     MotionTuningConfig,
     PRESET_RUNNING_INTERVAL_US,
 )
+
+
+SUPPORTED_GAME_NAMES = [
+    "F1 24",
+    "F1 23",
+    "Assetto Corsa Competizione",
+    "EA Sports WRC",
+    "Forza Motorsport",
+    "Generic UDP JSON",
+]
 
 
 class ProfileManager:
@@ -29,14 +40,14 @@ class ProfileManager:
         self.activePreset = "Standard"
 
         self._presetsByGame = {
-            "F1 24": copy.deepcopy(BUILTIN_PRESETS)
+            game: copy.deepcopy(BUILTIN_PRESETS) for game in SUPPORTED_GAME_NAMES
         }
 
         self.loadConfig()
 
     def getAvailableGames(self):
-        """Returns the list of supported game modules."""
-        return ["F1 24"]
+        """Returns the list of supported game telemetry modules."""
+        return list(SUPPORTED_GAME_NAMES)
 
     def getPresetNames(self, gameName=None):
         """Returns all preset names (built-in + custom) for the selected game."""
@@ -45,7 +56,7 @@ class ProfileManager:
         return list(gamePresets.keys())
 
     def selectPreset(self, presetName):
-        """Applies the named preset to the live tuning config and saves."""
+        """Applies the named preset (including per-preset motor speed) to live tuning & hardware."""
         gamePresets = self._presetsByGame.setdefault(
             self.selectedGame, copy.deepcopy(BUILTIN_PRESETS)
         )
@@ -54,10 +65,16 @@ class ProfileManager:
             return False
 
         self.activePreset = presetName
-        self.tuning.fromDict(gamePresets[presetName])
-        self.hardware.runningIntervalUs = PRESET_RUNNING_INTERVAL_US.get(
-            presetName,
-            DEFAULT_RUNNING_INTERVAL_US,
+        presetData = gamePresets[presetName]
+        self.tuning.fromDict(presetData)
+        presetSpeed = presetData.get(
+            "runningIntervalUs",
+            PRESET_RUNNING_INTERVAL_US.get(presetName, DEFAULT_RUNNING_INTERVAL_US),
+        )
+        self.hardware.runningIntervalUs = max(1000, min(10000, int(presetSpeed)))
+        self.hardware.transitIntervalUs = max(
+            1200,
+            min(10000, int(presetData.get("transitIntervalUs", DEFAULT_TRANSIT_INTERVAL_US))),
         )
         self.saveConfig()
         return True
@@ -68,6 +85,9 @@ class ProfileManager:
         smoothingAlpha=None,
         axisScale=None,
         runningIntervalUs=None,
+        antiOscillationEnabled=None,
+        antiPogoEnabled=None,
+        washoutEnabled=None,
     ):
         """Applies temporary live motion overrides in memory without mutating saved presets."""
         if masterIntensity is not None:
@@ -92,7 +112,18 @@ class ProfileManager:
                 setattr(self.tuning, axisAttr, round(baseVal * scale, 3))
 
         if runningIntervalUs is not None:
-            self.hardware.runningIntervalUs = max(1200, min(10000, int(runningIntervalUs)))
+            clampedUs = max(1000, min(10000, int(runningIntervalUs)))
+            self.hardware.runningIntervalUs = clampedUs
+            self.tuning.runningIntervalUs = clampedUs
+
+        if antiOscillationEnabled is not None:
+            self.tuning.antiOscillationEnabled = bool(antiOscillationEnabled)
+
+        if antiPogoEnabled is not None:
+            self.tuning.antiPogoEnabled = bool(antiPogoEnabled)
+
+        if washoutEnabled is not None:
+            self.tuning.washoutEnabled = bool(washoutEnabled)
 
     def saveCurrentToActivePreset(self):
         """Stores the current live tuning values into the currently active preset and saves JSON."""
@@ -167,10 +198,12 @@ class ProfileManager:
             self.hardware.fromDict(data["hardware"])
 
         loadedPresets = data.get("presetsByGame")
-        if isinstance(loadedPresets, dict) and "F1 24" in loadedPresets:
-            merged = copy.deepcopy(BUILTIN_PRESETS)
-            merged.update(loadedPresets["F1 24"])
-            self._presetsByGame["F1 24"] = merged
+        if isinstance(loadedPresets, dict):
+            for gameName, gameMap in loadedPresets.items():
+                if isinstance(gameMap, dict):
+                    merged = copy.deepcopy(BUILTIN_PRESETS)
+                    merged.update(gameMap)
+                    self._presetsByGame[gameName] = merged
 
         if "activeTuning" in data and isinstance(data["activeTuning"], dict):
             self.tuning.fromDict(data["activeTuning"])

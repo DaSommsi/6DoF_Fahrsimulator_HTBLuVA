@@ -285,12 +285,14 @@ class HexaDriveWebServer:
         }
 
     def getMotionSnapshot(self) -> Dict[str, Any]:
-        """Returns current live 6DoF tuning intensities, ESP step speed, and FFB level."""
+        """Returns current live 6DoF tuning intensities, ESP step speed, protection toggles, and FFB level."""
         if self.profileMgr is None:
             self._ensureSessionEngine()
 
         tuning = self.profileMgr.tuning
         hw     = self.profileMgr.hardware
+        intervalUs = max(1000, int(hw.runningIntervalUs))
+        speedDegPerSec = round(90000.0 / float(intervalUs), 1)
         ffbPct = (
             int(self.sessionEngine.wheelbaseMgr.currentFfbPercent)
             if self.sessionEngine is not None and self.sessionEngine.wheelbaseMgr is not None
@@ -301,7 +303,11 @@ class HexaDriveWebServer:
             "masterIntensity": round(float(tuning.masterIntensity), 3),
             "smoothingAlpha": round(float(tuning.smoothingAlpha), 3),
             "axisScale": round(float(self._liveAxisScale), 3),
-            "runningIntervalUs": int(hw.runningIntervalUs),
+            "runningIntervalUs": intervalUs,
+            "runningSpeedDegPerSec": speedDegPerSec,
+            "antiOscillationEnabled": bool(tuning.antiOscillationEnabled),
+            "antiPogoEnabled": bool(tuning.antiPogoEnabled),
+            "washoutEnabled": bool(tuning.washoutEnabled),
             "wheelbaseFfbPercent": ffbPct,
         }
 
@@ -487,6 +493,9 @@ class HexaDriveWebServer:
 
         if action == "set_active_game":
             game = studio.setActiveGame(str(payload.get("gameName", "F1 24")))
+            self.db.updateSettings({"activeGame": game})
+            if self.sessionEngine is not None:
+                self.sessionEngine.invalidateCaches()
             return {"message": f"Spiel gesetzt: {game}"}
 
         if action == "toggle_overlay":
@@ -537,7 +546,7 @@ class HexaDriveWebServer:
             return {"message": f"Preset aktiviert: {name}"}
 
         if action == "update_tuning":
-            studio.updateTuningParam(str(payload.get("key", "")), float(payload.get("value", 0.0)))
+            studio.updateTuningParam(str(payload.get("key", "")), payload.get("value", 0.0))
             return {"message": "Tuning live aktualisiert"}
 
         if action == "toggle_invert":
@@ -1422,6 +1431,9 @@ class HexaDriveWebServer:
                     body.smoothingAlpha,
                     body.axisScale,
                     body.runningIntervalUs,
+                    body.antiOscillationEnabled,
+                    body.antiPogoEnabled,
+                    body.washoutEnabled,
                 )
             ):
                 self.profileMgr.applyLiveOverride(
@@ -1429,6 +1441,9 @@ class HexaDriveWebServer:
                     smoothingAlpha=body.smoothingAlpha,
                     axisScale=body.axisScale,
                     runningIntervalUs=body.runningIntervalUs,
+                    antiOscillationEnabled=body.antiOscillationEnabled,
+                    antiPogoEnabled=body.antiPogoEnabled,
+                    washoutEnabled=body.washoutEnabled,
                 )
                 if body.axisScale is not None:
                     self._liveAxisScale = round(float(body.axisScale), 3)

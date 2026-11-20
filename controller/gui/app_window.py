@@ -19,6 +19,8 @@ from controller.config import (
     MIN_SERVO_ANGLE_RAD,
     NEUTRAL_ANGLE_RAD,
 )
+from controller.games import createTelemetryModule
+from controller.games.base_game import IGameTelemetrySource
 from controller.games.f1_telemetry import F1TelemetryModule
 from controller.kinematics import PlatformPose, StewartKinematics
 from controller.profile_manager import ProfileManager
@@ -52,6 +54,7 @@ class SimulatorControlCenterApp:
             serialClient=self._serial,
             udpPort=self._profileMgr.hardware.f1UdpPort,
         )
+        self._activeTelemetryModule: IGameTelemetrySource = self._f1Module
 
         self._lock = threading.RLock()
         self._sineActive: bool = False
@@ -161,32 +164,56 @@ class SimulatorControlCenterApp:
     # =========================================================================
 
     def setActiveGame(self, gameName: str) -> str:
-        """Selects the active simulator game profile and saves config."""
+        """Selects the active simulator game profile, swaps telemetry adapter if needed, and saves config."""
         with self._lock:
-            if gameName in self._profileMgr.getAvailableGames():
-                self._profileMgr.selectedGame = gameName
-                self._profileMgr.saveConfig()
+            if gameName not in self._profileMgr.getAvailableGames():
+                return self._profileMgr.selectedGame
+
+            wasRunning = bool(self._activeTelemetryModule.isRunning)
+            if wasRunning and hasattr(self._activeTelemetryModule, "stopBackground"):
+                self._activeTelemetryModule.stopBackground()
+
+            self._profileMgr.selectedGame = gameName
+            if gameName in ("F1 24", "F1 23"):
+                self._activeTelemetryModule = self._f1Module
+                port = self._profileMgr.hardware.f1UdpPort
+            else:
+                self._activeTelemetryModule = createTelemetryModule(
+                    gameName=gameName,
+                    kinematics=self._kinematics,
+                    serialClient=self._serial,
+                )
+                port = getattr(self._activeTelemetryModule, "udpPort", self._profileMgr.hardware.f1UdpPort)
+
+            if wasRunning:
+                self._activeTelemetryModule.startBackground(udpPort=port)
+
+            self._profileMgr.saveConfig()
             return self._profileMgr.selectedGame
 
     def toggleF1Telemetry(self, enabled: Optional[bool] = None, udpPort: Optional[int] = None) -> bool:
-        """Starts or stops the background F1 23/24 UDP telemetry listener."""
+        """Starts or stops the background telemetry listener for the currently selected game."""
         with self._lock:
-            target = (not self._f1Module.isRunning) if enabled is None else bool(enabled)
+            mod = self._activeTelemetryModule
+            target = (not mod.isRunning) if enabled is None else bool(enabled)
             if not target:
-                if self._f1Module.isRunning:
-                    self._f1Module.stopBackground()
+                if mod.isRunning:
+                    mod.stopBackground()
                 return False
 
             if self._sineActive:
                 self.toggleSineGenerator(enabled=False)
 
+            targetPort = mod.udpPort
             if udpPort is not None:
-                self._profileMgr.hardware.f1UdpPort = max(1024, min(65535, int(udpPort)))
-                self._profileMgr.saveConfig()
+                targetPort = max(1024, min(65535, int(udpPort)))
+                if mod is self._f1Module:
+                    self._profileMgr.hardware.f1UdpPort = targetPort
+                    self._profileMgr.saveConfig()
 
-            ok = self._f1Module.startBackground(udpPort=self._profileMgr.hardware.f1UdpPort)
-            self._lastTelemetryError = "" if ok else (self._f1Module.lastError or "UDP start failed")
-            return bool(self._f1Module.isRunning)
+            ok = mod.startBackground(udpPort=targetPort)
+            self._lastTelemetryError = "" if ok else (mod.lastError or "Telemetrie Start fehlgeschlagen")
+            return bool(mod.isRunning)
 
     # =========================================================================
     # PRESET & 6DOF MOTION TUNING (SIMTOOLS)
@@ -202,9 +229,25 @@ class SimulatorControlCenterApp:
                 self._serial.appendLog(f"PROFIL: Preset '{presetName}' aktiviert.")
             return ok
 
-    def updateTuningParam(self, key: str, value: float) -> Dict[str, Any]:
-        """Updates one MotionTuningConfig field live and saves the active preset."""
-        limits = {
+    def updateTuningParam(self, key: str, value: Any) -> Dict[str, Any]:
+        """Updates one MotionTuningConfig field (scalar or protection toggle) and saves active preset."""
+        boolFields = {
+            "antiOscillationEnabled",
+            "antiPogoEnabled",
+            "washoutEnabled",
+            "roadTextureEnabled",
+            "rpmVibrationEnabled",
+            "speedScalingEnabled",
+            "softRampEnabled",
+            "softKneeEnabled",
+        }
+        intLimits = {
+            "runningIntervalUs":            (1000, 10000),
+            "transitIntervalUs":            (1200, 10000),
+            "oscillationReversalThreshold": (2, 8),
+            "pogoReversalThreshold":        (2, 8),
+        }
+        floatLimits = {
             "masterIntensity":      (0.0, 2.5),
             "smoothingAlpha":       (0.05, 1.0),
             "pitchIntensity":       (0.0, 2.5),
@@ -221,10 +264,32 @@ class SimulatorControlCenterApp:
             "lateralSwayCmPerG":    (0.0, 15.0),
             "verticalHeaveCmPerG":  (0.0, 15.0),
             "yawDegPerRadSec":      (0.0, 25.0),
+            "oscillationDampingPct":(0.15, 1.0),
+            "oscillationWindowSec": (0.8, 4.0),
+            "pogoDampingPct":       (0.15, 1.0),
+            "maxAngularSlewRadPerSec": (0.8, 8.0),
+            "washoutDecayHz":       (0.05, 1.5),
+            "roadTextureGain":      (0.0, 1.5),
+            "rpmVibrationGain":     (0.0, 1.0),
+            "speedScalingGain":     (0.0, 1.0),
         }
         with self._lock:
-            if key in limits:
-                minV, maxV = limits[key]
+            if key in boolFields:
+                setattr(self._profileMgr.tuning, key, bool(value))
+                self._profileMgr.saveCurrentToActivePreset()
+            elif key in intLimits:
+                minV, maxV = intLimits[key]
+                clamped = max(minV, min(maxV, int(round(float(value)))))
+                setattr(self._profileMgr.tuning, key, clamped)
+                if key == "runningIntervalUs":
+                    self._profileMgr.hardware.runningIntervalUs = clamped
+                    self._serial.applyHardwareConfig(self._profileMgr.hardware)
+                elif key == "transitIntervalUs":
+                    self._profileMgr.hardware.transitIntervalUs = clamped
+                    self._serial.applyHardwareConfig(self._profileMgr.hardware)
+                self._profileMgr.saveCurrentToActivePreset()
+            elif key in floatLimits:
+                minV, maxV = floatLimits[key]
                 clamped = round(max(minV, min(maxV, float(value))), 3)
                 setattr(self._profileMgr.tuning, key, clamped)
                 self._profileMgr.saveCurrentToActivePreset()
@@ -520,11 +585,12 @@ class SimulatorControlCenterApp:
 
     def getFastTelemetryFrame(self) -> Dict[str, Any]:
         """Returns lightweight 60 Hz telemetry payload (G-forces, 6DoF pose, angles, sensors)."""
-        if self._f1Module.isRunning:
-            pose  = self._f1Module.lastPose
-            gLong = float(self._f1Module.lastGLong)
-            gLat  = float(self._f1Module.lastGLat)
-            gVert = float(self._f1Module.lastGVert)
+        mod = self._activeTelemetryModule
+        if mod.isRunning:
+            pose  = mod.lastPose
+            gLong = float(mod.lastGLong)
+            gLat  = float(mod.lastGLat)
+            gVert = float(mod.lastGVert)
         else:
             pose  = self._currentPose
             gLong = 0.0
@@ -532,11 +598,13 @@ class SimulatorControlCenterApp:
             gVert = 0.0
 
         hwStatus = self._serial.hardwareStatus
+        diag = self._kinematics.getFilterDiagnostics() if hasattr(self._kinematics, "getFilterDiagnostics") else {}
         return {
-            "udpRunning": bool(self._f1Module.isRunning),
-            "udpReceiving": bool(self._f1Module.isRunning and self._f1Module.isReceivingPackets),
-            "udpRateHz": round(float(self._f1Module.packetRateHz), 1),
-            "udpPort": int(self._f1Module.udpPort),
+            "udpRunning": bool(mod.isRunning),
+            "udpReceiving": bool(mod.isRunning and mod.isReceivingPackets),
+            "udpRateHz": round(float(mod.packetRateHz), 1),
+            "udpPort": int(mod.udpPort),
+            "filterDiagnostics": diag,
             "gForces": {
                 "long": round(gLong, 2),
                 "lat": round(gLat, 2),
@@ -592,7 +660,7 @@ class SimulatorControlCenterApp:
                 "singleMotorsRad": [round(float(a), 3) for a in self._singleMotorAnglesRad],
                 "logPacketTx": bool(self._serial.logPacketTx),
                 "serialLogs": self._serial.getLogLines()[-120:],
-                "error": self._lastTelemetryError or self._f1Module.lastError,
+                "error": self._lastTelemetryError or self._activeTelemetryModule.lastError,
             }
         )
         return frame
