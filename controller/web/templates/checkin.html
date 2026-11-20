@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="de" class="{{ webTheme }}">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -243,11 +243,14 @@
     const WEB_THEMES = ["theme-oled", "theme-racing-red", "theme-nordic-ice", "theme-esport-neon", "theme-industrial", "theme-moza", "theme-light-auto"];
 
     function applyWebThemeClass(themeName) {
-      WEB_THEMES.forEach((cls) => document.body.classList.remove(cls));
-      if (themeName && WEB_THEMES.includes(themeName)) {
-        document.body.classList.add(themeName);
-      }
+      const clean = themeName && WEB_THEMES.includes(themeName) ? themeName : "";
+      [document.documentElement, document.body].forEach((el) => {
+        if (!el) return;
+        WEB_THEMES.forEach((cls) => el.classList.remove(cls));
+        if (clean) el.classList.add(clean);
+      });
     }
+    applyWebThemeClass("{{ webTheme }}");
 
     function applyPublicState(state) {
       const s = state.settings;

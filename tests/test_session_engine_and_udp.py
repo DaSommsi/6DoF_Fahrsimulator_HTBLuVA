@@ -1187,6 +1187,8 @@ def test_dualThemeSeparationAndWebHoloGlassUi(tmp_path, monkeypatch):
                 "Outfit",
                 "JetBrains Mono",
                 "backdrop-filter",
+                "body::before",
+                "html.theme-oled",
                 "theme-oled",
                 "theme-racing-red",
                 "theme-nordic-ice",
@@ -1217,8 +1219,24 @@ def test_dualThemeSeparationAndWebHoloGlassUi(tmp_path, monkeypatch):
             for route in ("/tv", "/checkin", "/", "/legal/dsgvo"):
                 page = testClient.get(route)
                 assert page.status_code == 200
+                assert '<html lang="de" class="theme-oled">' in page.text
                 assert '<body class="theme-oled">' in page.text
                 assert '<body class="theme-racing-red">' not in page.text
+
+            controlCenterPage = testClient.get("/")
+            for ccMarker in (
+                "admin-kpi-strip",
+                "adminSubLive",
+                "adminSubMotion",
+                "adminSubHistory",
+                "ccSetSubMode",
+                "ccSetSubTimers",
+                "ccSetSubHud",
+                "setWebTheme",
+                "queueSearchInput",
+                "settings-sticky-bar",
+            ):
+                assert ccMarker in controlCenterPage.text
 
             ticketCreate = testClient.post(
                 "/api/checkin",
@@ -1232,7 +1250,17 @@ def test_dualThemeSeparationAndWebHoloGlassUi(tmp_path, monkeypatch):
 
             ticketPage = testClient.get(f"/ticket/{tok}")
             assert ticketPage.status_code == 200
+            assert '<html lang="de" class="theme-oled">' in ticketPage.text
             assert '<body class="theme-oled">' in ticketPage.text
+
+            ccUpdate = testClient.put(
+                "/api/admin/settings",
+                json={"webTheme": "theme-racing-red"},
+                headers=headers,
+            )
+            assert ccUpdate.status_code == 200
+            assert ccUpdate.json()["webTheme"] == "theme-racing-red"
+            assert '<body class="theme-racing-red">' in testClient.get("/tv").text
 
             sanitized = testClient.post(
                 "/api/app/action",

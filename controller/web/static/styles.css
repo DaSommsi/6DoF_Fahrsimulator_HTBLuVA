@@ -54,6 +54,21 @@
 }
 
 /* THEME OVERRIDES CONTROLLED VIA WEB SETTINGS */
+html.theme-holo,
+body.theme-holo {
+  --bg-page: #04060f;
+  --bg-radial: radial-gradient(circle at 14% 35%, rgba(36, 12, 72, 0.92), rgba(4, 6, 15, 1)),
+    radial-gradient(circle at 86% 22%, rgba(12, 46, 62, 0.65), transparent 55%);
+  --bg-surface: rgba(255, 255, 255, 0.05);
+  --bg-surface-hover: rgba(255, 255, 255, 0.08);
+  --accent-primary: #a855f7;
+  --accent-primary-hover: #9333ea;
+  --accent-soft: rgba(168, 85, 247, 0.2);
+  --accent-glow: rgba(168, 85, 247, 0.45);
+  --accent-text: #e9d5ff;
+}
+
+html.theme-oled,
 body.theme-oled {
   --bg-page: #000000;
   --bg-radial: radial-gradient(circle at 18% 40%, rgba(0, 24, 38, 0.95), #000000),
@@ -67,6 +82,7 @@ body.theme-oled {
   --accent-text: #a5f3fc;
 }
 
+html.theme-racing-red,
 body.theme-racing-red {
   --bg-page: #080405;
   --bg-radial: radial-gradient(circle at 16% 48%, rgba(48, 7, 10, 0.95), #050505),
@@ -80,6 +96,7 @@ body.theme-racing-red {
   --accent-text: #fecdd3;
 }
 
+html.theme-nordic-ice,
 body.theme-nordic-ice {
   --bg-page: #040914;
   --bg-radial: radial-gradient(circle at 16% 48%, rgba(8, 26, 52, 0.95), #040914),
@@ -93,6 +110,7 @@ body.theme-nordic-ice {
   --accent-text: #bae6fd;
 }
 
+html.theme-esport-neon,
 body.theme-esport-neon {
   --bg-page: #090412;
   --bg-radial: radial-gradient(circle at 16% 50%, rgba(44, 10, 56, 0.96), #090412),
@@ -106,6 +124,7 @@ body.theme-esport-neon {
   --accent-text: #f5d0fe;
 }
 
+html.theme-industrial,
 body.theme-industrial {
   --bg-page: #0a0906;
   --bg-radial: radial-gradient(circle at 16% 50%, rgba(34, 30, 18, 0.96), #090907),
@@ -119,6 +138,7 @@ body.theme-industrial {
   --accent-text: #fef3c7;
 }
 
+html.theme-moza,
 body.theme-moza {
   --bg-page: #080706;
   --bg-radial: radial-gradient(circle at 18% 46%, rgba(42, 20, 8, 0.95), #070605),
@@ -132,6 +152,7 @@ body.theme-moza {
   --accent-text: #fed7aa;
 }
 
+html.theme-light-auto,
 body.theme-light-auto {
   --bg-page: #e2e8f0;
   --bg-radial: radial-gradient(circle at 15% 45%, #f8fafc, #dbe4f0),
@@ -170,20 +191,36 @@ body.theme-light-auto {
   box-sizing: border-box;
 }
 
-html,
-body {
+html {
   margin: 0;
   padding: 0;
   min-height: 100%;
   background-color: var(--bg-page);
-  background-image: var(--bg-radial);
-  background-attachment: fixed;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100vh;
+  position: relative;
+  background-color: transparent;
   color: var(--text-primary);
   font-family: var(--font-sans);
   font-size: 15px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
-  transition: color 0.25s ease, background-color 0.35s ease;
+  transition: color 0.25s ease;
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--bg-page);
+  background-image: var(--bg-radial);
+  transition: background 0.35s ease;
 }
 
 .mono {
@@ -920,4 +957,246 @@ details.debug-drawer[open] > summary {
 .toast-msg.toast-info {
   border-color: var(--accent-primary);
   color: var(--accent-text);
+}
+
+/* ==========================================================================
+   ADMIN PANEL CLARITY, KPI STRIP, SUB-NAVIGATION & THEME PICKER
+   ========================================================================== */
+
+@keyframes adminFadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.admin-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.admin-kpi-card {
+  background: var(--bg-surface);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius);
+  padding: 12px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.admin-kpi-card:hover {
+  border-color: var(--accent-primary);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32), 0 0 14px var(--accent-soft);
+}
+
+.admin-kpi-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.admin-kpi-value {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.admin-kpi-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.admin-subnav-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.admin-subnav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--border-color);
+  flex-wrap: wrap;
+}
+
+.admin-subnav-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 8px 16px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.admin-subnav-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-surface-hover);
+}
+
+.admin-subnav-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-primary);
+  color: var(--accent-text);
+  box-shadow: 0 0 16px var(--accent-soft);
+}
+
+.admin-subpane {
+  display: none;
+}
+
+.admin-subpane.active {
+  display: block;
+  animation: adminFadeInUp 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.queue-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.theme-swatch-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.theme-swatch-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-color);
+  background: var(--bg-muted);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  text-align: left;
+}
+
+.theme-swatch-chip:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-surface-hover);
+  color: var(--text-primary);
+}
+
+.theme-swatch-chip.active {
+  border-color: var(--accent-primary);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  box-shadow: 0 0 14px var(--accent-soft);
+}
+
+.theme-swatch-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+}
+
+.settings-sticky-bar {
+  position: sticky;
+  bottom: 14px;
+  z-index: 40;
+  margin-top: 16px;
+  padding: 12px 18px;
+  border-radius: var(--radius-card);
+  background: var(--bg-elevated);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--accent-primary);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42), 0 0 18px var(--accent-soft);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg-surface-hover);
+  border: 1px solid var(--border-color);
+  outline: none;
+  cursor: pointer;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--accent-primary);
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 10px var(--accent-glow);
+  transition: transform 0.15s ease;
+}
+
+input[type="range"]:hover::-webkit-slider-thumb {
+  transform: scale(1.14);
+}
+
+@media (max-width: 1020px) {
+  .admin-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .grid-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .admin-kpi-strip,
+  .grid-3 {
+    grid-template-columns: 1fr;
+  }
 }

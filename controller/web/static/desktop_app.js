@@ -185,9 +185,12 @@ const THEME_LABELS = {
  * Applies CSS color theme class to the Desktop App and persists optionally to backend.
  */
 function applyTheme(themeClass, persistRemote = false) {
-  VALID_THEMES.forEach((cls) => document.body.classList.remove(cls));
   const cleanTheme = VALID_THEMES.includes(themeClass) ? themeClass : "";
-  if (cleanTheme) document.body.classList.add(cleanTheme);
+  [document.documentElement, document.body].forEach((el) => {
+    if (!el) return;
+    VALID_THEMES.forEach((cls) => el.classList.remove(cls));
+    if (cleanTheme) el.classList.add(cleanTheme);
+  });
   localStorage.setItem(THEME_STORAGE_KEY, cleanTheme);
 
   document.querySelectorAll(".theme-picker").forEach((card) => {

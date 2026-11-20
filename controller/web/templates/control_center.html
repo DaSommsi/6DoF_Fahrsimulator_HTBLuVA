@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="de" class="{{ webTheme }}">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -118,245 +118,309 @@
     <section id="tabAdmin" class="tab-panel hidden">
       <div id="adminAuthRequiredNotice" class="hidden"></div>
       <div id="adminWorkspace" class="hidden">
-        <!-- Session Automation Telemetry & Live 6DoF Tablet Tuning -->
-        <div class="grid-2">
-          <div class="card" style="border-color: var(--accent-primary); border-width: 1px;">
-            <div class="card-title">
-              <span>Messe-Livebetrieb (Session-Automation)</span>
-              <div style="display:flex; gap:6px; align-items:center;">
-                <span id="engAutoCycleBadge" class="badge badge-ok">Auto-Zyklus: AKTIV</span>
-                <span id="engPhaseBadge" class="badge badge-accent mono">IDLE</span>
-              </div>
-            </div>
-
-            <div class="phase-stepper" aria-label="Session Ablauf">
-              <div id="stepIdle" class="phase-step active">1. Bereit</div>
-              <div id="stepWelcome" class="phase-step">2. Profil</div>
-              <div id="stepBriefing" class="phase-step">3. Einweisung</div>
-              <div id="stepRacing" class="phase-step">4. Rennen</div>
-              <div id="stepEnd" class="phase-step">5. Ergebnis (15s)</div>
-            </div>
-
-            <div id="engSummaryLine" style="font-size: 13px; color: var(--text-secondary); margin-bottom: 10px;">
-              Kein Fahrer im Cockpit-Zyklus aktiv.
-            </div>
-            <div class="stat-grid" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px;">
-              <div style="background: var(--bg-muted); padding: 8px; border-radius: var(--radius);">
-                <div class="form-hint" style="margin:0;">Runden (Valid)</div>
-                <div id="engLapsVal" class="mono" style="font-weight:700; font-size:15px;">0 / --</div>
-              </div>
-              <div style="background: var(--bg-muted); padding: 8px; border-radius: var(--radius);">
-                <div class="form-hint" style="margin:0;">Bestzeit</div>
-                <div id="engBestLapVal" class="mono" style="font-weight:700; font-size:15px;">--:--.---</div>
-              </div>
-              <div style="background: var(--bg-muted); padding: 8px; border-radius: var(--radius);">
-                <div class="form-hint" style="margin:0;">Speed / Gang</div>
-                <div id="engSpeedVal" class="mono" style="font-weight:700; font-size:15px;">0 km/h · N</div>
-              </div>
-              <div style="background: var(--bg-muted); padding: 8px; border-radius: var(--radius);">
-                <div class="form-hint" style="margin:0;">G-Last (L / Q)</div>
-                <div id="engGLoadVal" class="mono" style="font-weight:700; font-size:15px;">0.00 / 0.00 G</div>
-              </div>
-            </div>
-
-            <div class="grid-2" style="gap: 8px; margin-bottom: 8px;">
-              <button type="button" class="btn btn-primary btn-block" onclick="adminPost('/api/admin/session/prepare-next', null, this)">
-                1. Nächsten ins Cockpit laden
-              </button>
-              <button type="button" class="btn btn-ok btn-block" onclick="confirmOverlaySession(this)">
-                2. Weiter / Starten (Bestätigen)
-              </button>
-              <button type="button" class="btn btn-warn btn-block" onclick="adminPost('/api/admin/session/abort', null, this)">
-                Session beenden (ESC + Soft-Park)
-              </button>
-              <button type="button" class="btn btn-err btn-block" onclick="triggerEStop(this)">
-                NOT-STOPP AUSLÖSEN
-              </button>
-            </div>
-            <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
-              <button id="engClearEStopBtn" type="button" class="btn btn-ok btn-sm hidden" onclick="adminPost('/api/admin/session/emergency-stop?clear=true', null, this)">
-                Not-Stopp quittieren &amp; freigeben
-              </button>
-              <button id="engAutoCycleBtn" type="button" class="btn btn-outline btn-sm" onclick="toggleAutoCycle(this)">
-                ⏸ Auto-Zyklus unterbrechen
-              </button>
-              <span id="engWheelBadge" class="badge" style="margin-left: auto;">Lenkrad: --</span>
-            </div>
+        <!-- Persistent Live KPI Strip -->
+        <div class="admin-kpi-strip" aria-label="Live Systemübersicht">
+          <div class="admin-kpi-card">
+            <span class="admin-kpi-label">Aktives Cockpit</span>
+            <span id="kpiActiveDriver" class="admin-kpi-value">Bereit (Leer)</span>
+            <span id="kpiPhaseLabel" class="admin-kpi-sub mono">Phase: IDLE</span>
           </div>
-
-          <div id="motionTuningCard" class="card">
-            <div class="card-title">
-              <span>Live 6DoF Motion &amp; Preset-Feintuning (Tablet)</span>
-              <span id="motionPresetBadge" class="badge badge-accent">Standard</span>
-            </div>
-            <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px;">
-              {% for p in experiencePresets %}
-              <button type="button" class="btn btn-outline btn-sm" onclick="applyLiveMotion('{{ p }}')">{{ p }}</button>
-              {% endfor %}
-            </div>
-
-            <div class="grid-2" style="gap: 10px; margin-bottom: 10px;">
-              <div>
-                <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:600;">
-                  <span>Master-Gain</span>
-                  <span id="motionMasterVal" class="mono">1.00</span>
-                </div>
-                <input id="motionMasterSlider" type="range" min="0.10" max="2.00" step="0.05" value="1.00" style="width:100%;" oninput="updateSliderLabels()" />
-              </div>
-              <div>
-                <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:600;">
-                  <span>Glättung Alpha</span>
-                  <span id="motionAlphaVal" class="mono">0.25</span>
-                </div>
-                <input id="motionAlphaSlider" type="range" min="0.05" max="0.80" step="0.05" value="0.25" style="width:100%;" oninput="updateSliderLabels()" />
-              </div>
-              <div>
-                <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:600;">
-                  <span>Achsen-Skalierung</span>
-                  <span id="motionScaleVal" class="mono">1.00</span>
-                </div>
-                <input id="motionScaleSlider" type="range" min="0.20" max="1.50" step="0.05" value="1.00" style="width:100%;" oninput="updateSliderLabels()" />
-              </div>
-              <div>
-                <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:600;">
-                  <span>ESP32 Schritt-Intervall (kleiner = schneller)</span>
-                  <span id="motionIntervalVal" class="mono">2500 us</span>
-                </div>
-                <input id="motionIntervalSlider" type="range" min="1500" max="4500" step="50" value="2500" style="width:100%;" oninput="updateSliderLabels()" />
-              </div>
-            </div>
-
-            <div class="grid-2" style="gap: 8px;">
-              <button type="button" class="btn btn-primary btn-block" onclick="applyLiveMotion()">
-                Temporär für aktiven Fahrer anwenden
-              </button>
-              <button type="button" class="btn btn-outline btn-block" onclick="saveMotionAsPreset()">
-                Als Preset-Standard speichern
-              </button>
-            </div>
-            <div class="form-hint" id="motionFfbHint">Gilt live für den aktuellen Fahrer; nächster Fahrer erhält sauberen Preset-Standard.</div>
+          <div class="admin-kpi-card">
+            <span class="admin-kpi-label">Warteschlange</span>
+            <span id="kpiQueueCount" class="admin-kpi-value mono">0 wartend</span>
+            <span id="kpiNextDriver" class="admin-kpi-sub">Nächster: —</span>
+          </div>
+          <div class="admin-kpi-card">
+            <span class="admin-kpi-label">Runden &amp; Bestzeit</span>
+            <span id="kpiBestLap" class="admin-kpi-value mono">--:--.---</span>
+            <span id="kpiLaps" class="admin-kpi-sub mono">Runden: 0 / --</span>
+          </div>
+          <div class="admin-kpi-card">
+            <span class="admin-kpi-label">Hardware &amp; Web-Design</span>
+            <span id="kpiEspState" class="admin-kpi-value mono">ESP32: --</span>
+            <span id="kpiWebTheme" class="admin-kpi-sub">Theme: Holo Glass</span>
           </div>
         </div>
 
-        <div class="grid-2">
-          <!-- Session & Hardware Flow (Live Queue + Collapsible Debug Drawer) -->
-          <div class="card">
-            <div class="card-title">
-              <span>Manuelle Queue-Steuerung</span>
-              <button id="adminLogoutBtn" class="btn btn-outline btn-sm">Abmelden</button>
-            </div>
-            <div class="grid-2" style="gap: 8px; margin-bottom: 6px;">
-              <button class="btn btn-warn btn-block" onclick="adminPost('/api/admin/queue/call-next', null, this)">
-                Nächsten aufrufen (CALLED)
-              </button>
-              <button class="btn btn-ok btn-block" onclick="adminPost('/api/admin/queue/start-next', null, this)">
-                Direkt starten (ohne Overlay)
-              </button>
-            </div>
-            <div class="form-hint">Für den automatischen Messe-Betrieb oben die 2 Live-Tasten nutzen.</div>
+        <!-- Clean Sub-Navigation inside Admin-Leitstand -->
+        <div class="admin-subnav-bar">
+          <div class="admin-subnav" role="tablist" aria-label="Leitstand Bereiche">
+            <button type="button" class="admin-subnav-btn active" onclick="switchAdminSubTab('adminSubLive', this)">
+              1. Cockpit &amp; Warteschlange
+            </button>
+            <button type="button" class="admin-subnav-btn" onclick="switchAdminSubTab('adminSubMotion', this)">
+              2. Live 6DoF Tuning &amp; Hardware
+            </button>
+            <button type="button" class="admin-subnav-btn" onclick="switchAdminSubTab('adminSubHistory', this)">
+              3. Letzte Fahrten &amp; Export
+            </button>
+          </div>
+          <button id="adminLogoutBtn" class="btn btn-outline btn-sm">Admin abmelden</button>
+        </div>
 
-            <details class="debug-drawer">
-              <summary>🛠️ Debugging, Einzel-Hardware &amp; Home-Test (Ausklappen)</summary>
-              <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
-                <button id="engMockToggleBtn" type="button" class="btn btn-outline btn-sm" onclick="toggleMockF1(this)">
-                  Mock-F1 Start/Stop
+        <!-- SUB-TAB A: COCKPIT & WARTESCHLANGE -->
+        <div id="adminSubLive" class="admin-subpane active">
+          <div class="grid-2">
+            <div class="card" style="border-color: var(--accent-primary); border-width: 1px;">
+              <div class="card-title">
+                <span>Messe-Livebetrieb (Session-Automation)</span>
+                <div style="display:flex; gap:6px; align-items:center;">
+                  <span id="engAutoCycleBadge" class="badge badge-ok">Auto-Zyklus: AKTIV</span>
+                  <span id="engPhaseBadge" class="badge badge-accent mono">IDLE</span>
+                </div>
+              </div>
+
+              <div class="phase-stepper" aria-label="Session Ablauf">
+                <div id="stepIdle" class="phase-step active">1. Bereit</div>
+                <div id="stepWelcome" class="phase-step">2. Profil</div>
+                <div id="stepBriefing" class="phase-step">3. Einweisung</div>
+                <div id="stepRacing" class="phase-step">4. Rennen</div>
+                <div id="stepEnd" class="phase-step">5. Ergebnis (15s)</div>
+              </div>
+
+              <div id="engSummaryLine" style="font-size: 13px; color: var(--text-secondary); margin-bottom: 10px;">
+                Kein Fahrer im Cockpit-Zyklus aktiv.
+              </div>
+              <div class="stat-grid" style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px;">
+                <div style="background: var(--bg-muted); padding: 8px; border-radius: var(--radius);">
+                  <div class="form-hint" style="margin:0;">Runden (Valid)</div>
+                  <div id="engLapsVal" class="mono" style="font-weight:700; font-size:15px;">0 / --</div>
+                </div>
+                <div style="background: var(--bg-muted); padding: 8px; border-radius: var(--radius);">
+                  <div class="form-hint" style="margin:0;">Bestzeit</div>
+                  <div id="engBestLapVal" class="mono" style="font-weight:700; font-size:15px;">--:--.---</div>
+                </div>
+                <div style="background: var(--bg-muted); padding: 8px; border-radius: var(--radius);">
+                  <div class="form-hint" style="margin:0;">Speed / Gang</div>
+                  <div id="engSpeedVal" class="mono" style="font-weight:700; font-size:15px;">0 km/h · N</div>
+                </div>
+                <div style="background: var(--bg-muted); padding: 8px; border-radius: var(--radius);">
+                  <div class="form-hint" style="margin:0;">G-Last (L / Q)</div>
+                  <div id="engGLoadVal" class="mono" style="font-weight:700; font-size:15px;">0.00 / 0.00 G</div>
+                </div>
+              </div>
+
+              <div class="grid-2" style="gap: 8px; margin-bottom: 10px;">
+                <button type="button" class="btn btn-primary btn-block" onclick="adminPost('/api/admin/session/prepare-next', null, this)">
+                  1. Nächsten ins Cockpit laden
                 </button>
-                <button type="button" class="btn btn-outline btn-sm" onclick="adminPost('/api/admin/session/test-macro', null, this)">
-                  F1-Reset-Makro testen
+                <button type="button" class="btn btn-ok btn-block" onclick="confirmOverlaySession(this)">
+                  2. Weiter / Starten (Bestätigen)
                 </button>
-                <button type="button" class="btn btn-ok btn-sm" onclick="adminPost('/api/admin/hardware/start', null, this)">
-                  ESP32: START (Nullen)
+                <button type="button" class="btn btn-warn btn-block" onclick="adminPost('/api/admin/session/abort', null, this)">
+                  Session beenden (ESC + Soft-Park)
                 </button>
-                <button type="button" class="btn btn-err btn-sm" onclick="adminPost('/api/admin/hardware/stop', null, this)">
-                  ESP32: STOP (Einstieg)
+                <button type="button" class="btn btn-err btn-block" onclick="triggerEStop(this)">
+                  NOT-STOPP AUSLÖSEN
                 </button>
               </div>
-              <div style="background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: var(--radius); padding: 10px;">
-                <div style="font-weight: 700; font-size: 12px; margin-bottom: 6px;">Manuelle Bestzeit eintragen &amp; abschließen:</div>
-                <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-                  <input id="completeLapInput" class="input mono" style="flex: 1; min-width: 130px;" placeholder="z.B. 1:18.452" />
+              <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+                <button id="engClearEStopBtn" type="button" class="btn btn-ok btn-sm hidden" onclick="adminPost('/api/admin/session/emergency-stop?clear=true', null, this)">
+                  Not-Stopp quittieren &amp; freigeben
+                </button>
+                <button id="engAutoCycleBtn" type="button" class="btn btn-outline btn-sm" onclick="toggleAutoCycle(this)">
+                  ⏸ Auto-Zyklus unterbrechen
+                </button>
+                <span id="engWheelBadge" class="badge" style="margin-left: auto;">Lenkrad: --</span>
+              </div>
+            </div>
+
+            <!-- VIP / Walk-In & Queue Quick Actions -->
+            <div class="card">
+              <div class="card-title">
+                <span>Walk-In / VIP Einschub &amp; Direkt-Queue</span>
+                <span class="badge badge-vip">VIP / Walk-In</span>
+              </div>
+              <form id="vipForm">
+                <div class="grid-2" style="gap: 8px;">
+                  <div class="form-group">
+                    <label class="form-label">Name / Gast *</label>
+                    <input id="vipNick" class="input" required minlength="2" maxlength="20" placeholder="z.B. Direktor / Ehrengast" />
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label">Experience Preset</label>
+                    <select id="vipPreset" class="select">
+                      {% for p in experiencePresets %}
+                      <option value="{{ p }}">{{ p }}</option>
+                      {% endfor %}
+                    </select>
+                  </div>
+                </div>
+                <div class="grid-2" style="gap: 8px;">
+                  <div class="form-group">
+                    <label class="form-label">Telefon (optional)</label>
+                    <input id="vipPhone" class="input" placeholder="+43..." />
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label">E-Mail (optional)</label>
+                    <input id="vipEmail" class="input" placeholder="mail@..." />
+                  </div>
+                </div>
+                <div class="grid-2" style="gap: 8px;">
+                  <button type="submit" class="btn btn-warn btn-block">Sofort auf Platz #1 (VIP)</button>
+                  <button type="button" class="btn btn-primary btn-block" onclick="submitWalkInRegular()">Regulär ans Ende</button>
+                </div>
+              </form>
+
+              <div style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-color);">
+                <div class="form-label" style="margin-bottom: 6px;">Manuelle Queue-Schnellsteuerung</div>
+                <div class="grid-2" style="gap: 8px;">
+                  <button class="btn btn-outline btn-block" onclick="adminPost('/api/admin/queue/call-next', null, this)">
+                    Nächsten aufrufen (CALLED)
+                  </button>
+                  <button class="btn btn-ok btn-block" onclick="adminPost('/api/admin/queue/start-next', null, this)">
+                    Direkt starten (ohne Overlay)
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Admin Full Queue Table (with search filter, PII contact tools & move controls) -->
+          <div class="card">
+            <div class="queue-toolbar">
+              <div class="card-title" style="margin-bottom: 0; border-bottom: none; padding-bottom: 0;">
+                <span>Warteschlangen-Verwaltung (inkl. Kontakt &amp; Priorität)</span>
+                <span id="queueVisibleBadge" class="badge mono" style="margin-left: 8px;">0 Einträge</span>
+              </div>
+              <input id="queueSearchInput" class="input" style="max-width: 260px;" placeholder="Fahrer / Ticket filtern..." oninput="filterAdminQueueRows()" />
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Pos</th>
+                    <th>Ticket</th>
+                    <th>Nickname</th>
+                    <th>Status</th>
+                    <th>Preset</th>
+                    <th>Kontakt (Nur Admin)</th>
+                    <th>Wartezeit</th>
+                    <th>Aktionen</th>
+                  </tr>
+                </thead>
+                <tbody id="adminQueueBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- SUB-TAB B: LIVE 6DOF TUNING & HARDWARE -->
+        <div id="adminSubMotion" class="admin-subpane">
+          <div class="grid-2">
+            <div id="motionTuningCard" class="card">
+              <div class="card-title">
+                <span>Live 6DoF Motion &amp; Preset-Feintuning (Tablet)</span>
+                <span id="motionPresetBadge" class="badge badge-accent">Standard</span>
+              </div>
+              <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px;">
+                {% for p in experiencePresets %}
+                <button type="button" class="btn btn-outline btn-sm" onclick="applyLiveMotion('{{ p }}')">{{ p }}</button>
+                {% endfor %}
+              </div>
+
+              <div class="grid-2" style="gap: 12px; margin-bottom: 12px;">
+                <div>
+                  <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:600; margin-bottom:4px;">
+                    <span>Master-Gain</span>
+                    <span id="motionMasterVal" class="mono">1.00</span>
+                  </div>
+                  <input id="motionMasterSlider" type="range" min="0.10" max="2.00" step="0.05" value="1.00" style="width:100%;" oninput="updateSliderLabels()" />
+                </div>
+                <div>
+                  <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:600; margin-bottom:4px;">
+                    <span>Glättung Alpha</span>
+                    <span id="motionAlphaVal" class="mono">0.25</span>
+                  </div>
+                  <input id="motionAlphaSlider" type="range" min="0.05" max="0.80" step="0.05" value="0.25" style="width:100%;" oninput="updateSliderLabels()" />
+                </div>
+                <div>
+                  <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:600; margin-bottom:4px;">
+                    <span>Achsen-Skalierung</span>
+                    <span id="motionScaleVal" class="mono">1.00</span>
+                  </div>
+                  <input id="motionScaleSlider" type="range" min="0.20" max="1.50" step="0.05" value="1.00" style="width:100%;" oninput="updateSliderLabels()" />
+                </div>
+                <div>
+                  <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:600; margin-bottom:4px;">
+                    <span>ESP32 Schritt-Intervall</span>
+                    <span id="motionIntervalVal" class="mono">2500 us</span>
+                  </div>
+                  <input id="motionIntervalSlider" type="range" min="1500" max="4500" step="50" value="2500" style="width:100%;" oninput="updateSliderLabels()" />
+                </div>
+              </div>
+
+              <div class="grid-2" style="gap: 8px;">
+                <button type="button" class="btn btn-primary btn-block" onclick="applyLiveMotion()">
+                  Temporär für aktiven Fahrer anwenden
+                </button>
+                <button type="button" class="btn btn-outline btn-block" onclick="saveMotionAsPreset()">
+                  Als Preset-Standard speichern
+                </button>
+              </div>
+              <div class="form-hint" id="motionFfbHint">Gilt live für den aktuellen Fahrer; nächster Fahrer erhält sauberen Preset-Standard.</div>
+            </div>
+
+            <div class="card">
+              <div class="card-title">
+                <span>Hardware-Steuerung, Makro &amp; Manuelle Ergebnis-Buchung</span>
+                <span class="badge">ESP32 / F1-24</span>
+              </div>
+
+              <div class="form-label">Plattform &amp; Telemetrie-Simulation</div>
+              <div class="grid-2" style="gap: 8px; margin-bottom: 14px;">
+                <button type="button" class="btn btn-ok btn-block" onclick="adminPost('/api/admin/hardware/start', null, this)">
+                  ESP32: START (Nullen)
+                </button>
+                <button type="button" class="btn btn-err btn-block" onclick="adminPost('/api/admin/hardware/stop', null, this)">
+                  ESP32: STOP (Einstieg)
+                </button>
+                <button id="engMockToggleBtn" type="button" class="btn btn-outline btn-block" onclick="toggleMockF1(this)">
+                  Mock-F1 Start/Stop
+                </button>
+                <button type="button" class="btn btn-outline btn-block" onclick="adminPost('/api/admin/session/test-macro', null, this)">
+                  F1-Reset-Makro testen
+                </button>
+              </div>
+
+              <div style="background: var(--bg-muted); border: 1px solid var(--border-color); border-radius: var(--radius); padding: 12px;">
+                <div style="font-weight: 700; font-size: 13px; margin-bottom: 8px;">Manuelle Bestzeit eintragen &amp; Session abschließen</div>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                  <input id="completeLapInput" class="input mono" style="flex: 1; min-width: 140px;" placeholder="z.B. 1:18.452" />
                   <button type="button" class="btn btn-outline btn-sm" onclick="fillDemoLapTime()">Demo-Zeit</button>
                   <button type="button" class="btn btn-primary btn-sm" onclick="completeCurrentSession(this)">Beenden &amp; Speichern</button>
                 </div>
+                <div class="form-hint">Hilfreich für Offline-Tests oder wenn eine Zeit manuell nachgetragen werden muss.</div>
               </div>
-            </details>
+            </div>
           </div>
+        </div>
 
-          <!-- VIP Insert & Quick Manual Walk-In Entry -->
+        <!-- SUB-TAB C: LETZTE FAHRTEN & EXPORT -->
+        <div id="adminSubHistory" class="admin-subpane">
           <div class="card">
-            <div class="card-title">VIP- / Walk-In Einschub</div>
-            <form id="vipForm">
-              <div class="grid-2" style="gap: 8px;">
-                <div class="form-group">
-                  <label class="form-label">Name / Gast *</label>
-                  <input id="vipNick" class="input" required minlength="2" maxlength="20" placeholder="z.B. Direktor / Ehrengast" />
-                </div>
-                <div class="form-group">
-                  <label class="form-label">Experience Preset</label>
-                  <select id="vipPreset" class="select">
-                    {% for p in experiencePresets %}
-                    <option value="{{ p }}">{{ p }}</option>
-                    {% endfor %}
-                  </select>
-                </div>
+            <div class="card-title">
+              <span>Letzte Fahrten &amp; Ergebnis-Karten</span>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <a href="/api/admin/export.csv" target="_blank" class="btn btn-outline btn-sm">CSV-Export</a>
+                <button type="button" class="btn btn-warn btn-sm" onclick="resetDailyQueue()">Tages-Reset</button>
               </div>
-              <div class="grid-2" style="gap: 8px;">
-                <div class="form-group">
-                  <label class="form-label">Telefon (optional)</label>
-                  <input id="vipPhone" class="input" placeholder="+43..." />
-                </div>
-                <div class="form-group">
-                  <label class="form-label">E-Mail (optional)</label>
-                  <input id="vipEmail" class="input" placeholder="mail@..." />
-                </div>
-              </div>
-              <div class="grid-2" style="gap: 8px;">
-                <button type="submit" class="btn btn-warn btn-block">Sofort auf Platz #1 einschieben</button>
-                <button type="button" class="btn btn-primary btn-block" onclick="submitWalkInRegular()">Regulär ans Ende einreihen</button>
-              </div>
-            </form>
-          </div>
-        </div>
-
-        <!-- Admin Full Queue Table (with PII contact tools & move controls) -->
-        <div class="card">
-          <div class="card-title">Warteschlangen-Verwaltung (inkl. Kontakt &amp; Priorität)</div>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Pos</th>
-                  <th>Ticket</th>
-                  <th>Nickname</th>
-                  <th>Status</th>
-                  <th>Preset</th>
-                  <th>Kontakt (Nur Admin)</th>
-                  <th>Wartezeit</th>
-                  <th>Aktionen</th>
-                </tr>
-              </thead>
-              <tbody id="adminQueueBody"></tbody>
-            </table>
-          </div>
-        </div>
-
-        <!-- Recent Finished / Result Cards -->
-        <div class="card">
-          <div class="card-title">Letzte Fahrten &amp; Ergebnis-Karten</div>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Ticket</th>
-                  <th>Nickname</th>
-                  <th>Strecke</th>
-                  <th>Status</th>
-                  <th>Bestzeit</th>
-                  <th>Ergebnis-Link</th>
-                </tr>
-              </thead>
-              <tbody id="adminHistoryBody"></tbody>
-            </table>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Ticket</th>
+                    <th>Nickname</th>
+                    <th>Strecke</th>
+                    <th>Status</th>
+                    <th>Bestzeit</th>
+                    <th>Ergebnis-Link</th>
+                  </tr>
+                </thead>
+                <tbody id="adminHistoryBody"></tbody>
+              </table>
+            </div>
           </div>
         </div>
       </div>
@@ -365,91 +429,177 @@
     <!-- TAB 3: SETTINGS, STRECKEN & DSGVO -->
     <section id="tabSettings" class="tab-panel hidden">
       <div id="settingsWorkspace" class="hidden">
-        <div class="grid-2">
-          <div class="card">
-            <div class="card-title">Betriebsmodus, Check-in &amp; Strecke</div>
+        <div class="admin-subnav-bar">
+          <div class="admin-subnav" role="tablist" aria-label="Settings Kategorien">
+            <button type="button" class="admin-subnav-btn active" onclick="switchSettingsSubTab('ccSetSubMode', this)">
+              1. Modus, Strecke &amp; Design
+            </button>
+            <button type="button" class="admin-subnav-btn" onclick="switchSettingsSubTab('ccSetSubTimers', this)">
+              2. Zeiten, Limits &amp; Ngrok QR
+            </button>
+            <button type="button" class="admin-subnav-btn" onclick="switchSettingsSubTab('ccSetSubHud', this)">
+              3. In-Game HUD, PIN &amp; DSGVO
+            </button>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" onclick="saveSettings()">Speichern &amp; Anwenden</button>
+        </div>
 
-            <div class="form-group">
-              <label class="form-label">Betriebsmodus</label>
-              <select id="setMode" class="select">
-                <option value="MESSE">MESSE (Regulärer Besucher-Check-in &amp; Queue aktiv)</option>
-                <option value="FREE_PLAY">FREE_PLAY (VIP / Vorführung / Demo — Check-in zu)</option>
-                <option value="WARTUNG">WARTUNG (Pause / Wartung / Kalibrierung)</option>
-              </select>
-              <div class="mode-help-box">
-                <strong>Was bedeuten die Modi?</strong><br />
-                • <strong>MESSE:</strong> Öffentlicher QR-Check-in ist offen, Queue und automatischer 15s-Fahrerwechsel laufen.<br />
-                • <strong>FREE_PLAY (VIP / Pause):</strong> Neuer QR-Check-in gesperrt, bestehende Warteschlange bleibt erhalten (z.B. Ehrengäste oder Vorführung).<br />
-                • <strong>WARTUNG:</strong> Kompletter Betriebsstopp für Service, Tests und Hardware-Kalibrierung.
-              </div>
-            </div>
+        <!-- SETTINGS SUB-TAB 1: MODUS, STRECKE & DESIGN -->
+        <div id="ccSetSubMode" class="admin-subpane active">
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-title">Betriebsmodus, Strecke &amp; Ranking</div>
 
-            <div class="grid-2" style="gap: 8px;">
               <div class="form-group">
-                <label class="form-label">Aktive Strecke (für Rankings)</label>
-                <select id="setTrack" class="select"></select>
+                <label class="form-label">Betriebsmodus</label>
+                <select id="setMode" class="select">
+                  <option value="MESSE">MESSE (Regulärer Besucher-Check-in &amp; Queue aktiv)</option>
+                  <option value="FREE_PLAY">FREE_PLAY (VIP / Vorführung / Demo — Check-in zu)</option>
+                  <option value="WARTUNG">WARTUNG (Pause / Wartung / Kalibrierung)</option>
+                </select>
+                <div class="mode-help-box">
+                  <strong>Kurzübersicht:</strong>
+                  <strong>MESSE:</strong> Check-in offen, Auto-Wechsel aktiv ·
+                  <strong>FREE_PLAY:</strong> Check-in gesperrt, VIP/Demo ·
+                  <strong>WARTUNG:</strong> Betriebsstopp / Kalibrierung.
+                </div>
               </div>
-              <div class="form-group">
-                <label class="form-label">Eigene Strecke hinzufügen</label>
-                <div style="display: flex; gap: 6px;">
-                  <input id="customTrackInput" class="input" placeholder="z.B. Nürburgring GP" />
-                  <button type="button" class="btn btn-outline" onclick="addCustomTrack()">+</button>
+
+              <div class="grid-2" style="gap: 8px;">
+                <div class="form-group">
+                  <label class="form-label">Aktive Strecke (für Rankings)</label>
+                  <select id="setTrack" class="select"></select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Eigene Strecke hinzufügen</label>
+                  <div style="display: flex; gap: 6px;">
+                    <input id="customTrackInput" class="input" placeholder="z.B. Nürburgring GP" />
+                    <button type="button" class="btn btn-outline" onclick="addCustomTrack()">+</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="grid-2" style="gap: 8px;">
+                <div class="form-group">
+                  <label class="form-label">Ranking-Anzeige am Stand-TV</label>
+                  <select id="setBoardScope" class="select">
+                    <option value="today">Nur heutiger Messetag</option>
+                    <option value="alltime">Gesamtes Event (All-Time pro Strecke)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Rundenlimit pro Fahrt</label>
+                  <input id="setTargetLaps" class="input mono" type="number" min="1" max="50" />
                 </div>
               </div>
             </div>
 
-            <div class="grid-2" style="gap: 8px;">
+            <div class="card">
+              <div class="card-title">
+                <span>Website, Stand-TV &amp; Mobile Ticket Farb-Theme</span>
+                <span class="badge badge-accent">Live-Sync</span>
+              </div>
+              <p class="form-hint" style="margin-top: 0;">
+                Dieses Theme steuert das Aussehen von Admin-Panel, Stand-TV (/tv), Check-in (/checkin), Live-Ticket (/ticket) und den 9:16 Share-Cards (unabhängig vom Desktop-App Theme).
+              </p>
               <div class="form-group">
-                <label class="form-label">Ranking-Anzeige am Stand-TV</label>
-                <select id="setBoardScope" class="select">
-                  <option value="today">Nur heutiger Messetag</option>
-                  <option value="alltime">Gesamtes Event (All-Time pro Strecke)</option>
+                <label class="form-label" for="setWebTheme">Aktives Website-Theme</label>
+                <select id="setWebTheme" class="select" onchange="previewAndSaveWebTheme(this.value)">
+                  <option value="">Holo Glass (Standard · Violett/Cyan)</option>
+                  <option value="theme-oled">OLED Neon (Tiefschwarz · Cyan)</option>
+                  <option value="theme-racing-red">Racing Red (Carbon · Scuderia Rot)</option>
+                  <option value="theme-nordic-ice">Nordic Ice (Dunkelblau · Eisblau)</option>
+                  <option value="theme-esport-neon">Esport Neon (Magenta · Purple)</option>
+                  <option value="theme-industrial">Industrial (Anthrazit · Bernstein)</option>
+                  <option value="theme-moza">Moza Racing (Dunkelbronze · Racing Orange)</option>
+                  <option value="theme-light-auto">Auto Light (Tageslicht-Kontrast)</option>
                 </select>
               </div>
-              <div class="form-group">
-                <label class="form-label">Rundenlimit (Vorbereitung Modul 3)</label>
-                <input id="setTargetLaps" class="input mono" type="number" min="1" max="50" />
+              <div class="theme-swatch-row" aria-label="Theme Schnellauswahl">
+                <button type="button" class="theme-swatch-chip" data-web-theme="" onclick="previewAndSaveWebTheme('')">
+                  <span class="theme-swatch-dot" style="background: linear-gradient(135deg, #a855f7, #06b6d4);"></span>
+                  Holo Glass
+                </button>
+                <button type="button" class="theme-swatch-chip" data-web-theme="theme-oled" onclick="previewAndSaveWebTheme('theme-oled')">
+                  <span class="theme-swatch-dot" style="background: linear-gradient(135deg, #00e5ff, #000000);"></span>
+                  OLED Neon
+                </button>
+                <button type="button" class="theme-swatch-chip" data-web-theme="theme-racing-red" onclick="previewAndSaveWebTheme('theme-racing-red')">
+                  <span class="theme-swatch-dot" style="background: linear-gradient(135deg, #ff2a2a, #1f0609);"></span>
+                  Racing Red
+                </button>
+                <button type="button" class="theme-swatch-chip" data-web-theme="theme-nordic-ice" onclick="previewAndSaveWebTheme('theme-nordic-ice')">
+                  <span class="theme-swatch-dot" style="background: linear-gradient(135deg, #38bdf8, #071936);"></span>
+                  Nordic Ice
+                </button>
+                <button type="button" class="theme-swatch-chip" data-web-theme="theme-esport-neon" onclick="previewAndSaveWebTheme('theme-esport-neon')">
+                  <span class="theme-swatch-dot" style="background: linear-gradient(135deg, #d946ef, #2b0938);"></span>
+                  Esport Neon
+                </button>
+                <button type="button" class="theme-swatch-chip" data-web-theme="theme-industrial" onclick="previewAndSaveWebTheme('theme-industrial')">
+                  <span class="theme-swatch-dot" style="background: linear-gradient(135deg, #fbbf24, #221d11);"></span>
+                  Industrial
+                </button>
+                <button type="button" class="theme-swatch-chip" data-web-theme="theme-moza" onclick="previewAndSaveWebTheme('theme-moza')">
+                  <span class="theme-swatch-dot" style="background: linear-gradient(135deg, #f97316, #281408);"></span>
+                  Moza Racing
+                </button>
+                <button type="button" class="theme-swatch-chip" data-web-theme="theme-light-auto" onclick="previewAndSaveWebTheme('theme-light-auto')">
+                  <span class="theme-swatch-dot" style="background: linear-gradient(135deg, #f8fafc, #dc2626);"></span>
+                  Auto Light
+                </button>
               </div>
             </div>
-
-            <label class="checkbox-row">
-              <input id="setCheckinEnabled" type="checkbox" />
-              <span>Self-Check-in für Besucher geöffnet</span>
-            </label>
-            <label class="checkbox-row">
-              <input id="setIpLimitEnabled" type="checkbox" />
-              <span>IP-Spamschutz aktiv (max. 1 aktives Ticket pro Gerät; im gemeinsamen Schul-WLAN ggf. deaktivieren)</span>
-            </label>
-            <label class="checkbox-row">
-              <input id="setAutoEspStop" type="checkbox" />
-              <span>Bei „Fahrt beenden“ ESP32 automatisch in Einstiegsposition (CSTOPX) fahren</span>
-            </label>
-            <label class="checkbox-row">
-              <input id="setAllowInvalid" type="checkbox" />
-              <span>Ungültige Runden (Track Limits) trotzdem im Leaderboard werten</span>
-            </label>
-            <label class="checkbox-row">
-              <input id="setCountOutLap" type="checkbox" />
-              <span>Out-Lap (erste Ausfahrt nach Reset) auf Rundenlimit anrechnen</span>
-            </label>
-            <label class="checkbox-row">
-              <input id="setAutoStartConfirm" type="checkbox" />
-              <span>F1 24 nach Einweisung + Homing automatisch per ENTER starten</span>
-            </label>
-            <label class="checkbox-row">
-              <input id="setAutoCycle" type="checkbox" />
-              <span>Auto-Zyklus: Nach 15s End-Screen automatisch nächsten Fahrer laden</span>
-            </label>
-            <label class="checkbox-row">
-              <input id="setAutoTrackSync" type="checkbox" />
-              <span>Aktive Strecke automatisch aus F1-24-Telemetrie übernehmen</span>
-            </label>
           </div>
 
           <div class="card">
-            <div class="card-title">Zeiten, Limits &amp; Ngrok / Public Base URL</div>
+            <div class="card-title">Ablauf- &amp; Rennregeln (Automatik &amp; Sicherheit)</div>
+            <div class="grid-2" style="gap: 12px;">
+              <div>
+                <label class="checkbox-row">
+                  <input id="setCheckinEnabled" type="checkbox" />
+                  <span>Self-Check-in für Besucher geöffnet</span>
+                </label>
+                <label class="checkbox-row">
+                  <input id="setIpLimitEnabled" type="checkbox" />
+                  <span>IP-Spamschutz aktiv (max. 1 aktives Ticket pro Gerät)</span>
+                </label>
+                <label class="checkbox-row">
+                  <input id="setAutoEspStop" type="checkbox" />
+                  <span>Bei „Fahrt beenden“ ESP32 automatisch in Einstiegsposition (CSTOPX) fahren</span>
+                </label>
+                <label class="checkbox-row">
+                  <input id="setAutoTrackSync" type="checkbox" />
+                  <span>Aktive Strecke automatisch aus F1-24-Telemetrie übernehmen</span>
+                </label>
+              </div>
+              <div>
+                <label class="checkbox-row">
+                  <input id="setAutoStartConfirm" type="checkbox" />
+                  <span>F1 24 nach Einweisung + Homing automatisch per ENTER starten</span>
+                </label>
+                <label class="checkbox-row">
+                  <input id="setAutoCycle" type="checkbox" />
+                  <span>Auto-Zyklus: Nach 15s End-Screen automatisch nächsten Fahrer laden</span>
+                </label>
+                <label class="checkbox-row">
+                  <input id="setAllowInvalid" type="checkbox" />
+                  <span>Ungültige Runden (Track Limits) trotzdem im Leaderboard werten</span>
+                </label>
+                <label class="checkbox-row">
+                  <input id="setCountOutLap" type="checkbox" />
+                  <span>Out-Lap (erste Ausfahrt nach Reset) auf Rundenlimit anrechnen</span>
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
 
-            <div class="grid-2" style="gap: 8px;">
+        <!-- SETTINGS SUB-TAB 2: ZEITEN, LIMITS & NGROK -->
+        <div id="ccSetSubTimers" class="admin-subpane">
+          <div class="card">
+            <div class="card-title">Zeiten, Wartezeiten &amp; Sicherheitslimits</div>
+            <div class="grid-3">
               <div class="form-group">
                 <label class="form-label">Slot-Dauer (Sekunden)</label>
                 <input id="setSlotSec" class="input mono" type="number" min="30" max="1800" />
@@ -499,83 +649,88 @@
                 <input id="setGraceSec" class="input mono" type="number" min="0" max="120" />
               </div>
             </div>
+          </div>
 
+          <div class="card">
+            <div class="card-title">Public Base URL &amp; Ngrok QR-Integration</div>
             <div class="form-group">
-              <label class="form-label">Public Base URL (für dynamischen QR-Code)</label>
-              <div style="display: flex; gap: 6px;">
+              <label class="form-label">Public Base URL (für dynamischen QR-Code am Stand-TV)</label>
+              <div style="display: flex; gap: 8px;">
                 <input id="setPublicUrl" class="input mono" placeholder="https://xxxx.ngrok-free.app" />
                 <button type="button" class="btn btn-outline" onclick="detectNgrok()">Ngrok erkennen</button>
               </div>
               <div class="form-hint">Starte im Terminal <span class="mono">ngrok http 8000</span> und klicke auf „Ngrok erkennen“.</div>
             </div>
-
-            <button type="button" class="btn btn-primary btn-block" onclick="saveSettings()">
-              Alle Einstellungen speichern &amp; anwenden
-            </button>
           </div>
         </div>
 
-        <!-- Racing HUD Pods & Live Delta Configuration -->
-        <div class="card">
-          <div class="card-title">In-Game Racing HUD &amp; Delta-Anzeige (5 Felder einzeln schaltbar)</div>
-          <div class="grid-2" style="gap: 12px; align-items: start;">
-            <div>
-              <div class="form-group">
-                <label class="form-label">Live-Delta Referenz (Timing-Leiste oben)</label>
-                <select id="setHudDeltaRef" class="select">
-                  <option value="session_best">Persönliche Session-Bestzeit (Fallback: Tagesrekord)</option>
-                  <option value="daily_record">Immer gegen Nr. 1 Tagesrekord vom Leaderboard</option>
-                </select>
+        <!-- SETTINGS SUB-TAB 3: IN-GAME HUD, PIN & DSGVO -->
+        <div id="ccSetSubHud" class="admin-subpane">
+          <div class="card">
+            <div class="card-title">In-Game Racing HUD &amp; Delta-Anzeige (5 Felder einzeln schaltbar)</div>
+            <div class="grid-2" style="gap: 14px; align-items: start;">
+              <div>
+                <div class="form-group">
+                  <label class="form-label">Live-Delta Referenz (Timing-Leiste oben)</label>
+                  <select id="setHudDeltaRef" class="select">
+                    <option value="session_best">Persönliche Session-Bestzeit (Fallback: Tagesrekord)</option>
+                    <option value="daily_record">Immer gegen Nr. 1 Tagesrekord vom Leaderboard</option>
+                  </select>
+                </div>
+                <p class="form-hint">Änderungen wirken sich sofort beim nächsten/laufenden HUD-Render auf dem Cockpit-Overlay aus.</p>
               </div>
-              <button type="button" class="btn btn-primary btn-block" onclick="saveSettings()">
-                HUD &amp; Einstellungen sofort speichern
-              </button>
+              <div>
+                <label class="checkbox-row">
+                  <input id="setHudBestRecord" type="checkbox" />
+                  <span><strong>Oben Links:</strong> BEST / RECORD Box anzeigen</span>
+                </label>
+                <label class="checkbox-row">
+                  <input id="setHudCenterTiming" type="checkbox" />
+                  <span><strong>Oben Mitte:</strong> Haupt-Timing-Leiste (Name, Runde, Delta, Zeit, Restzeit) anzeigen</span>
+                </label>
+                <label class="checkbox-row">
+                  <input id="setHudHexaStatus" type="checkbox" />
+                  <span><strong>Oben Rechts:</strong> HEXADRIVE 6DoF Status-Box anzeigen</span>
+                </label>
+                <label class="checkbox-row">
+                  <input id="setHudLeftSectorsG" type="checkbox" />
+                  <span><strong>Links Mitte:</strong> SECTOR SPLITS, G-FORCE Radar &amp; DRS anzeigen</span>
+                </label>
+                <label class="checkbox-row">
+                  <input id="setHudRightTelemetry" type="checkbox" />
+                  <span><strong>Rechts Mitte:</strong> Telemetrie-Cluster (Shift-LEDs, Gang, KM/H, THR/BRK, ERS) anzeigen</span>
+                </label>
+              </div>
             </div>
-            <div>
-              <label class="checkbox-row">
-                <input id="setHudBestRecord" type="checkbox" />
-                <span><strong>Oben Links:</strong> BEST / RECORD Box anzeigen</span>
-              </label>
-              <label class="checkbox-row">
-                <input id="setHudCenterTiming" type="checkbox" />
-                <span><strong>Oben Mitte:</strong> Haupt-Timing-Leiste (Name, Runde, Delta, Zeit, Restzeit) anzeigen</span>
-              </label>
-              <label class="checkbox-row">
-                <input id="setHudHexaStatus" type="checkbox" />
-                <span><strong>Oben Rechts:</strong> HEXADRIVE 6DoF Status-Box anzeigen</span>
-              </label>
-              <label class="checkbox-row">
-                <input id="setHudLeftSectorsG" type="checkbox" />
-                <span><strong>Links Mitte:</strong> SECTOR SPLITS, G-FORCE Radar &amp; DRS anzeigen</span>
-              </label>
-              <label class="checkbox-row">
-                <input id="setHudRightTelemetry" type="checkbox" />
-                <span><strong>Rechts Mitte:</strong> Telemetrie-Cluster (Shift-LEDs, Gang, KM/H, THR/BRK, ERS) anzeigen</span>
-              </label>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-title">Admin-PIN ändern</div>
+              <form id="pinChangeForm" style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <input id="oldPinInp" class="input mono" style="flex:1;" type="password" required placeholder="Aktueller PIN" />
+                <input id="newPinInp" class="input mono" style="flex:1;" type="password" required minlength="4" placeholder="Neuer PIN (min. 4 Zeichen)" />
+                <button type="submit" class="btn btn-outline">PIN aktualisieren</button>
+              </form>
+            </div>
+
+            <div class="card">
+              <div class="card-title">DSGVO-Cleanup, Tages-Reset &amp; Export</div>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <a href="/api/admin/export.csv" target="_blank" class="btn btn-outline">CSV-Export herunterladen</a>
+                <button type="button" class="btn btn-warn" onclick="anonymizeGdpr()">Kontaktdaten anonymisieren (DSGVO)</button>
+                <button type="button" class="btn btn-err" onclick="resetDailyQueue()">Tages-Warteschlange zurücksetzen</button>
+              </div>
             </div>
           </div>
         </div>
 
-        <div class="grid-2">
-          <!-- PIN Security -->
-          <div class="card">
-            <div class="card-title">Admin-PIN ändern</div>
-            <form id="pinChangeForm" style="display: flex; gap: 8px; flex-wrap: wrap;">
-              <input id="oldPinInp" class="input mono" style="flex:1;" type="password" required placeholder="Aktueller PIN" />
-              <input id="newPinInp" class="input mono" style="flex:1;" type="password" required minlength="4" placeholder="Neuer PIN (min. 4 Zeichen)" />
-              <button type="submit" class="btn btn-outline">PIN aktualisieren</button>
-            </form>
-          </div>
-
-          <!-- GDPR & Data Export -->
-          <div class="card">
-            <div class="card-title">DSGVO-Cleanup, Tages-Reset &amp; Export</div>
-            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-              <a href="/api/admin/export.csv" target="_blank" class="btn btn-outline">CSV-Export herunterladen</a>
-              <button type="button" class="btn btn-warn" onclick="anonymizeGdpr()">Kontaktdaten anonymisieren (DSGVO)</button>
-              <button type="button" class="btn btn-err" onclick="resetDailyQueue()">Tages-Warteschlange zurücksetzen</button>
-            </div>
-          </div>
+        <!-- Sticky Bottom Save Bar -->
+        <div class="settings-sticky-bar">
+          <span class="form-hint" style="margin: 0;">Änderungen an Modus, Design, Timern oder HUD global übernehmen:</span>
+          <button type="button" class="btn btn-primary" onclick="saveSettings()">
+            Alle Einstellungen speichern &amp; anwenden
+          </button>
         </div>
       </div>
     </section>
@@ -711,13 +866,103 @@
     }
 
     const WEB_THEMES = ["theme-oled", "theme-racing-red", "theme-nordic-ice", "theme-esport-neon", "theme-industrial", "theme-moza", "theme-light-auto"];
+    const WEB_THEME_LABELS = {
+      "": "Holo Glass",
+      "theme-oled": "OLED Neon",
+      "theme-racing-red": "Racing Red",
+      "theme-nordic-ice": "Nordic Ice",
+      "theme-esport-neon": "Esport Neon",
+      "theme-industrial": "Industrial",
+      "theme-moza": "Moza Racing",
+      "theme-light-auto": "Auto Light",
+    };
 
     function applyWebThemeClass(themeName) {
-      WEB_THEMES.forEach((cls) => document.body.classList.remove(cls));
-      if (themeName && WEB_THEMES.includes(themeName)) {
-        document.body.classList.add(themeName);
+      const clean = themeName && WEB_THEMES.includes(themeName) ? themeName : "";
+      [document.documentElement, document.body].forEach((el) => {
+        if (!el) return;
+        WEB_THEMES.forEach((cls) => el.classList.remove(cls));
+        if (clean) el.classList.add(clean);
+      });
+      syncThemeSwatchChips(clean);
+      const kpiTheme = document.getElementById("kpiWebTheme");
+      if (kpiTheme) {
+        kpiTheme.textContent = `Theme: ${WEB_THEME_LABELS[clean] || "Holo Glass"}`;
       }
     }
+
+    function syncThemeSwatchChips(themeName) {
+      const clean = themeName && WEB_THEMES.includes(themeName) ? themeName : "";
+      document.querySelectorAll(".theme-swatch-chip").forEach((chip) => {
+        chip.classList.toggle("active", (chip.dataset.webTheme || "") === clean);
+      });
+    }
+
+    function switchSubTabInGroup(rootId, paneId, btnEl) {
+      const root = document.getElementById(rootId);
+      if (!root) return;
+      root.querySelectorAll(".admin-subpane").forEach((pane) => {
+        pane.classList.toggle("active", pane.id === paneId);
+      });
+      if (btnEl && btnEl.parentElement) {
+        btnEl.parentElement.querySelectorAll(".admin-subnav-btn").forEach((btn) => {
+          btn.classList.toggle("active", btn === btnEl);
+        });
+      }
+    }
+
+    function switchAdminSubTab(paneId, btnEl) {
+      switchSubTabInGroup("adminWorkspace", paneId, btnEl);
+    }
+
+    function switchSettingsSubTab(paneId, btnEl) {
+      switchSubTabInGroup("settingsWorkspace", paneId, btnEl);
+    }
+
+    async function previewAndSaveWebTheme(themeName) {
+      const clean = themeName && WEB_THEMES.includes(themeName) ? themeName : "";
+      const sel = document.getElementById("setWebTheme");
+      if (sel) sel.value = clean;
+      applyWebThemeClass(clean);
+      const res = await adminFetch("/api/admin/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ webTheme: clean }),
+      });
+      if (!res.ok) {
+        showToast("Theme konnte nicht gespeichert werden.", "err");
+      } else {
+        showToast(`✓ Website-Theme: ${WEB_THEME_LABELS[clean] || "Holo Glass"}`, "ok");
+        fetchAdminState();
+      }
+    }
+
+    function filterAdminQueueRows() {
+      const qInp = document.getElementById("queueSearchInput");
+      const tbody = document.getElementById("adminQueueBody");
+      const countBadge = document.getElementById("queueVisibleBadge");
+      if (!tbody) return;
+      const needle = (qInp ? qInp.value : "").trim().toLowerCase();
+      const rows = Array.from(tbody.querySelectorAll("tr[data-search]"));
+      if (rows.length === 0) {
+        if (countBadge) countBadge.textContent = "0 Einträge";
+        return;
+      }
+      let visibleCount = 0;
+      rows.forEach((tr) => {
+        const hay = tr.getAttribute("data-search") || "";
+        const match = !needle || hay.includes(needle);
+        tr.style.display = match ? "" : "none";
+        if (match) visibleCount += 1;
+      });
+      if (countBadge) {
+        countBadge.textContent = needle
+          ? `${visibleCount} / ${rows.length} Treffer`
+          : `${rows.length} Einträge`;
+      }
+    }
+
+    applyWebThemeClass("{{ webTheme }}");
 
     function renderPublicTab(state) {
       currentPublicState = state;
@@ -727,12 +972,15 @@
 
       document.getElementById("ccModeBadge").textContent = `MODUS: ${s.operatingMode}`;
       const hwBadge = document.getElementById("ccHwBadge");
+      const kpiEsp = document.getElementById("kpiEspState");
       if (hw.eStopActive) {
         hwBadge.textContent = "ESP32: NOT-AUS!";
         hwBadge.className   = "badge badge-err";
+        if (kpiEsp) kpiEsp.textContent = "ESP32: NOT-AUS!";
       } else {
         hwBadge.textContent = hw.connected ? `ESP32: ${hw.stateName}` : "ESP32: OFFLINE";
         hwBadge.className   = hw.connected ? "badge badge-ok" : "badge";
+        if (kpiEsp) kpiEsp.textContent = hw.connected ? `ESP32: ${hw.stateName}` : "ESP32: Offline";
       }
 
       document.getElementById("pubQueueBadge").textContent = `${state.queueCount} wartend`;
@@ -801,6 +1049,18 @@
         ...(aq.waitingQueue || []),
       ];
 
+      const kpiQueueCount = document.getElementById("kpiQueueCount");
+      const kpiNextDriver = document.getElementById("kpiNextDriver");
+      const waitingAndCalled = [...(aq.calledDrivers || []), ...(aq.waitingQueue || [])];
+      if (kpiQueueCount) {
+        kpiQueueCount.textContent = `${waitingAndCalled.length} wartend`;
+      }
+      if (kpiNextDriver) {
+        kpiNextDriver.textContent = waitingAndCalled.length > 0
+          ? `Nächster: #${String(waitingAndCalled[0].ticketNumber).padStart(3, "0")} ${waitingAndCalled[0].nickname}`
+          : "Nächster: Keine Gäste";
+      }
+
       const tbody = document.getElementById("adminQueueBody");
       if (list.length === 0) {
         tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; color:var(--text-muted);">Warteschlange leer.</td></tr>`;
@@ -827,8 +1087,9 @@
               <button class="btn btn-err btn-sm" onclick="adminPost('/api/admin/queue/${item.id}/noshow')">No-Show</button>`;
           }
 
+          const searchTokens = `${item.ticketNumber} ${item.nickname} ${item.status} ${item.experiencePreset}`.toLowerCase();
           return `
-            <tr>
+            <tr data-search="${escapeHtml(searchTokens)}">
               <td class="mono" style="font-weight:700;">${item.queuePosition ? '#' + item.queuePosition : 'AKTIV'}</td>
               <td class="mono">#${String(item.ticketNumber).padStart(3, "0")}</td>
               <td style="font-weight:700;">${escapeHtml(item.nickname)} ${item.isVip ? '<span class="badge badge-vip">VIP</span>' : ''}</td>
@@ -840,6 +1101,7 @@
             </tr>`;
         }).join("");
       }
+      filterAdminQueueRows();
 
       const histBody = document.getElementById("adminHistoryBody");
       const hist     = aq.recentHistory || [];
@@ -928,12 +1190,25 @@
         }
 
         const t = sess.telemetry || {};
-        document.getElementById("engLapsVal").textContent    = `${sess.completedFlyingLaps || 0} / ${sess.targetLaps || "--"}${sess.isOutLap ? " (Out)" : ""}`;
-        document.getElementById("engBestLapVal").textContent = sess.bestValidLapFormatted || "--:--.---";
+        const lapsSummary = `${sess.completedFlyingLaps || 0} / ${sess.targetLaps || "--"}${sess.isOutLap ? " (Out)" : ""}`;
+        const bestLapStr = sess.bestValidLapFormatted || "--:--.---";
+        document.getElementById("engLapsVal").textContent    = lapsSummary;
+        document.getElementById("engBestLapVal").textContent = bestLapStr;
         document.getElementById("engSpeedVal").textContent   = t.isConnected
           ? `${t.speedKmh || 0} km/h · G${t.gear || 0} (${Math.round(t.packetRateHz || 0)} Hz)${t.currentLapInvalid ? " !" : ""}`
           : "UDP wartet (4123)";
         document.getElementById("engGLoadVal").textContent   = `${Number(t.gLong || 0).toFixed(2)} / ${Number(t.gLat || 0).toFixed(2)} G`;
+
+        const kpiDrv = document.getElementById("kpiActiveDriver");
+        const kpiPhase = document.getElementById("kpiPhaseLabel");
+        const kpiLaps = document.getElementById("kpiLaps");
+        const kpiBest = document.getElementById("kpiBestLap");
+        if (kpiDrv) {
+          kpiDrv.textContent = drv ? `#${String(drv.ticketNumber).padStart(3, "0")} ${drv.nickname}` : "Bereit (Leer)";
+        }
+        if (kpiPhase) kpiPhase.textContent = `Phase: ${sess.phase || "IDLE"}`;
+        if (kpiLaps) kpiLaps.textContent = `Runden: ${lapsSummary}`;
+        if (kpiBest) kpiBest.textContent = bestLapStr;
 
         const wheelBadge = document.getElementById("engWheelBadge");
         wheelBadge.textContent = sess.mozaWheelConnected ? "MOZA Lenkrad: OK" : "Lenkrad: Standby";
@@ -963,6 +1238,9 @@
       document.getElementById("setMode").value           = s.operatingMode;
       document.getElementById("setBoardScope").value     = s.leaderboardScope || "today";
       document.getElementById("setTargetLaps").value     = s.targetLaps || 3;
+      const webThemeSel = document.getElementById("setWebTheme");
+      if (webThemeSel) webThemeSel.value = s.webTheme || "";
+      syncThemeSwatchChips(s.webTheme || "");
       document.getElementById("setCheckinEnabled").checked = Boolean(s.checkinEnabled);
       document.getElementById("setIpLimitEnabled").checked = Boolean(s.ipRateLimitEnabled);
       document.getElementById("setAutoEspStop").checked    = Boolean(s.autoEspStopOnComplete);
@@ -1091,6 +1369,7 @@
         leaderboardScope: document.getElementById("setBoardScope").value,
         targetLaps: Number(document.getElementById("setTargetLaps").value),
         activeTrack: overrideTrack || document.getElementById("setTrack").value,
+        webTheme: document.getElementById("setWebTheme") ? document.getElementById("setWebTheme").value : "",
         checkinEnabled: document.getElementById("setCheckinEnabled").checked,
         ipRateLimitEnabled: document.getElementById("setIpLimitEnabled").checked,
         autoEspStopOnComplete: document.getElementById("setAutoEspStop").checked,
