@@ -1604,7 +1604,7 @@ def test_antiOscillationAntiPogoWashoutAndPresetSpeeds(tmp_path):
         db.close()
 
 
-def test_trackMapBuilderConsensusGhostZoomAndRecordBanner(tmp_path):
+def test_trackMapBuilderConsensusGhostZoomAndRecordBanner(tmp_path, monkeypatch):
     """Verifies multi-ride 2D track-map learning, 25m outlier rejection, record ghost & TV broadcast hooks."""
     import math as _math
     from controller.games.base_game import TelemetrySnapshot
@@ -1698,6 +1698,10 @@ def test_trackMapBuilderConsensusGhostZoomAndRecordBanner(tmp_path):
 
         appHtml = open("controller/web/templates/desktop_app.html", encoding="utf-8").read()
         assert "dashTrackMapCanvas" in appHtml
+        assert "dashTrackRecBadge" in appHtml
+
+        appJs = open("controller/web/static/desktop_app.js", encoding="utf-8").read()
+        assert "dashTrackRecBadge" in appJs
 
         ccHtml = open("controller/web/templates/control_center.html", encoding="utf-8").read()
         assert "ccPubTrackCanvas" in ccHtml
@@ -1706,6 +1710,78 @@ def test_trackMapBuilderConsensusGhostZoomAndRecordBanner(tmp_path):
         ws = HexaDriveWebServer(dbManager=db, serialClient=SpySerialClient())
         ws._dispatchAppAction("reset_track_map", {"trackName": track})
         assert ws.trackMapBuilder._metaByTrack[track]["rideCount"] == 0
+
+        # Verify automatic 2D Track-Map & #1 Ghost recording in FREE_PLAY mode without Queue session
+        freeTrack = "Autodromo Nazionale Monza"
+        engine = ws._ensureSessionEngine()
+        monkeypatch.setattr(engine.f1Module, "startBackground", lambda **kw: None)
+        engine.enterFreePlayMode()
+        assert db.getAllSettings()["operatingMode"] == "FREE_PLAY"
+        assert engine.phase == SessionPhase.IDLE
+
+        liveSnap = {"val": None}
+        monkeypatch.setattr(engine.f1Module, "getSnapshot", lambda: liveSnap["val"])
+
+        for step in range(25):
+            ang = (step / 25.0) * 6.28318
+            liveSnap["val"] = TelemetrySnapshot(
+                isConnected=True,
+                trackName=freeTrack,
+                trackLengthMeters=5793.0,
+                lapDistance=step * 210.0,
+                currentLapTimeMs=step * 2700,
+                currentLapNum=1,
+                worldX=420.0 * _math.cos(ang),
+                worldZ=240.0 * _math.sin(ang),
+                speedKmh=260,
+                gear=7,
+                throttle=1.0,
+            )
+            engine.tickOnce()
+
+        # Crossing finish line into Lap 2 auto-commits learned segments and promotes #1 Free-Play Ghost
+        liveSnap["val"] = TelemetrySnapshot(
+            isConnected=True,
+            trackName=freeTrack,
+            trackLengthMeters=5793.0,
+            lapDistance=25.0,
+            currentLapTimeMs=250,
+            lastLapTimeMs=70500,
+            currentLapNum=2,
+            worldX=420.0,
+            worldZ=0.0,
+            speedKmh=295,
+            gear=8,
+            throttle=1.0,
+        )
+        engine.tickOnce()
+
+        assert db.getAllSettings()["activeTrack"] == freeTrack
+        assert ws.trackMapBuilder._metaByTrack[freeTrack]["rideCount"] >= 1
+        savedLayout = db.loadTrackLayout(freeTrack)
+        assert savedLayout is not None
+        assert len(savedLayout.get("buckets", {})) >= 20
+        savedGhost = db.loadTrackGhost(freeTrack)
+        assert savedGhost is not None
+        assert savedGhost["lapTimeMs"] == 70500
+        assert savedGhost["nickname"] == "Free-Play"
+
+        # Also confirm headless supervisor scheduleAppTelemetryBroadcast feeds TrackMap when no UI client is attached
+        assert not ws.wsHub.hasAppClients
+        liveSnap["val"] = TelemetrySnapshot(
+            isConnected=True,
+            trackName=freeTrack,
+            trackLengthMeters=5793.0,
+            lapDistance=235.0,
+            currentLapTimeMs=3100,
+            currentLapNum=2,
+            worldX=390.0,
+            worldZ=95.0,
+            speedKmh=255,
+        )
+        ws.scheduleAppTelemetryBroadcast()
+        assert ws.trackMapBuilder._lastSnapshot["recordingActive"] is True
+        assert ws.trackMapBuilder._lastSnapshot["activeDot"]["label"] == "Free-Play"
     finally:
         db.close()
 

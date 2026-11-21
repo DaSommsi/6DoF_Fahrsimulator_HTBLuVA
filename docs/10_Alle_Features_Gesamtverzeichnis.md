@@ -72,7 +72,7 @@ Dieses Dokument ist das **vollständige Gesamtverzeichnis aller Funktionen** des
 
 | Feature | Was es macht | Wo zu finden |
 | :--- | :--- | :--- |
-| **Multi-Ride Consensus Track-Builder** | Lernt aus mehreren realen Runden die Streckengeometrie in 10m-Buckets und blendet grobe Ausrutscher/Wallrides (`> 25 m`) automatisch aus. | Automatisch in `/app`, `/tv`, `/` & SQLite |
+| **Multi-Ride Consensus Track-Builder (`FREE_PLAY` + `MESSE` + `TURNIER`)** | Lernt in allen Modi (auch während freien Fahrens in `FREE_PLAY`) automatisch die Streckengeometrie in 10m-Buckets, speichert Kurven + `#1 Rekord`-Ghosts nach Zieldurchfahrt in SQLite und filtert Ausrutscher (`> 25 m`) heraus. | Automatisch in `/app`, `/tv`, `/` & SQLite (`AUTO-REC`) |
 | **2-Punkte Live Vergleich (Fahrer vs. Ghost)** | Zeigt aktiven Fahrer (grün) gegen Tagesrekord-Ghost oder 1v1-Turniergegner (blau) mit **60 FPS** Interpolation, Live-Zeitdelta und realem Meter-Abstand. | `Dashboard -> Live 2D Streckenkarte` & `/tv` |
 | **Dynamische `±120m` Battle-Zoom Eck-Lupe** | Vergrößert automatisch bei knappen Abständen (oder auf *Immer An* stellbar) einen `±120m`-Ausschnitt rund um beide Punkte in die Ecke. | `Dashboard -> Live 2D Streckenkarte -> Zoom-Menü` |
 | **Sektor-Einfärbung (`S1 / S2 / S3`) & Reset** | Färbt Streckenabschnitte nach Sektor und erlaubt mit `Karte neu anlernen` das sofortige Zurücksetzen des gelernten Kurses. | `Dashboard -> Live 2D Streckenkarte` |

@@ -509,17 +509,43 @@ class AutomatedSessionEngine:
             self._tickRacing(now)
         elif self.phase == SessionPhase.SESSION_END:
             self._tickSessionEnd(now)
-        elif self.phase == SessionPhase.IDLE and self.autoCycleEnabled and self._waitingForNextAutoDriver:
-            try:
-                self.prepareNextDriver()
-            except QueueError:
-                pass
+        elif self.phase == SessionPhase.IDLE:
+            self._tickFreePlayTelemetry(now)
+            if self.autoCycleEnabled and self._waitingForNextAutoDriver:
+                try:
+                    self.prepareNextDriver()
+                except QueueError:
+                    pass
 
         if self.phase in (SessionPhase.WELCOME_PREP, SessionPhase.HOMING_WAIT, SessionPhase.RACING, SessionPhase.SESSION_END):
             minInterval = 0.20 if self.phase == SessionPhase.RACING else 1.0
             if (now - self._lastBroadcastTs) >= minInterval:
                 self._lastBroadcastTs = now
                 self._notifyChanged()
+
+    def _tickFreePlayTelemetry(self, now: float) -> None:
+        """Syncs active track and feeds live 2D Track-Map learning during IDLE / Free-Play driving."""
+        snap = self.f1Module.getSnapshot() if self.f1Module is not None else None
+        if snap is None or not snap.isConnected:
+            return
+
+        settings = self._getCachedSettings()
+        if snap.trackName and settings.get("autoTrackSync", True):
+            if snap.trackName != settings.get("activeTrack"):
+                self._cachedSettings = self.db.updateSettings({"activeTrack": snap.trackName})
+                self._lastSettingsSyncTs = time.monotonic()
+                settings = self._cachedSettings
+
+        if self.trackMapBuilder is not None:
+            activeTrack = str(settings.get("activeTrack", "Red Bull Ring (Spielberg)"))
+            opMode = str(settings.get("operatingMode", "MESSE"))
+            driverName = "Free-Play" if opMode == "FREE_PLAY" else "Training"
+            self.trackMapBuilder.ingestTelemetry(
+                snap=snap,
+                activeTrack=activeTrack,
+                driverNickname=driverName,
+                deltaMs=0,
+            )
 
     def _tickWelcomePrep(self, now: float) -> None:
         """Polls steering wheel inputs on Screen 1; remains visible until driver/admin confirms."""

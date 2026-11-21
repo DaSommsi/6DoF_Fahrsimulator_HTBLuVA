@@ -190,19 +190,20 @@ class HexaDriveWebServer:
             else settings.get("publicBaseUrl", "")
         )
         adminFull = self.db.getAdminState(hardwareStatus=hwSnap)
+        trackMapSnap = self.getTrackMapSnapshot()
         return {
             "studio": studio.getStudioSnapshot(),
             "session": engine.getEngineSnapshot(),
             "motion": self.getMotionSnapshot(),
             "twin": twin.getSnapshot(),
-            "trackMap": self.getTrackMapSnapshot(),
+            "trackMap": trackMapSnap,
             "tournament": self.tournamentEngine.getPublicTournamentState(),
             "watchdog": self.getWatchdogSnapshot(),
             "preFlight": self._preFlightState,
             "settings": settings,
             "public": {
                 **self.db.getPublicState(hardwareStatus=hwSnap),
-                "trackMap": self.getTrackMapSnapshot(),
+                "trackMap": trackMapSnap,
                 "tournament": self.tournamentEngine.getPublicTournamentState(),
             },
             "adminQueue": adminFull,
@@ -224,6 +225,7 @@ class HexaDriveWebServer:
 
     def scheduleAppTelemetryBroadcast(self) -> None:
         """Pushes lightweight 30-60 Hz telemetry frames to connected Desktop App (/ws/app) clients."""
+        trackMapSnap = self.getTrackMapSnapshot()
         if not self.wsHub.hasAppClients:
             return
         studio   = self._ensureMotionStudio()
@@ -243,7 +245,7 @@ class HexaDriveWebServer:
         frame["activePreset"]  = self.profileMgr.activePreset if self.profileMgr else "Standard"
         frame["wheelbaseFfb"]  = engine.wheelbaseMgr.currentFfbPercent if engine.wheelbaseMgr else 70
         frame["twin"]          = twin.getSnapshot()
-        frame["trackMap"]      = self.getTrackMapSnapshot()
+        frame["trackMap"]      = trackMapSnap
         frame["watchdog"]      = self.getWatchdogSnapshot()
         frame["pause"]         = self.db.getPauseStatus()
         self.wsHub.scheduleAppBroadcast({"type": "app_telemetry", "data": frame})
@@ -321,7 +323,8 @@ class HexaDriveWebServer:
                 self.db.updateSettings({"activeTrack": snap.trackName})
                 activeTrack = snap.trackName
         engine = self.sessionEngine
-        driverName = "Bereit"
+        opMode = str(settings.get("operatingMode", "MESSE"))
+        driverName = "Free-Play" if (opMode == "FREE_PLAY" and snap is not None and snap.isConnected) else "Bereit"
         deltaMs = 0
         oppGhost = self.tournamentEngine.getActiveOpponentGhost()
         activeHeat = self.tournamentEngine._activeHeat

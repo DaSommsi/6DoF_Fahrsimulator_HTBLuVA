@@ -666,7 +666,16 @@ function applyFastTelemetry(frame) {
   if (frame.trackMap && window.HexaTrackMapRenderer) {
     try {
       window.HexaTrackMapRenderer.updateAll(frame.trackMap);
-      setText("dashTrackMapSub", `${frame.trackMap.trackName || "--"} · Δ ${frame.trackMap.deltaFormatted || "--"} · ${frame.trackMap.rideCount || 0} Fahrten gelernt`);
+      setText(
+        "dashTrackMapSub",
+        `${frame.trackMap.trackName || "--"} · Δ ${frame.trackMap.deltaFormatted || "--"} · ${frame.trackMap.rideCount || 0} Fahrten gelernt (${frame.trackMap.learnedBuckets || 0} Segmente)`
+      );
+      const recBadge = document.getElementById("dashTrackRecBadge");
+      if (recBadge) {
+        const isRec = Boolean(frame.trackMap.recordingActive);
+        recBadge.textContent = isRec ? "● REC LIVE (FREE-PLAY / AKTIV)" : "AUTO-REC: FREE-PLAY · MESSE · TURNIER";
+        recBadge.className = isRec ? "status-pill connected font-mono" : "status-pill font-mono";
+      }
     } catch (err) {
       console.error("[HEXADRIVE TrackMap Render]", err);
     }

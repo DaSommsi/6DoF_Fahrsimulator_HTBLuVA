@@ -57,7 +57,7 @@ Die Motorgeschwindigkeit (`runningIntervalUs` & `transitIntervalUs`) ist nun **d
 
 ## 3. Live 2D Streckenkarte & Dynamischer Battle-Zoom
 
-- **Selbstlernend aus realen Fahrten:** `TrackMapBuilder` sammelt `worldX / worldZ` in `10 m`-Buckets über alle Fahrer hinweg. Ab der 2. Fahrt werden Ausreißer (`> 25 m` neben der Ideallinie / Kiesbett) ignoriert. Bis die erste reale Runde aufgezeichnet ist, zeigt das System eine saubere Referenz-Kontur der gewählten Strecke an.
+- **Selbstlernend in allen Modi (inkl. `FREE_PLAY`):** `TrackMapBuilder` sammelt `worldX / worldZ` in `10 m`-Buckets über alle Fahrer und Betriebsmodi (`FREE_PLAY`, `MESSE`, `TURNIER`) hinweg. Bereits während freier Runden im `FREE_PLAY`-Modus werden Segmente automatisch in SQLite gesichert und abgeschlossene Bestrunden ohne Session-Ende als `#1 Rekord`-Ghost übernommen. Ab der 2. Fahrt werden Ausreißer (`> 25 m` neben der Ideallinie / Kiesbett) ignoriert. Bis die erste reale Runde aufgezeichnet ist, zeigt das System eine saubere Referenz-Kontur der gewählten Strecke an.
 - **Live 2-Punkte-Vergleich (60 FPS):** Auf **Stand-TV (`/tv`)**, im **Dashboard (`/app`)** und im **Control Center (`/`)** fahren der **aktuelle Fahrer (Grün)** und der **#1 Tagesrekord-Ghost (Cyan)** (bzw. im Turnier der direkte Gegner!) gleichzeitig gegeneinander.
 - **Dynamischer ±120m Battle-Zoom:** Sobald der Abstand `< 0,65 s` (oder `< 45 m`) beträgt — oder manuell über *"Lupe: Immer An"* — erscheint oben rechts automatisch eine **±120 m Vergrößerungslupe**, damit Zuschauer am Messestand Zentimeter-Abstände sofort erkennen.
 - **Zurücksetzen:** Über den Button **„Karte neu anlernen“** werden gespeicherte Buckets & Ghost für die aktuelle Strecke sauber geleert.

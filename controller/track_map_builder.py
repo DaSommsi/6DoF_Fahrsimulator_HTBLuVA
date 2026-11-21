@@ -112,6 +112,99 @@ class TrackMapBuilder:
         self._lastSnapshot: Optional[Dict[str, Any]] = None
         self._overallBestSectors: Dict[str, List[int]] = {}
         self._prevLapNum: int = 0
+        self._prevLapDist: float = 0.0
+        self._activeLapInvalid: bool = False
+        self._activeLapMaxTimeMs: int = 0
+        self._activeLapTrack: str = ""
+        self._activeLapDriver: str = "Fahrer"
+        self._activeLapCommitted: bool = False
+        self._lastCompletedLapTrace: Dict[int, Dict[str, float]] = {}
+        self._unsavedBucketUpdates: int = 0
+        self._lastAutoCommitTs: float = 0.0
+
+    def _saveBucketsToDb(self, trackName: str) -> None:
+        """Persists current consensus track buckets and metadata to SQLite."""
+        key = (trackName or self._activeTrack).strip()
+        if key not in self._metaByTrack or key not in self._bucketsByTrack:
+            return
+        meta = self._metaByTrack[key]
+        buckets = self._bucketsByTrack[key]
+        if self._db is not None and hasattr(self._db, "saveTrackLayout") and buckets:
+            self._db.saveTrackLayout(
+                trackName=key,
+                trackLengthM=meta["trackLengthM"],
+                isPointToPoint=bool(meta["isPointToPoint"]),
+                rideCount=int(meta["rideCount"]),
+                buckets={str(k): v for k, v in buckets.items()},
+            )
+        self._unsavedBucketUpdates = 0
+
+    def _handleLapLifecycle(
+        self,
+        trackName: str,
+        snap: Any,
+        isConn: bool,
+        curLapNum: int,
+        lapDist: float,
+        curLapMs: int,
+        lapInvalid: bool,
+        driverNickname: str,
+    ) -> None:
+        """Handles track switches and automatic lap completion commits (e.g. in Free-Play)."""
+        if self._activeLapTrack and trackName != self._activeLapTrack:
+            if self._unsavedBucketUpdates > 0:
+                self._saveBucketsToDb(self._activeLapTrack)
+            self._activeLapTrace.clear()
+            self._prevLapNum = curLapNum
+            self._prevLapDist = lapDist
+            self._activeLapInvalid = False
+            self._activeLapMaxTimeMs = 0
+            self._activeLapCommitted = False
+
+        self._activeLapTrack = trackName
+
+        lapChanged = curLapNum != self._prevLapNum and curLapNum > 0 and self._prevLapNum > 0
+        distWrapped = (
+            isConn
+            and self._prevLapDist > 1000.0
+            and lapDist < 300.0
+            and (self._prevLapDist - lapDist) > 800.0
+            and curLapNum == self._prevLapNum
+        )
+
+        if lapChanged or distWrapped:
+            if not self._activeLapCommitted and len(self._activeLapTrace) >= 5:
+                doneLapMs = (
+                    int(getattr(snap, "lastLapTimeMs", 0) or 0)
+                    or int(getattr(snap, "bestSessionLapMs", 0) or 0)
+                    or int(self._activeLapMaxTimeMs)
+                )
+                wasValid = not self._activeLapInvalid
+                self.commitCompletedLap(
+                    trackName=trackName,
+                    nickname=driverNickname or self._activeLapDriver or "Free-Play",
+                    lapTimeMs=doneLapMs if doneLapMs > 0 else None,
+                    isValid=wasValid,
+                )
+                self._lastAutoCommitTs = time.time()
+
+            self._lastCompletedLapTrace = dict(self._activeLapTrace)
+            self._activeLapTrace.clear()
+            self._activeLapCommitted = False
+            self._activeLapInvalid = lapInvalid
+            self._activeLapMaxTimeMs = curLapMs
+            self._prevLapNum = curLapNum
+            self._prevLapDist = lapDist
+        elif curLapNum != self._prevLapNum and curLapNum > 0:
+            self._prevLapNum = curLapNum
+
+        if isConn:
+            if lapInvalid:
+                self._activeLapInvalid = True
+            if curLapMs > self._activeLapMaxTimeMs:
+                self._activeLapMaxTimeMs = curLapMs
+            self._prevLapDist = lapDist
+            self._activeLapDriver = driverNickname or "Fahrer"
 
     def _ensureTrackLoaded(self, trackName: str) -> None:
         """Loads persisted layout & record ghost or seeds deterministic fallback curve."""
@@ -238,19 +331,28 @@ class TrackMapBuilder:
             meta["trackLengthM"] = trackLen
 
         curLapNum = int(getattr(snap, "currentLapNum", 0) if snap is not None else 0)
-        if curLapNum != self._prevLapNum and curLapNum > 0:
-            self._activeLapTrace.clear()
-            self._prevLapNum = curLapNum
-
         curLapMs = int(getattr(snap, "currentLapTimeMs", 0) if snap is not None else 0)
         wx = float(getattr(snap, "worldX", 0.0) if snap is not None else 0.0)
         wz = float(getattr(snap, "worldZ", 0.0) if snap is not None else 0.0)
         lapInvalid = bool(getattr(snap, "currentLapInvalid", False) if snap is not None else False)
 
-        # Learn track bucket coordinates across rides with 25m off-track outlier rejection
-        if isConn and not lapInvalid and (abs(wx) > 0.1 or abs(wz) > 0.1) and lapDist >= 0.0:
+        self._handleLapLifecycle(
+            trackName=trackName,
+            snap=snap,
+            isConn=isConn,
+            curLapNum=curLapNum,
+            lapDist=lapDist,
+            curLapMs=curLapMs,
+            lapInvalid=lapInvalid,
+            driverNickname=driverNickname,
+        )
+
+        # Learn track bucket coordinates across rides with 25m off-track outlier rejection (all modes incl. Free-Play)
+        recordingActive = bool(isConn and not lapInvalid and (abs(wx) > 0.1 or abs(wz) > 0.1) and lapDist >= 0.0)
+        if recordingActive:
             bIdx = int(lapDist // BUCKET_METERS)
-            if bIdx in buckets:
+            isNewBucket = bIdx not in buckets
+            if not isNewBucket:
                 cx, cz, cnt = buckets[bIdx]
                 distFromCentroid = math.hypot(wx - cx, wz - cz)
                 if meta["rideCount"] < 2 or distFromCentroid <= OUTLIER_DIST_M:
@@ -258,7 +360,11 @@ class TrackMapBuilder:
                     buckets[bIdx] = [cx + (wx - cx) / newCnt, cz + (wz - cz) / newCnt, newCnt]
             else:
                 buckets[bIdx] = [wx, wz, 1.0]
-            if len(self._activeLapTrace) == 0 or (len(buckets) % 15 == 0):
+
+            self._unsavedBucketUpdates += 1
+            self._activeLapCommitted = False
+
+            if isNewBucket or len(self._activeLapTrace) == 0 or (self._unsavedBucketUpdates % 10 == 0):
                 self._rebuildPolylineCache(trackName)
 
             self._activeLapTrace[bIdx] = {
@@ -266,6 +372,9 @@ class TrackMapBuilder:
                 "wx": wx,
                 "wz": wz,
             }
+
+            if len(buckets) >= 20 and self._unsavedBucketUpdates >= 15:
+                self._saveBucketsToDb(trackName)
 
         normPts, _ = self._lastNormPtsCache[trackName]
         progressRatio = max(0.0, min(0.9999, lapDist / max(300.0, meta["trackLengthM"])))
@@ -379,6 +488,8 @@ class TrackMapBuilder:
                 "lapFormatted": formatMsToLapTime(curLapMs),
                 "lapInvalid": lapInvalid,
             },
+            "learnedBuckets": len(buckets),
+            "recordingActive": recordingActive,
         }
         self._lastSnapshot = payload
         return payload
@@ -400,27 +511,29 @@ class TrackMapBuilder:
         key = (trackName or self._activeTrack).strip()
         self._ensureTrackLoaded(key)
         meta = self._metaByTrack[key]
-        meta["rideCount"] = int(meta["rideCount"]) + 1
-        buckets = self._bucketsByTrack[key]
+        alreadyAutoCommitted = self._activeLapCommitted or (
+            len(self._activeLapTrace) < 3
+            and self._lastAutoCommitTs > 0.0
+            and (time.time() - self._lastAutoCommitTs) < 2.5
+        )
+        if not alreadyAutoCommitted:
+            meta["rideCount"] = int(meta["rideCount"]) + 1
+        self._activeLapCommitted = True
+        if self._activeLapTrace:
+            self._lastCompletedLapTrace = dict(self._activeLapTrace)
+
         self._rebuildPolylineCache(key)
+        self._saveBucketsToDb(key)
 
-        if self._db is not None and hasattr(self._db, "saveTrackLayout") and buckets:
-            self._db.saveTrackLayout(
-                trackName=key,
-                trackLengthM=meta["trackLengthM"],
-                isPointToPoint=bool(meta["isPointToPoint"]),
-                rideCount=int(meta["rideCount"]),
-                buckets={str(k): v for k, v in buckets.items()},
-            )
-
-        if isValid and lapTimeMs and lapTimeMs > 0 and self._activeLapTrace:
+        traceSource = self._activeLapTrace if self._activeLapTrace else self._lastCompletedLapTrace
+        if isValid and lapTimeMs and lapTimeMs > 0 and traceSource:
             curGhost = self._ghostByTrack.get(key)
             curBest = int(curGhost.get("lapTimeMs", 0)) if curGhost else 0
             if curBest == 0 or int(lapTimeMs) < curBest:
                 ghostData = {
                     "nickname": nickname,
                     "lapTimeMs": int(lapTimeMs),
-                    "trace": {str(k): v for k, v in self._activeLapTrace.items()},
+                    "trace": {str(k): dict(v) for k, v in traceSource.items()},
                     "updatedAt": time.time(),
                 }
                 self._ghostByTrack[key] = ghostData
@@ -429,7 +542,8 @@ class TrackMapBuilder:
 
     def exportActiveLapTrace(self) -> Dict[str, Dict[str, float]]:
         """Returns a copy of the currently buffered distance trace (used for 1v1 Hot-Seat Ghost Duel)."""
-        return {str(k): dict(v) for k, v in self._activeLapTrace.items()}
+        source = self._activeLapTrace if self._activeLapTrace else self._lastCompletedLapTrace
+        return {str(k): dict(v) for k, v in source.items()}
 
     def resetTrackLayout(self, trackName: str) -> None:
         """Clears learned multi-ride track coordinates and ghost trace for trackName."""
@@ -438,6 +552,12 @@ class TrackMapBuilder:
         self._metaByTrack.pop(key, None)
         self._ghostByTrack.pop(key, None)
         self._lastNormPtsCache.pop(key, None)
+        self._activeLapTrace.clear()
+        self._lastCompletedLapTrace.clear()
+        self._activeLapCommitted = False
+        self._unsavedBucketUpdates = 0
+        self._prevLapNum = 0
+        self._prevLapDist = 0.0
         self._lastSnapshot = None
         if self._db is not None and hasattr(self._db, "deleteTrackLayoutAndGhost"):
             self._db.deleteTrackLayoutAndGhost(key)
