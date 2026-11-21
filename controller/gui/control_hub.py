@@ -19,6 +19,7 @@ from controller.kinematics import StewartKinematics
 from controller.profile_manager import ProfileManager
 from controller.serial_client import EspSerialClient
 from controller.session_engine import AutomatedSessionEngine
+from controller.web.brand_assets import getThemePalette, renderHexaLogoIcoBytes
 from controller.web.database import QueueError
 from controller.web.qr_generator import detectNgrokPublicUrl
 from controller.web.server import HexaDriveWebServer
@@ -222,6 +223,84 @@ class HexaDriveControlHubApp:
                 return found
         return None
 
+    @staticmethod
+    def _hexToWin32ColorRef(hexColor: str) -> int:
+        """Converts '#rrggbb' hex string into Win32 COLORREF (0x00BBGGRR)."""
+        clean = hexColor.lstrip("#")
+        if len(clean) != 6:
+            return 0x001C0C09
+        r = int(clean[0:2], 16)
+        g = int(clean[2:4], 16)
+        b = int(clean[4:6], 16)
+        return (b << 16) | (g << 8) | r
+
+    def applyWindowThemeOnWindows(self, themeName: str = "") -> None:
+        """Syncs native Windows DWM caption bar color and taskbar icon with the active appTheme."""
+        if not sys.platform.startswith("win"):
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            user32 = ctypes.windll.user32
+            shell32 = ctypes.windll.shell32
+            dwmapi = ctypes.windll.dwmapi
+
+            try:
+                shell32.SetCurrentProcessExplicitAppUserModelID("HTBLuVA.HEXADRIVE.ControlHub.6DoF")
+            except Exception:
+                pass
+
+            profileDir = os.path.join(os.path.expanduser("~"), ".hexadrive_app_shell")
+            os.makedirs(profileDir, exist_ok=True)
+            icoPath = os.path.join(profileDir, "hexadrive_theme.ico")
+            with open(icoPath, "wb") as fp:
+                fp.write(renderHexaLogoIcoBytes(themeName))
+
+            # Load small (16x16) and large (256/48px) HICONs for window caption + Windows taskbar
+            imageIcon = 1
+            lrLoadFromFile = 0x0010
+            hIconSmall = user32.LoadImageW(None, icoPath, imageIcon, 16, 16, lrLoadFromFile)
+            hIconLarge = user32.LoadImageW(None, icoPath, imageIcon, 48, 48, lrLoadFromFile)
+
+            bgHex, _surf, _brand, _acc, _txt = getThemePalette(themeName)
+            isDarkMode = ctypes.c_int(0 if (themeName or "").strip() == "theme-light-auto" else 1)
+            captionRef = ctypes.c_uint32(self._hexToWin32ColorRef(bgHex))
+            textRef = ctypes.c_uint32(0x002A170F if (themeName or "").strip() == "theme-light-auto" else 0x00FCF8F8)
+
+            enumProcType = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+            def _onWindow(hwnd, _lparam):
+                if not user32.IsWindowVisible(hwnd):
+                    return True
+                length = user32.GetWindowTextLengthW(hwnd)
+                if length <= 0:
+                    return True
+                buf = ctypes.create_unicode_buffer(length + 1)
+                user32.GetWindowTextW(hwnd, buf, length + 1)
+                if "HEXADRIVE" in buf.value:
+                    dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(isDarkMode), ctypes.sizeof(isDarkMode))
+                    dwmapi.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(captionRef), ctypes.sizeof(captionRef))
+                    dwmapi.DwmSetWindowAttribute(hwnd, 36, ctypes.byref(textRef), ctypes.sizeof(textRef))
+                    wmSetIcon = 0x0080
+                    if hIconSmall:
+                        user32.SendMessageW(hwnd, wmSetIcon, 0, hIconSmall)
+                    if hIconLarge:
+                        user32.SendMessageW(hwnd, wmSetIcon, 1, hIconLarge)
+                return True
+
+            user32.EnumWindows(enumProcType(_onWindow), 0)
+        except Exception:
+            pass
+
+    def _scheduleInitialWindowThemeSync(self) -> None:
+        """Applies DWM titlebar color and taskbar icon shortly after Edge/Chrome spawns."""
+        if not sys.platform.startswith("win") or self._webServer is None:
+            return
+        appTheme = str(self._webServer.db.getAllSettings().get("appTheme", "") or "")
+        for delaySec in (1.2, 3.0):
+            threading.Timer(delaySec, self.applyWindowThemeOnWindows, args=(appTheme,)).start()
+
     def _launchDesktopAppWindow(self, appUrl: str) -> None:
         """Opens /app inside an isolated Edge/Chrome app window or falls back to default browser."""
         exe = self._findAppBrowserExecutable()
@@ -240,6 +319,7 @@ class HexaDriveControlHubApp:
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )
+                self._scheduleInitialWindowThemeSync()
                 return
             except Exception:
                 self._uiShellProc = None

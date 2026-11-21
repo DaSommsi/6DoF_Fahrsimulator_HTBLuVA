@@ -186,6 +186,7 @@ Oben rechts in der Schnellstart-Leiste des **HEXADRIVE Control Hubs** sitzt ein 
 * [08 — Master Roadmap & Spezifikation](docs/08_Master_Roadmap_und_Spezifikation.md)
 * [09 — Multi-Game, 2D Streckenkarte, Turnier-Modus & Operator-Tools](docs/09_Multi_Game_Turnier_und_Operator_Handbuch.md)
 * [10 — Alle Features Gesamtverzeichnis (A–Z Nachschlagewerk)](docs/10_Alle_Features_Gesamtverzeichnis.md)
+* [11 — Komplett-Testanleitung an einem PC (ohne Handys & ohne Spiel)](docs/11_Komplett_Test_Guide_Ohne_Handys.md)
 
 ### KI-Entwickler-Skills (für Coding-Assistenten)
 * [`hexadrive-sim-dev` Skill](.agent/skills/hexadrive-sim-dev/SKILL.md) — Modularer KI-Skill für Architektur, Hardware-Grenzen & Coding-Konventionen.

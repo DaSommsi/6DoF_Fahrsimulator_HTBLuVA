@@ -3,7 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta id="metaThemeColor" name="theme-color" content="#090c1c" />
   <title>HEXADRIVE · 6DoF Control Hub &amp; SimTools</title>
+  <link id="appFaviconIco" rel="shortcut icon" type="image/x-icon" href="/favicon.ico?theme={{ appTheme }}" />
+  <link id="appFaviconSvg" rel="icon" type="image/svg+xml" href="/api/app/logo.svg?theme={{ appTheme }}" />
+  <link id="appFaviconPng" rel="icon" type="image/png" sizes="256x256" href="/api/app/icon.png?theme={{ appTheme }}&amp;size=256" />
+  <link id="appManifestLink" rel="manifest" href="/api/app/manifest.webmanifest?theme={{ appTheme }}" />
   <link rel="stylesheet" href="/static/desktop_app.css" />
 </head>
 <body data-admin-token="{{ autoAdminToken }}" class="layout-1">
@@ -12,9 +17,16 @@
     <aside id="app-nav" aria-label="Hauptnavigation">
       <div class="brand-row" title="HEXADRIVE 6DoF">
         <div class="brand-emblem">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polygon points="12 2 21 7 21 17 12 22 3 17 3 7"></polygon>
-            <polygon points="12 7 16 10 16 14 12 17 8 14 8 10"></polygon>
+          <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="32 6 55 19 55 45 32 58 9 45 9 19"></polygon>
+            <line x1="32" y1="6" x2="43" y2="25" opacity="0.65"></line>
+            <line x1="55" y1="19" x2="43" y2="39" opacity="0.65"></line>
+            <line x1="55" y1="45" x2="32" y2="46" opacity="0.65"></line>
+            <line x1="32" y1="58" x2="21" y2="39" opacity="0.65"></line>
+            <line x1="9" y1="45" x2="21" y2="25" opacity="0.65"></line>
+            <line x1="9" y1="19" x2="32" y2="18" opacity="0.65"></line>
+            <polygon points="32 18 43 25 43 39 32 46 21 39 21 25" fill="currentColor" fill-opacity="0.14"></polygon>
+            <circle cx="32" cy="32" r="4.5" fill="currentColor"></circle>
           </svg>
         </div>
         <span class="brand-title-expanded">HEXADRIVE</span>
@@ -114,31 +126,59 @@
     <!-- GLOBAL STICKY HEADER (#app-header) -->
     <header id="app-header">
       <div class="header-left">
+        <span class="header-logo-crest" aria-hidden="true">
+          <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="32 6 55 19 55 45 32 58 9 45 9 19"></polygon>
+            <polygon points="32 19 43 26 43 38 32 45 21 38 21 26" fill="currentColor" fill-opacity="0.18"></polygon>
+            <circle cx="32" cy="32" r="4" fill="currentColor"></circle>
+          </svg>
+        </span>
         <h1 class="app-title"><strong>HEXA</strong>DRIVE</h1>
         <span id="hdrViewLabel" class="header-sub-pill">Dashboard Overview</span>
-        <span id="headerPhaseBadge" class="header-sub-pill font-mono">IDLE</span>
       </div>
 
       <div class="header-right">
-        <div id="headerServerPill" class="status-pill" title="Lokale Webserver &amp; WebSocket Verbindung">
-          <span id="headerServerDot" class="pulse-dot online"></span>
-          <span id="headerServerText" class="font-mono">SERVER: VERBINDE</span>
+        <div id="headerStatusWrap" class="header-status-wrap">
+          <button type="button" id="headerStatusSummaryBtn" class="status-pill status-pill-summary"
+            onclick="toggleHeaderStatusPopover(event)" title="System-Details ein-/ausklappen">
+            <span id="headerComDot" class="pulse-dot online"></span>
+            <span id="headerSummaryText" class="font-mono">DRY-RUN · 0 Hz</span>
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </button>
+
+          <div id="headerStatusPopover" class="header-status-popover" role="region" aria-label="Live Hardware- und Verbindungsdetails">
+            <div class="header-status-row">
+              <span class="stat-label" style="margin:0;">Webserver</span>
+              <span id="headerServerPill" class="status-pill" style="padding:0.2rem 0.55rem;">
+                <span id="headerServerDot" class="pulse-dot online"></span>
+                <span id="headerServerText" class="font-mono">SERVER: VERBINDE</span>
+              </span>
+            </div>
+            <div class="header-status-row">
+              <span class="stat-label" style="margin:0;">Hardware</span>
+              <span id="headerComText" class="font-mono">COM: DRY-RUN</span>
+            </div>
+            <div class="header-status-row">
+              <span class="stat-label" style="margin:0;">Motion</span>
+              <span id="headerEspState" class="font-mono">ESP32: WARTET</span>
+            </div>
+            <div class="header-status-row">
+              <span class="stat-label" style="margin:0;">Telemetrie</span>
+              <span id="headerUdpBadge" class="font-mono">UDP: 0.0 Hz</span>
+            </div>
+            <div class="header-status-row">
+              <span class="stat-label" style="margin:0;">Watchdog</span>
+              <span id="headerWatchdogPill" class="font-mono">WATCHDOG: OK</span>
+            </div>
+            <div class="header-status-row">
+              <span class="stat-label" style="margin:0;">Phase</span>
+              <span id="headerPhaseBadge" class="font-mono">IDLE</span>
+            </div>
+          </div>
         </div>
-        <div class="status-pill">
-          <span id="headerComDot" class="pulse-dot"></span>
-          <span id="headerComText" class="font-mono">COM: DRY-RUN</span>
-        </div>
-        <div id="headerEspState" class="status-pill font-mono">ESP32: WARTET</div>
-        <div id="headerUdpBadge" class="status-pill font-mono">UDP: 0.0 Hz</div>
-        <div id="headerWatchdogPill" class="status-pill font-mono">WATCHDOG: OK</div>
-        <button type="button" id="headerTutorialBtn" class="btn-glass btn-sm" onclick="startInteractiveTutorial()" title="Interaktives Schritt-für-Schritt Tutorial starten">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="10"></circle>
-            <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path>
-            <line x1="12" y1="17" x2="12.01" y2="17"></line>
-          </svg>
-          <span>Tutorial</span>
-        </button>
+
         <label class="messe-switch-wrap" title="Messe Modus vs. Freizeit Direkt-6DoF">
           <span id="hdrMesseLbl" class="messe-switch-label">MESSE</span>
           <input type="checkbox" id="headerMesseToggle" class="premium-toggle" checked
@@ -287,28 +327,8 @@
                 <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('session_prepare_next')">Nächster</button>
                 <button type="button" class="btn-glass btn-accent btn-sm" onclick="sendAppAction('session_confirm')">Bestätigen</button>
                 <button type="button" class="btn-glass btn-danger btn-sm" onclick="sendAppAction('session_abort')">Beenden</button>
+                <button type="button" class="btn-glass btn-sm" onclick="switchTab('tabMesse'); switchSubTab('messe', 'messeSubTrackMap');" title="Live 2D Streckenkarte öffnen">2D Karte</button>
               </div>
-            </div>
-          </div>
-
-          <div id="dashTrackMapCard" class="glass-card stagger" style="margin-top: 1.1rem;">
-            <div class="card-header">
-              <div>
-                <h3 class="card-title">Live 2D Streckenkarte &amp; Battle-Zoom</h3>
-                <span id="dashTrackMapSub" class="card-subtitle font-mono">Fahrer vs. #1 Ghost · Dynamischer ±120m Sektor-Zoom</span>
-              </div>
-              <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
-                <select id="dashTrackZoomSelect" class="glass-select" style="padding:0.25rem 0.65rem; font-size:0.78rem;"
-                  onchange="if (window.HexaTrackMapRenderer) window.HexaTrackMapRenderer.setZoomAll(this.value)">
-                  <option value="auto">Zoom: Auto-Duell</option>
-                  <option value="on">Lupe: Immer An</option>
-                  <option value="off">Lupe: Aus</option>
-                </select>
-                <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('reset_track_map')">Karte neu anlernen</button>
-              </div>
-            </div>
-            <div style="position:relative; width:100%; height:235px; border-radius:var(--radius-md, 12px); background:rgba(6, 10, 18, 0.52); border:1px solid var(--color-border); overflow:hidden;">
-              <canvas id="dashTrackMapCanvas" style="width:100%; height:100%; display:block;"></canvas>
             </div>
           </div>
         </section>
@@ -712,10 +732,12 @@
             <div class="subnav-bar" data-subtab-group="messe">
               <button type="button" class="subnav-btn active" data-subtab="messeSubSession"
                 onclick="switchSubTab('messe', 'messeSubSession')">1. Session &amp; Autopilot</button>
+              <button type="button" class="subnav-btn" data-subtab="messeSubTrackMap"
+                onclick="switchSubTab('messe', 'messeSubTrackMap')">2. Live 2D Streckenkarte</button>
               <button type="button" class="subnav-btn" data-subtab="messeSubHud"
-                onclick="switchSubTab('messe', 'messeSubHud')">2. In-Game HUD &amp; Overlay</button>
+                onclick="switchSubTab('messe', 'messeSubHud')">3. In-Game HUD &amp; Overlay</button>
               <button type="button" class="subnav-btn" data-subtab="messeSubDisplays"
-                onclick="switchSubTab('messe', 'messeSubDisplays')">3. QR, Ngrok &amp; Screens</button>
+                onclick="switchSubTab('messe', 'messeSubDisplays')">4. QR, Ngrok &amp; Screens</button>
             </div>
           </div>
 
@@ -868,7 +890,32 @@
             </div>
           </div>
 
-          <!-- Sub-Tab 3.2: In-Game HUD & Overlay -->
+          <!-- Sub-Tab 3.2: Live 2D Track-Map & Battle-Zoom -->
+          <div id="messeSubTrackMap" class="subtab-pane" data-subtab-group="messe">
+            <div id="dashTrackMapCard" class="glass-card stagger">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Live 2D Streckenkarte &amp; Battle-Zoom</h3>
+                  <span id="dashTrackMapSub" class="card-subtitle font-mono">Fahrer vs. #1 Ghost · Dynamischer ±120m Sektor-Zoom</span>
+                </div>
+                <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
+                  <select id="dashTrackZoomSelect" class="glass-select" style="padding:0.25rem 0.65rem; font-size:0.78rem;"
+                    onchange="if (window.HexaTrackMapRenderer) window.HexaTrackMapRenderer.setZoomAll(this.value)">
+                    <option value="auto">Zoom: Auto-Duell</option>
+                    <option value="on">Lupe: Immer An</option>
+                    <option value="off">Lupe: Aus</option>
+                  </select>
+                  <button type="button" class="btn-glass btn-accent btn-sm" onclick="sendAppAction('seed_demo_track_map')">Demo-Spur &amp; Lupe testen</button>
+                  <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('reset_track_map')">Karte neu anlernen</button>
+                </div>
+              </div>
+              <div style="position:relative; width:100%; height:350px; border-radius:var(--radius-md, 12px); background:rgba(6, 10, 18, 0.52); border:1px solid var(--color-border); overflow:hidden;">
+                <canvas id="dashTrackMapCanvas" style="width:100%; height:100%; display:block;"></canvas>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-Tab 3.3: In-Game HUD & Overlay -->
           <div id="messeSubHud" class="subtab-pane" data-subtab-group="messe">
             <div class="glass-card stagger">
               <div class="card-header">
@@ -1254,6 +1301,8 @@
               <div style="display:flex; gap:0.55rem; flex-wrap:wrap; margin-bottom:0.85rem;">
                 <button type="button" class="btn-glass btn-sm" onclick="sendAppAction('tournament_generate_bracket')">Bracket / Paarungen erstellen</button>
                 <button type="button" id="trnRerunBtn" class="btn-glass btn-sm" onclick="rerunActiveMatchAction()">Match wiederholen (Re-Run)</button>
+                <button type="button" class="btn-glass btn-accent btn-sm" onclick="sendAppAction('seed_demo_tournament', { format: document.getElementById('trnFormatSelect')?.value || 'QUALI_KO', autoSimulateQuali: true })">Demo: 8-Spieler Turnier füllen</button>
+                <button type="button" class="btn-glass btn-ok btn-sm" onclick="sendAppAction('simulate_demo_lap')">Demo: Lauf + Ghost simulieren</button>
               </div>
               <div style="display:flex; gap:0.55rem; align-items:center;">
                 <input type="text" id="trnResultLapInput" class="glass-input font-mono" style="flex:1;" placeholder="Rundenzeit z.B. 1:14.820" />
@@ -1305,6 +1354,8 @@
                 onclick="switchSubTab('settings', 'setSubAutomation')">2. System &amp; Sync</button>
               <button type="button" class="subnav-btn" data-subtab="setSubBackup"
                 onclick="switchSubTab('settings', 'setSubBackup')">3. Backup &amp; Reset</button>
+              <button type="button" class="subnav-btn" data-subtab="setSubTestLab"
+                onclick="switchSubTab('settings', 'setSubTestLab')">4. Test- &amp; Demo-Labor (1-PC)</button>
             </div>
           </div>
 
@@ -1319,15 +1370,18 @@
                 <span id="tutorialStatusPill" class="header-sub-pill font-mono">18 Schritte · Bereit</span>
               </div>
               <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:0.85rem;">
-                <span style="font-size:0.82rem; color:var(--color-text-muted); max-width:38rem;">
-                  Perfekt für neue Standbetreuer: Das Tutorial springt automatisch zu jedem wichtigen Bereich, markiert das Element und erklärt genau, was jeder Knopf bewirkt. Komplettübersicht zusätzlich in <span class="font-mono">docs/10_Alle_Features_Gesamtverzeichnis.md</span>.
+                <span style="font-size:0.82rem; color:var(--color-text-muted); max-width:36rem;">
+                  Perfekt für neue Standbetreuer: Das Tutorial springt automatisch zu jedem wichtigen Bereich, markiert das Element und erklärt genau, was jeder Knopf bewirkt.
                 </span>
-                <button type="button" id="startTutorialBtn" class="btn-glass btn-accent" onclick="startInteractiveTutorial()">
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <polygon points="5 3 19 12 5 21 5 3"></polygon>
-                  </svg>
-                  <span>Interaktives Tutorial starten</span>
-                </button>
+                <div style="display:flex; gap:0.55rem; flex-wrap:wrap;">
+                  <button type="button" class="btn-glass btn-sm" onclick="switchSubTab('settings', 'setSubTestLab')">1-PC Test-Labor öffnen</button>
+                  <button type="button" id="startTutorialBtn" class="btn-glass btn-accent" onclick="startInteractiveTutorial()">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                    </svg>
+                    <span>Interaktives Tutorial starten</span>
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1531,6 +1585,51 @@
                     onchange="importConfigJson(this)" />
                 </label>
                 <button type="button" class="btn-glass" onclick="resetUiAppearanceDefaults()">GUI-Erscheinungsbild zurücksetzen</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-Tab 5.4: 1-PC Test- & Demo-Labor (Test everything without phones) -->
+          <div id="setSubTestLab" class="subtab-pane" data-subtab-group="settings">
+            <div class="glass-card stagger">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">1-Klick Demo-Szenarien (komplett ohne Smartphones &amp; ohne Spiel)</h3>
+                  <span class="card-subtitle">Erzeugt realistische Besucher, Turniere, Rundenzeiten, 2D-Strecken und Ghost-Traces lokal an einem PC</span>
+                </div>
+              </div>
+              <div style="display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:0.75rem;">
+                <button type="button" class="btn-glass btn-accent" onclick="sendAppAction('seed_demo_queue')">1. Messe-Queue + 5 Besucher &amp; Leaderboard füllen</button>
+                <button type="button" class="btn-glass btn-accent" onclick="sendAppAction('seed_demo_tournament', { format: 'QUALI_KO', autoSimulateQuali: true })">2. 8-Spieler K.O.-Turnier komplett aufbauen</button>
+                <button type="button" class="btn-glass btn-ok" onclick="sendAppAction('simulate_demo_lap')">3. Aktiven Lauf / Fahrt simulieren (inkl. Ghost &amp; Zeit)</button>
+                <button type="button" class="btn-glass" onclick="sendAppAction('seed_demo_track_map'); switchTab('tabMesse'); switchSubTab('messe', 'messeSubTrackMap');">4. 2D Streckenkarte &amp; Battle-Zoom mit Duell testen</button>
+              </div>
+            </div>
+
+            <div class="glass-card stagger">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Virtuelle Besucher-Handys (Live-Tickets im Browser öffnen)</h3>
+                  <span class="card-subtitle">Simuliere Smartphone-Ansichten, „Ich stehe am Stand ✓“ und 9:16 Share-Cards direkt am PC</span>
+                </div>
+              </div>
+              <div id="demoVirtualPhonesList" style="display:flex; flex-direction:column; gap:0.5rem;">
+                <span class="card-subtitle">Noch keine aktiven Queue- oder Turnier-Tickets — klicke oben auf „Demo-Szenarien“.</span>
+              </div>
+            </div>
+
+            <div class="glass-card stagger">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Alle Zusatz-Displays am selben PC öffnen</h3>
+                  <span class="card-subtitle">Öffnet Stand-TV, QR-Check-in, Tablet-Admin und Digital-Twin in neuen Fenstern / Tabs</span>
+                </div>
+              </div>
+              <div style="display:flex; flex-wrap:wrap; gap:0.65rem;">
+                <a href="/tv" target="_blank" class="btn-glass btn-accent btn-sm">Stand-TV Display (/tv) ↗</a>
+                <a href="/checkin" target="_blank" class="btn-glass btn-sm">Besucher Check-in (/checkin) ↗</a>
+                <a id="testLabAdminLink" href="/" target="_blank" class="btn-glass btn-sm">Tablet Admin-Panel (/) ↗</a>
+                <a href="/dev-sim" target="_blank" class="btn-glass btn-sm">1:1 Digital Twin Vollbild (/dev-sim) ↗</a>
               </div>
             </div>
           </div>

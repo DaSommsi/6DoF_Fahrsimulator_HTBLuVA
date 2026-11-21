@@ -24,14 +24,14 @@
     },
     {
       tab: "tabDashboard",
-      selector: "#app-header .header-right",
+      selector: "#headerStatusWrap",
       area: "Globaler Header",
-      title: "2. Live-Statusleiste, Watchdog & MESSE/FREIZEIT",
-      body: "Oben rechts siehst du jederzeit den Echtzeit-Zustand von Webserver, ESP32-Plattform und Spiel-Telemetrie.",
+      title: "2. System-Status & MESSE / FREIZEIT",
+      body: "Oben rechts bleibt der Header bewusst aufgeräumt — alle Detail-Telemetrien liegen ordentlich im kompakten Status-Menü.",
       bullets: [
-        "SERVER & COM/ESP32: Zeigen Live-Verbindung (Grün) oder Dry-Run/Alarm",
-        "UDP & WATCHDOG: Überwachen die Telemetrie-Frequenz (Hz) während aktiver Fahrten",
-        "Schalter MESSE / FREIZEIT: MESSE nutzt Warteschlange + Overlay; FREIZEIT fährt direkt ohne Queue",
+        "Klick/Hover auf Status-Pill: Zeigt Webserver, COM-Port, ESP32-Zustand, UDP-Hz, Watchdog & Phase",
+        "Warnlampen: Bei Not-Stopp oder Watchdog-Alarm färbt sich die Pill sofort rot/amber",
+        "Schalter MESSE / FREIZEIT: Wechselt mit 1 Klick zwischen Event-Queue und freiem Fahren",
       ],
     },
     {
@@ -55,19 +55,21 @@
       bullets: [
         "Nächster: Holt den ersten Wartenden aus der Queue und öffnet das Begrüßungs-Overlay",
         "Bestätigen: Bestätigt stellvertretend Profilwahl oder Briefing, falls der Gast kein Lenkrad drückt",
-        "Beenden: Sendet ESC ans Spiel und parkt den Simulator sofort geordnet in IDLE",
+        "Beenden & 2D Karte: Parkt sauber in IDLE oder springt direkt zur Live-Streckenkarte",
       ],
     },
     {
-      tab: "tabDashboard",
+      tab: "tabMesse",
+      subTabGroup: "messe",
+      subTab: "messeSubTrackMap",
       selector: "#dashTrackMapCard",
-      area: "Dashboard",
+      area: "Messe & Betrieb · 2/4",
       title: "5. Live 2D Streckenkarte & Battle-Zoom",
       body: "Lernt automatisch aus mehreren echten Fahrten die Streckenform inklusive Ausreißer-Filter (±25 m).",
       bullets: [
         "Grüner Punkt = Aktiver Fahrer · Blauer Punkt = Tagesrekord oder 1v1 Ghost-Gegner",
         "Oben links: Live-Zeitdelta und realer Abstand in Metern",
-        "Rechts oben: Dynamische ±120m Battle-Zoom Lupe für knappe Duelle",
+        "Rechts oben: Dynamische ±120m Battle-Zoom Lupe + 1-Klick Demo-Spur zum Testen",
       ],
     },
     {
@@ -243,8 +245,8 @@
       title: "18. Settings, Dual-Themes, Backup & NOT-STOPP",
       body: "Passe Desktop-App und Besucher-Webseiten getrennt an dein Event-Branding an — und finde Hilfe jederzeit hier.",
       bullets: [
-        "Dual-Themes: Desktop-App (/app) und Website/Stand-TV/Handy haben unabhängige Farb-Themes",
-        "JSON Backup & Auto-Reconnect: Konfig sichern/wiederherstellen unter Sub-Tab 2 & 3",
+        "Dual-Themes: Desktop-App (/app) + Logo/Taskbar/Fenster & Website/TV/Handy sind unabhängig anpassbar",
+        "1-PC Test- & Demo-Labor (Sub-Tab 4): Simuliert Messe, Turnier & Handys komplett ohne Telefone",
         "Links ganz unten leuchtet immer der rote NOT-STOPP — im Notfall jederzeit sofort drücken!",
       ],
     },

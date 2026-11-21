@@ -6,7 +6,9 @@ visitor QR self-check-in, and real-time smartphone live-tickers.
 from contextlib import asynccontextmanager
 import asyncio
 import json
+import math
 import os
+import random
 import secrets
 import sys
 import tempfile
@@ -20,6 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 import uvicorn
 
+from controller.games.base_game import TelemetrySnapshot
 from controller.games.f1_mock_sender import F1MockUdpSender
 from controller.games.f1_telemetry import F1TelemetryModule
 from controller.input_macros import GameMacroExecutor
@@ -28,6 +31,12 @@ from controller.profile_manager import ProfileManager
 from controller.serial_client import EspSerialClient
 from controller.session_engine import AutomatedSessionEngine, SessionPhase
 from controller.track_map_builder import TrackMapBuilder
+from controller.web.brand_assets import (
+    buildWebManifestDict,
+    renderHexaLogoIcoBytes,
+    renderHexaLogoPngBytes,
+    renderHexaLogoSvg,
+)
 from controller.web.database import QueueDatabaseManager, QueueError
 from controller.web.legal_texts import getLegalDocuments
 from controller.web.models import (
@@ -939,6 +948,8 @@ class HexaDriveWebServer:
                     engine.enterFreePlayMode()
                 elif newMode == "MESSE" and engine.phase == SessionPhase.IDLE:
                     engine.enableAutoStartFromIdle()
+                if "appTheme" in allowed and hub is not None and hasattr(hub, "applyWindowThemeOnWindows"):
+                    hub.applyWindowThemeOnWindows(str(allowed["appTheme"] or ""))
             return {"message": "HUD / Session-Einstellungen aktualisiert"}
 
         if action == "twin_action":
@@ -1044,7 +1055,177 @@ class HexaDriveWebServer:
                 self._syncPresetWithHardware(updated["experiencePreset"])
             return {"message": f"Fahrer-Daten aktualisiert: {updated['nickname']} ({updated['experiencePreset']})"}
 
+        if action == "seed_demo_track_map":
+            activeTrack = str(payload.get("trackName") or self.db.getAllSettings().get("activeTrack", "Red Bull Ring (Spielberg)"))
+            self._seedDemoTrackPoints(activeTrack, lapTimeMs=72140, driverNick="Rekord-Ghost", commitGhost=True)
+            self._seedDemoTrackPoints(activeTrack, lapTimeMs=72420, driverNick="Demo-Fahrer", commitGhost=False, stopAtStep=16)
+            return {"message": f"Demo-Spur & ±120m Battle-Zoom für '{activeTrack}' erzeugt!"}
+
+        if action == "seed_demo_queue":
+            self.db.updateSettings({"operatingMode": "MESSE", "checkinEnabled": True})
+            engine.invalidateCaches()
+            createdCount = 0
+            demoVisitors = [
+                ("Lena_VIP", "Intensiv / Racer", True, True),
+                ("Max_HTL", "Standard", False, False),
+                ("Lukas_Racer", "Intensiv / Racer", False, False),
+                ("Sarah_Sanft", "Sanft / Besucher", False, False),
+                ("Felix_Ferner", "Ferner Modus", False, False),
+            ]
+            for nick, preset, isVip, arrived in demoVisitors:
+                entry = (
+                    self.db.insertVipEntry(nick, experiencePreset=preset)
+                    if isVip
+                    else self.db.insertRegularEntry(nick, experiencePreset=preset)
+                )
+                createdCount += 1
+                if arrived and entry.get("token"):
+                    self.db.callDriverById(entry["id"])
+                    self.db.markTicketArrivedByToken(entry["token"])
+
+            pubNow = self.db.getPublicState()
+            if len(pubNow.get("leaderboard", [])) < 2:
+                for benchNick, lapMs in (("Hannes_Best", 73420), ("Nina_Fast", 74890)):
+                    benchEntry = self.db.insertRegularEntry(benchNick, experiencePreset="Standard")
+                    self.db.startDriverSession(benchEntry["id"])
+                    self.db.completeDriverSession(benchEntry["id"], bestLapMs=lapMs, lapCount=3, validLaps=3, isValidLap=True)
+
+            activeTrack = self.db.getAllSettings().get("activeTrack", "Red Bull Ring (Spielberg)")
+            self._seedDemoTrackPoints(activeTrack, lapTimeMs=73420, driverNick="Hannes_Best", commitGhost=True)
+            return {"message": f"{createdCount} Demo-Besucher (inkl. VIP & Am Stand ✓) + Leaderboard-Zeiten angelegt!"}
+
+        if action == "seed_demo_tournament":
+            fmt = str(payload.get("format", "QUALI_KO"))
+            autoQuali = bool(payload.get("autoSimulateQuali", True))
+            trn = self.tournamentEngine.createTournament(
+                name=str(payload.get("name", "HEXADRIVE Demo-Cup")),
+                format=fmt,
+                lockedPreset=str(payload.get("lockedPreset", "Standard")),
+                bracketSize=int(payload.get("bracketSize", 8)),
+                trackLimitRule=str(payload.get("trackLimitRule", "PENALTY_2S")),
+                lapsPerRun=int(payload.get("lapsPerRun", 2)),
+                requireTeam=True,
+                activateMode=True,
+            )
+            demoPlayers = [
+                ("Lukas", "4AHET", 71850, True),
+                ("Elena", "4BHET", 72340, True),
+                ("Jonas", "5AHET", 72910, True),
+                ("Mia", "4AHET", 71620, False),  # Tests +2.0s track-limit penalty -> 73620!
+                ("Tim", "5BHET", 74150, True),
+                ("Sophie", "4BHET", 74780, True),
+                ("David", "5AHET", 75220, True),
+                ("Laura", "5BHET", 76100, True),
+            ]
+            for nick, team, _, _ in demoPlayers:
+                self.tournamentEngine.registerParticipant(nickname=nick, teamName=team, schoolClass=team)
+
+            if autoQuali and fmt in ("QUALI_KO", "TIME_ATTACK", "TEAM_CUP"):
+                for nick, _, lapMs, isValid in demoPlayers:
+                    self.tournamentEngine.startNextTournamentStep()
+                    self._seedDemoTrackPoints(trn["trackName"], lapTimeMs=lapMs, driverNick=nick, commitGhost=isValid)
+                    self.tournamentEngine.submitActiveRunResult(lapTimeMs=lapMs, isValid=isValid)
+                if fmt == "QUALI_KO":
+                    self.tournamentEngine.generateBracketOrAdvance()
+            elif fmt in ("DIRECT_KO", "ELIMINATOR", "KING_OF_THE_HILL"):
+                self.tournamentEngine.generateBracketOrAdvance()
+
+            return {"message": f"8-Spieler Demo-Turnier ({fmt}) inkl. Teams & Paarungen fertig aufgebaut!"}
+
+        if action == "simulate_demo_lap":
+            settings = self.db.getAllSettings()
+            activeTrack = settings.get("activeTrack", "Red Bull Ring (Spielberg)")
+            simMs = random.randint(71500, 74350)
+            isValid = bool(payload.get("isValid", True))
+
+            if settings.get("operatingMode") == "TURNIER":
+                trnState = self.tournamentEngine.getPublicTournamentState()
+                if not trnState.get("active"):
+                    raise QueueError("Kein aktives Turnier — erst 'Demo: 8-Spieler Turnier füllen' klicken.", 400)
+                if trnState.get("status") == "FINISHED":
+                    return {"message": "Turnier bereits abgeschlossen — Podium steht fest!"}
+                if self.tournamentEngine._activeHeat is None:
+                    resStep = self.tournamentEngine.startNextTournamentStep()
+                    if resStep.get("action") == "TOURNAMENT_FINISHED":
+                        return {"message": "Turnier abgeschlossen — Podium steht fest!"}
+                heat = self.tournamentEngine._activeHeat or {}
+                pNick = str((heat.get("participant") or {}).get("nickname", "Turnier-Fahrer"))
+                self._seedDemoTrackPoints(activeTrack, lapTimeMs=simMs, driverNick=pNick, commitGhost=isValid)
+                updatedTrn = self.tournamentEngine.submitActiveRunResult(lapTimeMs=simMs, isValid=isValid)
+                mins, rem = divmod(simMs, 60000)
+                secs, millis = divmod(rem, 1000)
+                lapFmt = f"{mins}:{secs:02d}.{millis:03d}"
+                return {"message": f"Turnier-Lauf für {pNick} simuliert: {lapFmt} (Status: {updatedTrn.get('status')})"}
+
+            pubNow = self.db.getPublicState()
+            active = pubNow.get("activeDriver")
+            if active is None:
+                try:
+                    active = self.db.startDriverSession(None)
+                except QueueError:
+                    active = self.db.insertRegularEntry("Demo-Pilot", experiencePreset="Standard")
+                    active = self.db.startDriverSession(active["id"])
+            pNick = str(active.get("nickname", "Demo-Pilot"))
+            self._seedDemoTrackPoints(activeTrack, lapTimeMs=simMs, driverNick=pNick, commitGhost=isValid)
+            self.db.completeDriverSession(active["id"], bestLapMs=simMs, lapCount=3, validLaps=3, isValidLap=isValid)
+            mins, rem = divmod(simMs, 60000)
+            secs, millis = divmod(rem, 1000)
+            return {"message": f"Messe-Fahrt für {pNick} simuliert: {mins}:{secs:02d}.{millis:03d} — Ticket bereit für 9:16 Share-Card!"}
+
         raise QueueError(f"Unbekannte App-Aktion: {action}", 400)
+
+    def _seedDemoTrackPoints(
+        self,
+        trackName: str,
+        lapTimeMs: int = 72500,
+        driverNick: str = "Demo-Pilot",
+        commitGhost: bool = True,
+        stopAtStep: Optional[int] = None,
+    ) -> None:
+        """Populates the 2D Track-Map with realistic oval/chicane coordinates and optional Ghost commit."""
+        totalSteps = 40
+        endStep = stopAtStep if stopAtStep is not None else totalSteps
+        s1Ref = int(round(lapTimeMs * 0.31))
+        s2Ref = int(round(lapTimeMs * 0.36))
+        for step in range(endStep):
+            ang = (step / float(totalSteps)) * 6.283185
+            # Add subtle chicane wobble so the 2D track shape looks authentic
+            wx = 290.0 * math.cos(ang) + 28.0 * math.sin(3.0 * ang)
+            wz = 185.0 * math.sin(ang) + 18.0 * math.cos(2.0 * ang)
+            frac = step / float(totalSteps)
+            snap = TelemetrySnapshot(
+                isConnected=True,
+                trackName=trackName,
+                lapDistance=step * 100.0,
+                currentLapTimeMs=int(round(lapTimeMs * frac)),
+                currentLapNum=1,
+                worldX=wx,
+                worldZ=wz,
+                trackLengthMeters=4000.0,
+                speedKmh=int(180 + 65 * abs(math.cos(ang))),
+                gear=5 if abs(math.cos(ang)) > 0.4 else 3,
+                throttle=0.92 if abs(math.cos(ang)) > 0.35 else 0.15,
+                brake=0.75 if abs(math.cos(ang)) <= 0.35 else 0.0,
+                gLong=1.1 if abs(math.cos(ang)) > 0.4 else -2.4,
+                gLat=round(2.1 * math.sin(ang), 2),
+                sector1Ms=s1Ref if step >= 13 else 0,
+                bestSector1Ms=s1Ref + 120,
+                sector2Ms=s2Ref if step >= 27 else 0,
+                bestSector2Ms=s2Ref - 60,
+            )
+            self.trackMapBuilder.ingestTelemetry(
+                snap=snap,
+                activeTrack=trackName,
+                driverNickname=driverNick,
+                deltaMs=-110 if commitGhost else 95,
+            )
+        if commitGhost:
+            self.trackMapBuilder.commitCompletedLap(
+                trackName=trackName,
+                nickname=driverNick,
+                lapTimeMs=lapTimeMs,
+                isValid=True,
+            )
 
     def triggerCallNext(self) -> Dict[str, Any]:
         """Calls the next waiting driver from synchronous desktop/overlay UI controls."""
@@ -1119,14 +1300,30 @@ class HexaDriveWebServer:
         # ---------------------------------------------------------------------
 
         @app.get("/favicon.ico")
-        async def faviconSvg():
-            svg = (
-                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
-                'stroke="#a855f7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
-                '<polygon points="12 2 21 7 21 17 12 22 3 17 3 7"/>'
-                '<polygon points="12 7 16 10 16 14 12 17 8 14 8 10"/></svg>'
+        async def faviconIco(theme: Optional[str] = Query(default=None)):
+            resolvedTheme = theme if theme is not None else self.db.getAllSettings().get("appTheme", "")
+            icoBytes = renderHexaLogoIcoBytes(resolvedTheme)
+            return Response(content=icoBytes, media_type="image/x-icon", headers={"Cache-Control": "no-store"})
+
+        @app.get("/api/app/logo.svg")
+        async def apiAppLogoSvg(theme: Optional[str] = Query(default=None)):
+            resolvedTheme = theme if theme is not None else self.db.getAllSettings().get("appTheme", "")
+            return Response(content=renderHexaLogoSvg(resolvedTheme), media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
+
+        @app.get("/api/app/icon.png")
+        async def apiAppIconPng(theme: Optional[str] = Query(default=None), size: int = Query(default=256, ge=16, le=512)):
+            resolvedTheme = theme if theme is not None else self.db.getAllSettings().get("appTheme", "")
+            pngBytes = renderHexaLogoPngBytes(resolvedTheme, size=size)
+            return Response(content=pngBytes, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+        @app.get("/api/app/manifest.webmanifest")
+        async def apiAppManifest(theme: Optional[str] = Query(default=None)):
+            resolvedTheme = theme if theme is not None else self.db.getAllSettings().get("appTheme", "")
+            return JSONResponse(
+                content=buildWebManifestDict(resolvedTheme),
+                media_type="application/manifest+json",
+                headers={"Cache-Control": "no-store"},
             )
-            return Response(content=svg, media_type="image/svg+xml")
 
         @app.get("/app", response_class=HTMLResponse)
         async def viewDesktopApp(request: Request):

@@ -212,6 +212,58 @@ const THEME_LABELS = {
   "theme-light-auto": "Auto Light",
 };
 
+const THEME_WINDOW_COLORS = {
+  "": "#090c1c",
+  "theme-oled": "#03070b",
+  "theme-racing-red": "#120608",
+  "theme-nordic-ice": "#071022",
+  "theme-esport-neon": "#110620",
+  "theme-industrial": "#14120c",
+  "theme-moza": "#120d09",
+  "theme-light-auto": "#f1f5f9",
+};
+
+/**
+ * Syncs browser theme-color (titlebar tint), dynamic SVG/ICO/PNG favicons, and manifest URL.
+ */
+function syncThemeBrandingAssets(themeClass) {
+  const cleanTheme = VALID_THEMES.includes(themeClass) ? themeClass : "";
+  const winColor = THEME_WINDOW_COLORS[cleanTheme] || "#090c1c";
+  const bust = Date.now();
+  const q = `theme=${encodeURIComponent(cleanTheme)}&t=${bust}`;
+
+  const metaEl = document.getElementById("metaThemeColor");
+  if (metaEl) metaEl.setAttribute("content", winColor);
+
+  const icoEl = document.getElementById("appFaviconIco");
+  if (icoEl) icoEl.setAttribute("href", `/favicon.ico?${q}`);
+
+  const svgEl = document.getElementById("appFaviconSvg");
+  if (svgEl) svgEl.setAttribute("href", `/api/app/logo.svg?${q}`);
+
+  const pngEl = document.getElementById("appFaviconPng");
+  if (pngEl) pngEl.setAttribute("href", `/api/app/icon.png?${q}&size=256`);
+
+  const manEl = document.getElementById("appManifestLink");
+  if (manEl) manEl.setAttribute("href", `/api/app/manifest.webmanifest?${q}`);
+}
+
+/**
+ * Toggles the header hardware diagnostic popover on click.
+ */
+function toggleHeaderStatusPopover(evt) {
+  if (evt) evt.stopPropagation();
+  const wrap = document.getElementById("headerStatusWrap");
+  if (wrap) wrap.classList.toggle("open");
+}
+
+document.addEventListener("click", (evt) => {
+  const wrap = document.getElementById("headerStatusWrap");
+  if (wrap && !wrap.contains(evt.target)) {
+    wrap.classList.remove("open");
+  }
+});
+
 /**
  * Applies CSS color theme class to the Desktop App and persists optionally to backend.
  */
@@ -223,6 +275,7 @@ function applyTheme(themeClass, persistRemote = false) {
     if (cleanTheme) el.classList.add(cleanTheme);
   });
   localStorage.setItem(THEME_STORAGE_KEY, cleanTheme);
+  syncThemeBrandingAssets(cleanTheme);
 
   document.querySelectorAll(".theme-picker").forEach((card) => {
     card.classList.toggle("active", (card.dataset.theme || "") === cleanTheme);
@@ -605,6 +658,18 @@ function applyFastTelemetry(frame) {
     watchdogEl.style.color = frame.watchdog.healthy ? "var(--color-ok, #10b981)" : "#ef4444";
   }
 
+  const summaryBtn = document.getElementById("headerStatusSummaryBtn");
+  const isWarn = Boolean(frame.watchdog && !frame.watchdog.healthy);
+  if (summaryBtn) summaryBtn.classList.toggle("alert", estopLatched || isWarn);
+  if (estopLatched) {
+    setText("headerSummaryText", "NOT-STOPP AKTIV");
+  } else if (isWarn) {
+    setText("headerSummaryText", "WARNUNG · CHECK");
+  } else {
+    const hwTxt = esp.connected ? esp.port : "DRY-RUN";
+    setText("headerSummaryText", `${hwTxt} · ${Number(frame.udpRateHz || 0).toFixed(0)} Hz`);
+  }
+
   if (frame.pause) {
     setText("pauseCountdownLbl", frame.pause.active ? `PAUSE ${frame.pause.countdownFormatted}` : "KEINE PAUSE");
   }
@@ -781,12 +846,15 @@ function applyFullState(state) {
   }
   const onlineLink = document.getElementById("linkOnlineAdmin");
   if (onlineLink && state.localUrls?.admin) onlineLink.href = state.localUrls.admin;
+  const testLabAdminLink = document.getElementById("testLabAdminLink");
+  if (testLabAdminLink && state.localUrls?.admin) testLabAdminLink.href = state.localUrls.admin;
 
-  // Queue, Leaderboard, History & Tournament Panels
+  // Queue, Leaderboard, History, Virtual Phones & Tournament Panels
   renderQueueTable(pub, studio);
   renderLeaderboardTable(pub);
   renderDatabaseKpis(pub, recentHistory);
   renderRecentHistoryTable(recentHistory);
+  renderVirtualPhonesPanel(pub, recentHistory, state.tournament || pub.tournament);
   renderTournamentPanel(state.tournament || pub.tournament);
   renderPreFlightAndPause(state.preFlight, pub.pause, settings);
 
@@ -827,8 +895,12 @@ function renderQueueTable(pub, studio) {
       ? `<select class="glass-select" style="padding:0.28rem 1.7rem 0.28rem 0.55rem; font-size:0.78rem;" onchange="changeDriverLiveAction(${d.id}, null, this.value)">${presetNames.map((p) => `<option value="${escapeHtml(p)}"${p === d.experiencePreset ? " selected" : ""}>${escapeHtml(p)}</option>`).join("")}</select>`
       : escapeHtml(d.experiencePreset);
 
+    const ticketBtn = d.token
+      ? `<a href="/ticket/${encodeURIComponent(d.token)}" target="_blank" class="btn-glass btn-sm" title="Besucher-Handy Ansicht öffnen">Ticket ↗</a>`
+      : "";
     const actionsHtml = d.status !== "ACTIVE"
       ? `
+        ${ticketBtn}
         <button type="button" class="btn-glass btn-sm" title="Name ändern" onclick="editDriverNickPrompt(${d.id}, '${escapeHtml(d.nickname)}')">Edit</button>
         <button type="button" class="btn-glass btn-sm" title="Nach oben" onclick="moveDriverOrderAction(${d.id}, 'up')">↑</button>
         <button type="button" class="btn-glass btn-sm" title="Nach unten" onclick="moveDriverOrderAction(${d.id}, 'down')">↓</button>
@@ -838,6 +910,7 @@ function renderQueueTable(pub, studio) {
         <button type="button" class="btn-glass btn-danger btn-sm" title="Entfernen / No-Show" onclick="removeDriverAction(${d.id})">✕</button>
       `
       : `
+        ${ticketBtn}
         <button type="button" class="btn-glass btn-sm" title="Name ändern" onclick="editDriverNickPrompt(${d.id}, '${escapeHtml(d.nickname)}')">Edit</button>
         <button type="button" class="btn-glass btn-accent btn-sm" onclick="completeDriverByIdAction(${d.id})">Abschließen</button>
       `;
@@ -903,6 +976,59 @@ function renderRecentHistoryTable(recentHistory) {
       <td class="font-mono text-brand">${escapeHtml(r.bestLapFormatted || "—")}</td>
       <td>${escapeHtml(r.trackName || "")}</td>
     </tr>
+  `).join("");
+}
+
+/**
+ * Triggers the mobile "Ich stehe am Stand" ping directly from the 1-PC Test Lab.
+ */
+async function simulateTicketArrivedFromPc(token) {
+  if (!token) return;
+  try {
+    const res = await fetch(`/api/ticket/${encodeURIComponent(token)}/arrived`, { method: "POST" });
+    if (res.ok) {
+      showToast("Smartphone 'Am Stand ✓' Ping simuliert!");
+      const stRes = await fetch(`/api/app/state?admin_token=${encodeURIComponent(ADMIN_TOKEN)}`, { credentials: "same-origin" });
+      if (stRes.ok) applyFullState(await stRes.json());
+    }
+  } catch (err) {
+    console.error("[HEXADRIVE Sim Arrive]", err);
+  }
+}
+
+/**
+ * Lists all active queue & tournament tickets with 1-click browser phone & share-card previews.
+ */
+function renderVirtualPhonesPanel(pub, recentHistory, trn) {
+  const host = document.getElementById("demoVirtualPhonesList");
+  if (!host) return;
+  const items = [];
+  if (pub?.activeDriver?.token) items.push({ ...pub.activeDriver, group: "MESSE AKTIV" });
+  (pub?.calledDrivers || []).forEach((d) => { if (d.token) items.push({ ...d, group: "MESSE AUFGERUFEN" }); });
+  (pub?.waitingQueue || []).forEach((d) => { if (d.token) items.push({ ...d, group: "MESSE WARTEND" }); });
+  (recentHistory || []).slice(0, 3).forEach((d) => { if (d.token) items.push({ ...d, group: "ABGESCHLOSSEN" }); });
+  (trn?.participants || []).slice(0, 6).forEach((p) => { if (p.token) items.push({ ...p, group: "TURNIER" }); });
+
+  if (!items.length) {
+    host.innerHTML = '<span class="card-subtitle">Noch keine aktiven Queue- oder Turnier-Tickets — klicke oben auf „Demo-Szenarien“.</span>';
+    return;
+  }
+
+  host.innerHTML = items.map((it) => `
+    <div style="display:flex; align-items:center; justify-content:space-between; gap:0.75rem; flex-wrap:wrap; padding:0.55rem 0.75rem; border-radius:0.75rem; border:1px solid var(--color-border); background:rgba(255,255,255,0.03);">
+      <div>
+        <span class="header-sub-pill font-mono" style="font-size:0.7rem;">${escapeHtml(it.group)}</span>
+        <strong style="margin-left:0.45rem;">#${it.ticketNumber} ${escapeHtml(it.nickname)}</strong>
+        ${it.arrivedAtStand ? '<span class="header-sub-pill" style="color:#10b981; border-color:#10b981; margin-left:0.35rem;">Am Stand ✓</span>' : ''}
+      </div>
+      <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
+        <a href="/ticket/${encodeURIComponent(it.token)}" target="_blank" class="btn-glass btn-accent btn-sm">Handy-Ticket öffnen ↗</a>
+        ${it.group.startsWith("MESSE") && !it.arrivedAtStand
+          ? `<button type="button" class="btn-glass btn-ok btn-sm" onclick="simulateTicketArrivedFromPc('${escapeHtml(it.token)}')">Am Stand ✓ simulieren</button>`
+          : ''}
+        <a href="/api/ticket/${encodeURIComponent(it.token)}/share-card.png" target="_blank" class="btn-glass btn-sm">9:16 PNG ↗</a>
+      </div>
+    </div>
   `).join("");
 }
 

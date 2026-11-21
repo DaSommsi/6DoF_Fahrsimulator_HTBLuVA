@@ -1922,15 +1922,25 @@ def test_webserverStartupResilienceTutorialAndFeatureCatalog(tmp_path):
     assert tvHtml.count('id="tvLeaderboardCard"') == 1
     assert 'id="tvQueueCard"' in tvHtml
 
-    # 3. Interactive Tutorial JS & Settings trigger + unique DOM IDs in desktop_app.html
+    # 3. Interactive Tutorial JS & Settings trigger + clean header & relocated 2D Track-Map + 1-PC Test Lab
     tutJs = open("controller/web/static/app_tutorial.js", encoding="utf-8").read()
     assert "window.HexaTutorial" in tutJs or "global.HexaTutorial" in tutJs
     assert tutJs.count("tab: ") >= 15
+    assert "messeSubTrackMap" in tutJs
     appHtml = open("controller/web/templates/desktop_app.html", encoding="utf-8").read()
     assert "/static/app_tutorial.js" in appHtml
     assert "startTutorialBtn" in appHtml
-    assert "headerServerPill" in appHtml
+    assert "headerStatusSummaryBtn" in appHtml
+    assert "headerStatusPopover" in appHtml
+    assert 'id="headerTutorialBtn"' not in appHtml
+    assert "setSubTestLab" in appHtml
+    assert "demoVirtualPhonesList" in appHtml
     assert appHtml.count('id="dashHeroCardsGrid"') == 1
+    # Verify dashTrackMapCard sits inside #messeSubTrackMap and NOT inside #tabDashboard
+    dashSection = appHtml.split('<section id="tabDashboard"')[1].split("</section>")[0]
+    messeSection = appHtml.split('<section id="tabMesse"')[1].split("</section>")[0]
+    assert 'id="dashTrackMapCard"' not in dashSection
+    assert 'id="dashTrackMapCard"' in messeSection and "messeSubTrackMap" in messeSection
 
     # 4. startInBackground readiness wait + /api/admin/state includes trackMap & tournament
     sig = inspect.signature(HexaDriveWebServer.startInBackground)
@@ -1939,15 +1949,48 @@ def test_webserverStartupResilienceTutorialAndFeatureCatalog(tmp_path):
     assert 'state["trackMap"] = self.getTrackMapSnapshot()' in serverPy
     assert 'state["tournament"] = self.tournamentEngine.getPublicTournamentState()' in serverPy
 
-    # 5. Master feature directory exists & is linked from docs/README.md and README.md
+    # 5. Master feature directory + 1-PC test guide exist & are linked from docs/README.md and README.md
     featDoc = open("docs/10_Alle_Features_Gesamtverzeichnis.md", encoding="utf-8").read()
     assert "Interaktives 18-Schritte App-Tutorial" in featDoc
+    assert "11_Komplett_Test_Guide_Ohne_Handys.md" in open("docs/README.md", encoding="utf-8").read()
     assert "10_Alle_Features_Gesamtverzeichnis.md" in open("docs/README.md", encoding="utf-8").read()
-    assert "10_Alle_Features_Gesamtverzeichnis.md" in open("README.md", encoding="utf-8").read()
+    assert "11_Komplett_Test_Guide_Ohne_Handys.md" in open("README.md", encoding="utf-8").read()
 
-    # 6. Verify control_hub preserves TURNIER mode rather than clobbering it to FREE_PLAY
+    # 6. Verify control_hub preserves TURNIER mode + theme-adaptive brand assets (SVG/PNG/ICO/Manifest) + 1-PC demo seeders
     hubPy = open("controller/gui/control_hub.py", encoding="utf-8").read()
     assert 'if modeNow == "FREE_PLAY":' in hubPy
     assert "elapsed >= 5.0" in hubPy
+    assert "applyWindowThemeOnWindows" in hubPy
+
+    from fastapi.testclient import TestClient
+
+    dbDemo = QueueDatabaseManager(dbPath=str(tmp_path / "demo_lab.db"))
+    try:
+        wsDemo = HexaDriveWebServer(dbManager=dbDemo, serialClient=SpySerialClient())
+        with TestClient(wsDemo.app) as client:
+            assert "image/svg+xml" in client.get("/api/app/logo.svg?theme=theme-racing-red").headers["content-type"]
+            pngRes = client.get("/api/app/icon.png?theme=theme-oled&size=64")
+            assert pngRes.status_code == 200 and pngRes.content[:4] == b"\x89PNG"
+            icoRes = client.get("/favicon.ico?theme=theme-industrial")
+            assert icoRes.status_code == 200 and icoRes.content[:4] == b"\x00\x00\x01\x00"
+            manRes = client.get("/api/app/manifest.webmanifest?theme=theme-nordic-ice")
+            assert manRes.status_code == 200 and manRes.json()["theme_color"] == "#071022"
+
+        rQueue = wsDemo._dispatchAppAction("seed_demo_queue", {})
+        assert "Demo-Besucher" in rQueue["message"]
+        assert len(dbDemo.getPublicState()["waitingQueue"]) >= 4
+
+        rMap = wsDemo._dispatchAppAction("seed_demo_track_map", {})
+        assert "Battle-Zoom" in rMap["message"]
+        assert wsDemo.getTrackMapSnapshot()["ghostDot"]["lapTimeFormatted"] == "1:12.140"
+
+        rTrn = wsDemo._dispatchAppAction("seed_demo_tournament", {"format": "QUALI_KO", "autoSimulateQuali": True})
+        assert "8-Spieler Demo-Turnier" in rTrn["message"]
+        assert wsDemo.tournamentEngine.getPublicTournamentState()["status"] == "BRACKET"
+
+        rLap = wsDemo._dispatchAppAction("simulate_demo_lap", {})
+        assert "Turnier-Lauf" in rLap["message"]
+    finally:
+        dbDemo.close()
 
 

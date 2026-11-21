@@ -20,7 +20,8 @@ docs/
 ├── 07_Digital_Twin_und_Dev_Simulator_Handbuch.md <- 1:1 Digital Twin, Schaltschrank, Induktiv-Sensoren & /dev-sim
 ├── 08_Master_Roadmap_und_Spezifikation.md       <- Gesamtspezifikation (50:1 Getriebe, Multi-Game, Turnier, Map)
 ├── 09_Multi_Game_Turnier_und_Operator_Handbuch.md <- DAU-Handbuch für Multi-Game, Kinder-Schutz, 2D Map, Turnier & Pause
-└── 10_Alle_Features_Gesamtverzeichnis.md        <- Vollständiges A–Z Gesamtverzeichnis aller HEXADRIVE-Features
+├── 10_Alle_Features_Gesamtverzeichnis.md        <- Vollständiges A–Z Gesamtverzeichnis aller HEXADRIVE-Features
+└── 11_Komplett_Test_Guide_Ohne_Handys.md        <- Komplett-Testanleitung an 1 PC (ohne Handys & ohne F1 24)
 ```
 
 ---
@@ -29,6 +30,7 @@ docs/
 
 | Zielgruppe | Empfohlenes Dokument | Inhalt |
 | :--- | :--- | :--- |
+| **Alles an 1 PC testen (ohne Handys)** | [11_Komplett_Test_Guide_Ohne_Handys.md](11_Komplett_Test_Guide_Ohne_Handys.md) | 1-PC Demo-Labor, Turnier-Durchlauf, Virtuelle Tickets, Battle-Zoom & Digital Twin Tests |
 | **Alle Features auf einen Blick** | [10_Alle_Features_Gesamtverzeichnis.md](10_Alle_Features_Gesamtverzeichnis.md) | Komplettes A–Z Nachschlagewerk jeder einzelnen Funktion (Hardware, Apps, Turnier, Filter, Twin) |
 | **Neuer PC / Erst-Installation** | [../README.md](../README.md) | `pip install -r requirements.txt`, Startparameter, Ngrok & Portabilität |
 | **Überblick & Grundlagen** | [01_System_Overview_Simple.md](01_System_Overview_Simple.md) | Funktionsweise einer 6DoF Stewart-Plattform, Motion-Cueing & Achsen |
