@@ -1900,7 +1900,7 @@ def test_operatorToolsPausePreflightStatsAndDigitalTwinReplay(tmp_path):
         db.close()
 
 
-def test_webserverStartupResilienceTutorialAndFeatureCatalog(tmp_path):
+def test_webserverStartupResilienceTutorialAndFeatureCatalog(tmp_path, monkeypatch):
     """Verifies JS/template bugfixes, server startInBackground readiness, 18-step tutorial, and feature docs."""
     import inspect
     from controller.web.database import QueueDatabaseManager
@@ -1928,17 +1928,23 @@ def test_webserverStartupResilienceTutorialAndFeatureCatalog(tmp_path):
     assert tutJs.count("tab: ") >= 15
     assert "messeSubTrackMap" in tutJs
     appHtml = open("controller/web/templates/desktop_app.html", encoding="utf-8").read()
-    assert "/static/app_tutorial.js" in appHtml
+    assert "/static/app_tutorial.js?v=" in appHtml
     assert "startTutorialBtn" in appHtml
     assert "headerStatusSummaryBtn" in appHtml
     assert "headerStatusPopover" in appHtml
     assert 'id="headerTutorialBtn"' not in appHtml
     assert "setSubTestLab" in appHtml
     assert "demoVirtualPhonesList" in appHtml
+    assert "clear_demo_data" in appHtml
     assert appHtml.count('id="dashHeroCardsGrid"') == 1
-    # Verify dashTrackMapCard sits inside #messeSubTrackMap and NOT inside #tabDashboard
+    # Verify dashTrackMapCard sits inside #messeSubTrackMap and NOT inside #tabDashboard,
+    # and headerStatusPopover sits inside #setSubAutomation (never unfolding inside #app-header)
+    headerSection = appHtml.split('<header id="app-header">')[1].split("</header>")[0]
+    assert 'id="headerStatusPopover"' not in headerSection
     dashSection = appHtml.split('<section id="tabDashboard"')[1].split("</section>")[0]
     messeSection = appHtml.split('<section id="tabMesse"')[1].split("</section>")[0]
+    settingsAutoSection = appHtml.split('id="setSubAutomation"')[1].split('id="setSubBackup"')[0]
+    assert 'id="headerStatusPopover"' in settingsAutoSection
     assert 'id="dashTrackMapCard"' not in dashSection
     assert 'id="dashTrackMapCard"' in messeSection and "messeSubTrackMap" in messeSection
 
@@ -1990,6 +1996,21 @@ def test_webserverStartupResilienceTutorialAndFeatureCatalog(tmp_path):
 
         rLap = wsDemo._dispatchAppAction("simulate_demo_lap", {})
         assert "Turnier-Lauf" in rLap["message"]
+
+        rClr = wsDemo._dispatchAppAction("clear_demo_data", {})
+        assert "zurückgesetzt" in rClr["message"]
+        assert dbDemo.getAllSettings()["operatingMode"] == "MESSE"
+
+        # Auto track-name synchronization across any operating mode via live telemetry snapshot
+        from controller.games.base_game import TelemetrySnapshot
+        monkeypatch.setattr(
+            wsDemo.f1Module,
+            "getSnapshot",
+            lambda: TelemetrySnapshot(isConnected=True, trackName="Spa-Francorchamps", trackLengthMeters=7004.0),
+        )
+        tmAuto = wsDemo.getTrackMapSnapshot()
+        assert tmAuto["trackName"] == "Spa-Francorchamps"
+        assert dbDemo.getAllSettings()["activeTrack"] == "Spa-Francorchamps"
     finally:
         dbDemo.close()
 

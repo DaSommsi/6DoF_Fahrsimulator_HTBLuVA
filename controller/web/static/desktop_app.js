@@ -249,22 +249,6 @@ function syncThemeBrandingAssets(themeClass) {
 }
 
 /**
- * Toggles the header hardware diagnostic popover on click.
- */
-function toggleHeaderStatusPopover(evt) {
-  if (evt) evt.stopPropagation();
-  const wrap = document.getElementById("headerStatusWrap");
-  if (wrap) wrap.classList.toggle("open");
-}
-
-document.addEventListener("click", (evt) => {
-  const wrap = document.getElementById("headerStatusWrap");
-  if (wrap && !wrap.contains(evt.target)) {
-    wrap.classList.remove("open");
-  }
-});
-
-/**
  * Applies CSS color theme class to the Desktop App and persists optionally to backend.
  */
 function applyTheme(themeClass, persistRemote = false) {
@@ -654,7 +638,7 @@ function applyFastTelemetry(frame) {
 
   const watchdogEl = document.getElementById("headerWatchdogPill");
   if (watchdogEl && frame.watchdog) {
-    watchdogEl.textContent = frame.watchdog.healthy ? "WATCHDOG: OK" : `WARNUNG: ${(frame.watchdog.alerts || [])[0] || "Check"}`;
+    watchdogEl.textContent = frame.watchdog.healthy ? "OK" : `WARNUNG: ${(frame.watchdog.alerts || [])[0] || "Check"}`;
     watchdogEl.style.color = frame.watchdog.healthy ? "var(--color-ok, #10b981)" : "#ef4444";
   }
 

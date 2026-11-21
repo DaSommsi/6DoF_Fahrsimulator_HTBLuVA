@@ -51,6 +51,7 @@ Ab sofort ist direkt in HEXADRIVE das **1-PC Test- & Demo-Labor** integriert. Da
    * **`Variable Standpause`** (z. B. `5 Min`): Auf `/tv` und im geöffneten Ticket-Tab läuft sofort derselbe Countdown mit Grund!
 5. Klicke im Test-Labor auf **`3. Aktiven Lauf / Fahrt simulieren`** und aktualisiere den offenen `/ticket/...` Tab:
    * Das Ticket wechselt auf **`FAHRT BEENDET`** mit Bestzeit, Platzierung und der fertigen **9:16 Instagram/WhatsApp Share-Card**!
+6. **Nach dem Testen:** Klicke auf Button **`5. Alle Demo-Daten komplett zurücksetzen`** im Test-Labor — dann sind Demo-Queue, Demo-Turnier und Test-Spur sofort sauber geleert für echte Messe-Besucher!
 
 ---
 

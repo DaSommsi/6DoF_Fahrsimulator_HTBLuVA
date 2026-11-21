@@ -633,8 +633,7 @@ body.theme-light-auto .nav-item.active {
   transition: background 0.2s ease, border-color 0.2s ease;
 }
 
-.status-pill-summary:hover,
-.header-status-wrap.open .status-pill-summary {
+.status-pill-summary:hover {
   background: var(--color-surface-hover);
   border-color: var(--color-brand);
 }
@@ -644,43 +643,10 @@ body.theme-light-auto .nav-item.active {
   color: #fda4af;
 }
 
-.header-status-popover {
-  display: none;
-  position: absolute;
-  top: calc(100% + 0.55rem);
-  right: 0;
-  min-width: 16.5rem;
-  padding: 0.85rem 1rem;
-  border-radius: 1rem;
-  background: var(--color-surface-elevated);
-  backdrop-filter: blur(var(--glass-blur));
-  -webkit-backdrop-filter: blur(var(--glass-blur));
-  border: 1px solid var(--color-border-strong);
-  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.48);
-  z-index: 120;
-  flex-direction: column;
-  gap: 0.52rem;
-}
-
-.header-status-wrap:hover .header-status-popover,
-.header-status-wrap.open .header-status-popover {
-  display: flex;
-}
-
-.header-status-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  font-size: 0.78rem;
-  color: var(--color-text-main);
-  padding-bottom: 0.35rem;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-}
-
-.header-status-row:last-child {
-  border-bottom: none;
-  padding-bottom: 0;
+.system-diag-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.9rem;
 }
 
 .status-pill {

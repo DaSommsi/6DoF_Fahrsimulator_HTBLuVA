@@ -105,6 +105,7 @@ class HexaDriveWebServer:
         self._server: Optional[uvicorn.Server] = None
         self._thread: Optional[threading.Thread] = None
         self._startupError: Optional[str] = None
+        self._assetVersion: str = str(int(time.time()))
         self.onStateChanged: Optional[Callable[[], None]] = None
         self._publicCache: Optional[Dict[str, Any]] = None
         self._publicCacheTs: float = 0.0
@@ -315,6 +316,10 @@ class HexaDriveWebServer:
         activeTrack = str(settings.get("activeTrack", "Red Bull Ring (Spielberg)"))
         mod = getattr(self.motionStudio, "_activeTelemetryModule", None) or self.f1Module
         snap = mod.getSnapshot() if mod is not None else None
+        if snap is not None and snap.isConnected and getattr(snap, "trackName", ""):
+            if settings.get("autoTrackSync", True) and snap.trackName != activeTrack:
+                self.db.updateSettings({"activeTrack": snap.trackName})
+                activeTrack = snap.trackName
         engine = self.sessionEngine
         driverName = "Bereit"
         deltaMs = 0
@@ -1172,6 +1177,21 @@ class HexaDriveWebServer:
             secs, millis = divmod(rem, 1000)
             return {"message": f"Messe-Fahrt für {pNick} simuliert: {mins}:{secs:02d}.{millis:03d} — Ticket bereit für 9:16 Share-Card!"}
 
+        if action == "clear_demo_data":
+            cleared = self.db.resetDailyQueue()
+            with self.db._lock:
+                cur = self.db._conn.cursor()
+                cur.execute("DELETE FROM tournament_matches")
+                cur.execute("DELETE FROM tournament_participants")
+                cur.execute("DELETE FROM tournaments")
+                self.db._conn.commit()
+            self.tournamentEngine._activeHeat = None
+            activeTrack = self.db.getAllSettings().get("activeTrack", "Red Bull Ring (Spielberg)")
+            self.trackMapBuilder.resetTrackLayout(activeTrack)
+            self.db.updateSettings({"operatingMode": "MESSE"})
+            engine.invalidateCaches()
+            return {"message": f"Alle Demo-Daten zurückgesetzt ({cleared} Tickets, Turniere & Test-Spur geleert)."}
+
         raise QueueError(f"Unbekannte App-Aktion: {action}", 400)
 
     def _seedDemoTrackPoints(
@@ -1268,6 +1288,14 @@ class HexaDriveWebServer:
             yield
 
         app = FastAPI(title=f"{SYSTEM_NAME} Control Center", lifespan=lifespan)
+
+        @app.middleware("http")
+        async def preventStaleStaticAssets(request: Request, callNext):
+            response = await callNext(request)
+            if request.url.path.startswith("/static/"):
+                response.headers["Cache-Control"] = "no-cache, must-revalidate"
+            return response
+
         app.mount("/static", StaticFiles(directory=self._staticDir), name="static")
 
         @app.exception_handler(QueueError)
@@ -1285,6 +1313,7 @@ class HexaDriveWebServer:
                 "defaultTracks": DEFAULT_TRACKS,
                 "webTheme": curSettings.get("webTheme", ""),
                 "appTheme": curSettings.get("appTheme", ""),
+                "assetVersion": self._assetVersion,
             }
 
         def requireAdmin(

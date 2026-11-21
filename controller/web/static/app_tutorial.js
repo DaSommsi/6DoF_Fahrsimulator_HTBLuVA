@@ -27,10 +27,10 @@
       selector: "#headerStatusWrap",
       area: "Globaler Header",
       title: "2. System-Status & MESSE / FREIZEIT",
-      body: "Oben rechts bleibt der Header bewusst aufgeräumt — alle Detail-Telemetrien liegen ordentlich im kompakten Status-Menü.",
+      body: "Oben rechts bleibt der Header komplett flach und ruhig — nur die kompakte Status-Pill und der Betriebsmodus-Schalter.",
       bullets: [
-        "Klick/Hover auf Status-Pill: Zeigt Webserver, COM-Port, ESP32-Zustand, UDP-Hz, Watchdog & Phase",
-        "Warnlampen: Bei Not-Stopp oder Watchdog-Alarm färbt sich die Pill sofort rot/amber",
+        "Klick auf Status-Pill: Springt direkt zur 6-Felder Live-Diagnose (Settings -> System & Sync)",
+        "Warnlampen: Bei Not-Stopp oder Watchdog-Alarm färbt sich die Pill sofort rot",
         "Schalter MESSE / FREIZEIT: Wechselt mit 1 Klick zwischen Event-Queue und freiem Fahren",
       ],
     },

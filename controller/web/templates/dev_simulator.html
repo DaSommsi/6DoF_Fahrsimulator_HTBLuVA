@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>HEXADRIVE · 1:1 Digital Twin &amp; Dev Simulator</title>
-  <link rel="stylesheet" href="/static/desktop_app.css" />
+  <link rel="stylesheet" href="/static/desktop_app.css?v={{ assetVersion }}" />
 </head>
 <body data-admin-token="{{ autoAdminToken }}" class="{{ appTheme }}">
   <div class="twin-standalone-wrap">
@@ -28,7 +28,7 @@
   <div id="devSimToast" role="status" aria-live="polite"></div>
 
   <script id="initialAppState" type="application/json">{{ initialAppStateJson | safe }}</script>
-  <script src="/static/dev_simulator.js"></script>
+  <script src="/static/dev_simulator.js?v={{ assetVersion }}"></script>
   <script>
     (function () {
       const token = document.body.dataset.adminToken || "";

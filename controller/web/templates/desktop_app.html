@@ -9,7 +9,7 @@
   <link id="appFaviconSvg" rel="icon" type="image/svg+xml" href="/api/app/logo.svg?theme={{ appTheme }}" />
   <link id="appFaviconPng" rel="icon" type="image/png" sizes="256x256" href="/api/app/icon.png?theme={{ appTheme }}&amp;size=256" />
   <link id="appManifestLink" rel="manifest" href="/api/app/manifest.webmanifest?theme={{ appTheme }}" />
-  <link rel="stylesheet" href="/static/desktop_app.css" />
+  <link rel="stylesheet" href="/static/desktop_app.css?v={{ assetVersion }}" />
 </head>
 <body data-admin-token="{{ autoAdminToken }}" class="layout-1">
   <div id="app-root">
@@ -140,43 +140,11 @@
       <div class="header-right">
         <div id="headerStatusWrap" class="header-status-wrap">
           <button type="button" id="headerStatusSummaryBtn" class="status-pill status-pill-summary"
-            onclick="toggleHeaderStatusPopover(event)" title="System-Details ein-/ausklappen">
+            onclick="switchTab('tabSettings'); switchSubTab('settings', 'setSubAutomation');"
+            title="Live Hardware- &amp; Server-Status (Klick öffnet System-Diagnose)">
             <span id="headerComDot" class="pulse-dot online"></span>
             <span id="headerSummaryText" class="font-mono">DRY-RUN · 0 Hz</span>
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="6 9 12 15 18 9"></polyline>
-            </svg>
           </button>
-
-          <div id="headerStatusPopover" class="header-status-popover" role="region" aria-label="Live Hardware- und Verbindungsdetails">
-            <div class="header-status-row">
-              <span class="stat-label" style="margin:0;">Webserver</span>
-              <span id="headerServerPill" class="status-pill" style="padding:0.2rem 0.55rem;">
-                <span id="headerServerDot" class="pulse-dot online"></span>
-                <span id="headerServerText" class="font-mono">SERVER: VERBINDE</span>
-              </span>
-            </div>
-            <div class="header-status-row">
-              <span class="stat-label" style="margin:0;">Hardware</span>
-              <span id="headerComText" class="font-mono">COM: DRY-RUN</span>
-            </div>
-            <div class="header-status-row">
-              <span class="stat-label" style="margin:0;">Motion</span>
-              <span id="headerEspState" class="font-mono">ESP32: WARTET</span>
-            </div>
-            <div class="header-status-row">
-              <span class="stat-label" style="margin:0;">Telemetrie</span>
-              <span id="headerUdpBadge" class="font-mono">UDP: 0.0 Hz</span>
-            </div>
-            <div class="header-status-row">
-              <span class="stat-label" style="margin:0;">Watchdog</span>
-              <span id="headerWatchdogPill" class="font-mono">WATCHDOG: OK</span>
-            </div>
-            <div class="header-status-row">
-              <span class="stat-label" style="margin:0;">Phase</span>
-              <span id="headerPhaseBadge" class="font-mono">IDLE</span>
-            </div>
-          </div>
         </div>
 
         <label class="messe-switch-wrap" title="Messe Modus vs. Freizeit Direkt-6DoF">
@@ -1534,6 +1502,44 @@
 
           <!-- Sub-Tab 5.2: System & Sync -->
           <div id="setSubAutomation" class="subtab-pane" data-subtab-group="settings">
+            <div class="glass-card stagger">
+              <div class="card-header">
+                <div>
+                  <h3 class="card-title">Live Server-, Hardware- &amp; Watchdog-Diagnose</h3>
+                  <span class="card-subtitle">Alle Verbindungen, Sensorik- &amp; Session-Status auf einen Blick</span>
+                </div>
+              </div>
+              <div id="headerStatusPopover" class="system-diag-grid" role="region" aria-label="Live Hardware- und Verbindungsdetails">
+                <div class="stat-tile">
+                  <div class="stat-label">Webserver</div>
+                  <span id="headerServerPill" class="status-pill" style="padding:0.25rem 0.65rem;">
+                    <span id="headerServerDot" class="pulse-dot online"></span>
+                    <span id="headerServerText" class="font-mono">SERVER: VERBINDE</span>
+                  </span>
+                </div>
+                <div class="stat-tile">
+                  <div class="stat-label">Hardware-Port</div>
+                  <div id="headerComText" class="stat-value font-mono" style="font-size:1rem;">COM: DRY-RUN</div>
+                </div>
+                <div class="stat-tile">
+                  <div class="stat-label">Motion Status</div>
+                  <div id="headerEspState" class="stat-value font-mono" style="font-size:1rem;">ESP32: WARTET</div>
+                </div>
+                <div class="stat-tile">
+                  <div class="stat-label">Telemetrie Rate</div>
+                  <div id="headerUdpBadge" class="stat-value font-mono" style="font-size:1rem;">UDP: 0.0 Hz</div>
+                </div>
+                <div class="stat-tile">
+                  <div class="stat-label">Watchdog</div>
+                  <div id="headerWatchdogPill" class="stat-value font-mono" style="font-size:1rem;">WATCHDOG: OK</div>
+                </div>
+                <div class="stat-tile">
+                  <div class="stat-label">Session Phase</div>
+                  <div id="headerPhaseBadge" class="stat-value font-mono" style="font-size:1rem;">IDLE</div>
+                </div>
+              </div>
+            </div>
+
             <div class="grid-3 stagger">
               <div class="stat-tile">
                 <div class="stat-label">ESP32 COM / Baud</div>
@@ -1603,6 +1609,7 @@
                 <button type="button" class="btn-glass btn-accent" onclick="sendAppAction('seed_demo_tournament', { format: 'QUALI_KO', autoSimulateQuali: true })">2. 8-Spieler K.O.-Turnier komplett aufbauen</button>
                 <button type="button" class="btn-glass btn-ok" onclick="sendAppAction('simulate_demo_lap')">3. Aktiven Lauf / Fahrt simulieren (inkl. Ghost &amp; Zeit)</button>
                 <button type="button" class="btn-glass" onclick="sendAppAction('seed_demo_track_map'); switchTab('tabMesse'); switchSubTab('messe', 'messeSubTrackMap');">4. 2D Streckenkarte &amp; Battle-Zoom mit Duell testen</button>
+                <button type="button" class="btn-glass btn-danger" style="grid-column: 1 / -1;" onclick="sendAppAction('clear_demo_data')">5. Alle Demo-Daten komplett zurücksetzen (Bereit für echten Betrieb)</button>
               </div>
             </div>
 
@@ -1642,10 +1649,10 @@
   <div id="app-toast" role="status" aria-live="polite"></div>
 
   <script id="initialAppState" type="application/json">{{ initialAppStateJson | safe }}</script>
-  <script src="/static/track_map_renderer.js"></script>
-  <script src="/static/tournament_ui.js"></script>
-  <script src="/static/dev_simulator.js"></script>
-  <script src="/static/app_tutorial.js"></script>
-  <script src="/static/desktop_app.js"></script>
+  <script src="/static/track_map_renderer.js?v={{ assetVersion }}"></script>
+  <script src="/static/tournament_ui.js?v={{ assetVersion }}"></script>
+  <script src="/static/dev_simulator.js?v={{ assetVersion }}"></script>
+  <script src="/static/app_tutorial.js?v={{ assetVersion }}"></script>
+  <script src="/static/desktop_app.js?v={{ assetVersion }}"></script>
 </body>
 </html>
