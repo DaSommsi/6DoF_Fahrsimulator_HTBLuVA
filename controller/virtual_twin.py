@@ -25,7 +25,6 @@ from controller.config import (
     MotionTuningConfig,
 )
 from controller.games.f1_mock_sender import (
-    buildF1ButtonEventPacket,
     buildF1CarTelemetryPacket,
     buildF1LapDataPacket,
     buildF1MotionPacket,

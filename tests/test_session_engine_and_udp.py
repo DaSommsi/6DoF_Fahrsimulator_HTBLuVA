@@ -1813,8 +1813,8 @@ def test_tournamentAllModesBracketHotSeatGhostAndShareCard(tmp_path):
         assert db.getAllSettings()["operatingMode"] == "TURNIER"
 
         p1 = eng.registerParticipant("Lukas", teamName="4AHET", schoolClass="4AHET")
-        p2 = eng.registerParticipant("Mia", teamName="4BHET", schoolClass="4BHET")
-        p3 = eng.registerParticipant("Noah", teamName="4AHET", schoolClass="4AHET")
+        eng.registerParticipant("Mia", teamName="4BHET", schoolClass="4BHET")
+        eng.registerParticipant("Noah", teamName="4AHET", schoolClass="4AHET")
         assert p1["token"].startswith("trn_")
 
         # Run qualifying for all 3 players (+2s penalty when invalid!)
@@ -1832,7 +1832,7 @@ def test_tournamentAllModesBracketHotSeatGhostAndShareCard(tmp_path):
         assert len(state["teamStandings"]) >= 1
 
         # 2. Hot-Seat Ghost Duel in Semifinal #2 (Player A Noah sets Ghost, Player B Mia races vs Noah's ghost)
-        sA = ws._dispatchAppAction("tournament_start_next", {})
+        ws._dispatchAppAction("tournament_start_next", {})
         assert eng._activeHeat["activeSlot"] == "A"
         eng.submitActiveRunResult(lapTimeMs=73100, isValid=True, ghostTrace={"10": {"ms": 1800}, "50": {"ms": 9500}})
 

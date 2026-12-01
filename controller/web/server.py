@@ -157,7 +157,7 @@ class HexaDriveWebServer:
         """Returns the attached headless 6DoF Motion Studio or creates one lazily for standalone tests."""
         if self.motionStudio is not None:
             return self.motionStudio
-        engine = self._ensureSessionEngine()
+        self._ensureSessionEngine()
         from controller.gui.app_window import SimulatorControlCenterApp
 
         self.motionStudio = SimulatorControlCenterApp(

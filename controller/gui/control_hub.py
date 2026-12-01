@@ -20,7 +20,6 @@ from controller.profile_manager import ProfileManager
 from controller.serial_client import EspSerialClient
 from controller.session_engine import AutomatedSessionEngine
 from controller.web.brand_assets import getThemePalette, renderHexaLogoIcoBytes
-from controller.web.database import QueueError
 from controller.web.qr_generator import detectNgrokPublicUrl
 from controller.web.server import HexaDriveWebServer
 from controller.wheelbase import WheelbaseManager

@@ -6,7 +6,7 @@ from datetime import datetime
 import io
 import math
 import os
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
