@@ -33,6 +33,17 @@ Das Projekt verbindet Multi-Game-Telemetrie (**F1 23 / F1 24**, **Assetto Corsa 
 
 ### 1. Repository klonen & Abhängigkeiten installieren
 
+**Variante A — Automatisches Installations-Skript (Empfohlen):**
+```powershell
+git clone <REPO-URL>
+cd 6DoF_Fahrsimulator_HTBLuVA
+
+# Windows (oder per Doppelklick auf install.bat im Explorer)
+.\install.bat
+```
+*(Unter Linux/macOS entsprechend `./install.sh` ausführen.)*
+
+**Variante B — Manuelle Installation:**
 ```powershell
 git clone <REPO-URL>
 cd 6DoF_Fahrsimulator_HTBLuVA
@@ -157,6 +168,8 @@ In der Schnellstart-Leiste der **HEXADRIVE Desktop App (`/app`)** lässt sich de
 ```plaintext
 .
 ├── main_controller.py             # Zentraler Einstiegspunkt (Desktop App Hub + Web-Server / CLI)
+├── install.bat                    # Automatisches Setup-Skript für Windows (.venv + requirements)
+├── install.sh                     # Automatisches Setup-Skript für Linux/macOS
 ├── f1_bridge.py                   # Direkter CLI-Shortcut für F1-UDP -> ESP32 Bridge
 ├── requirements.txt               # Portable Python-Abhängigkeiten
 ├── platformio.ini                 # ESP32 PlatformIO Build-Konfiguration
