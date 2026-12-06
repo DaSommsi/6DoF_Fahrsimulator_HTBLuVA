@@ -19,6 +19,7 @@ SUPPORTED_GAME_NAMES = [
     "F1 24",
     "F1 23",
     "Assetto Corsa Competizione",
+    "Assetto Corsa EVO",
     "EA Sports WRC",
     "Forza Motorsport",
     "Generic UDP JSON",

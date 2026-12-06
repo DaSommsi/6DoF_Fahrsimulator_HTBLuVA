@@ -15,6 +15,13 @@ def createTelemetryModule(gameName: str, kinematics, serialClient, udpPort: int 
 
     if gameName == "Assetto Corsa Competizione":
         return AccTelemetryModule(kinematics=kinematics, serialClient=serialClient, udpPort=targetPort)
+    if gameName == "Assetto Corsa EVO":
+        return AccTelemetryModule(
+            kinematics=kinematics,
+            serialClient=serialClient,
+            udpPort=targetPort,
+            sharedMemName="Local\\acevo_pmf_physics",
+        )
     if gameName == "EA Sports WRC":
         return WrcTelemetryModule(kinematics=kinematics, serialClient=serialClient, udpPort=targetPort)
     if gameName == "Generic UDP JSON":

@@ -56,6 +56,21 @@ GAME_MACRO_PROFILES = {
             {"key": "ENTER", "delaySec": 0.20},
         ],
     },
+    "Assetto Corsa EVO": {
+        "displayName": "Assetto Corsa EVO",
+        "defaultUdpPort": 9001,
+        "recommendedPreset": "Intensiv / Racer",
+        "isPointToPoint": False,
+        "pauseKey": "ESC",
+        "timeTrialRestartSequence": [
+            {"key": "DOWN",  "delaySec": 0.12},
+            {"key": "ENTER", "delaySec": 0.20},
+        ],
+        "raceRestartSequence": [
+            {"key": "DOWN",  "delaySec": 0.12},
+            {"key": "ENTER", "delaySec": 0.20},
+        ],
+    },
     "EA Sports WRC": {
         "displayName": "EA Sports WRC / Dirt Rally",
         "defaultUdpPort": 20777,

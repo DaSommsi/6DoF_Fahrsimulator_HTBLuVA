@@ -28,10 +28,12 @@ class AccTelemetryModule(IGameTelemetrySource):
         serialClient: EspSerialClient,
         udpIp: str = "0.0.0.0",
         udpPort: int = 9000,
+        sharedMemName: str = "Local\\acpmf_physics",
     ):
         super().__init__(kinematics, serialClient)
         self._udpIp = udpIp
         self._udpPort = int(udpPort)
+        self._sharedMemName = sharedMemName
         self._thread: Optional[threading.Thread] = None
         self._lock = threading.Lock()
         self._buttonCallbacks: List[Callable[[int], None]] = []
@@ -138,7 +140,7 @@ class AccTelemetryModule(IGameTelemetrySource):
         if platform.system() != "Windows":
             return None
         try:
-            physMem = mmap.mmap(-1, 512, "Local\\acpmf_physics", access=mmap.ACCESS_READ)
+            physMem = mmap.mmap(-1, 512, self._sharedMemName, access=mmap.ACCESS_READ)
             rawPhys = physMem.read(256)
             physMem.close()
             # AC/ACC SPageFilePhysics layout: speedKmh@28, gas@4, brake@8, gear@16, rpms@20, accG[3]@44..56
