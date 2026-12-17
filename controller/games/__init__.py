@@ -1,6 +1,7 @@
 """Modular game telemetry sources and multi-game factory."""
 
 from controller.games.acc_telemetry import AccTelemetryModule
+from controller.games.acevo_telemetry import AcEvoTelemetryModule
 from controller.games.base_game import GAME_MACRO_PROFILES, IGameTelemetrySource, TelemetrySnapshot
 from controller.games.f1_mock_sender import F1MockUdpSender
 from controller.games.f1_telemetry import F1TelemetryModule
@@ -16,11 +17,10 @@ def createTelemetryModule(gameName: str, kinematics, serialClient, udpPort: int 
     if gameName == "Assetto Corsa Competizione":
         return AccTelemetryModule(kinematics=kinematics, serialClient=serialClient, udpPort=targetPort)
     if gameName == "Assetto Corsa EVO":
-        return AccTelemetryModule(
+        return AcEvoTelemetryModule(
             kinematics=kinematics,
             serialClient=serialClient,
             udpPort=targetPort,
-            sharedMemName="Local\\acevo_pmf_physics",
         )
     if gameName == "EA Sports WRC":
         return WrcTelemetryModule(kinematics=kinematics, serialClient=serialClient, udpPort=targetPort)
@@ -30,6 +30,7 @@ def createTelemetryModule(gameName: str, kinematics, serialClient, udpPort: int 
 
 
 __all__ = [
+    "AcEvoTelemetryModule",
     "AccTelemetryModule",
     "F1MockUdpSender",
     "F1TelemetryModule",

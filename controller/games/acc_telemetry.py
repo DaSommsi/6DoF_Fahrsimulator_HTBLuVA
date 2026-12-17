@@ -2,18 +2,21 @@
 
 import json
 import math
-import mmap
-import platform
 import socket
 import struct
 import threading
 import time
-from typing import Callable, List, Optional
+from collections.abc import Callable
 
 from controller.config import NEUTRAL_ANGLE_RAD
+from controller.games.acevo_telemetry import _clampG, _safeFloat, _safeInt
 from controller.games.base_game import IGameTelemetrySource, TelemetrySnapshot
+from controller.games.win32_shm import readWindowsSharedMemory
 from controller.kinematics import PlatformPose, StewartKinematics
 from controller.serial_client import EspSerialClient
+
+_TARGET_TICK_SEC = 1.0 / 60.0
+_MAX_UDP_DRAIN_PER_TICK = 16
 
 
 class AccTelemetryModule(IGameTelemetrySource):
@@ -29,21 +32,23 @@ class AccTelemetryModule(IGameTelemetrySource):
         udpIp: str = "0.0.0.0",
         udpPort: int = 9000,
         sharedMemName: str = "Local\\acpmf_physics",
+        gameName: str = "Assetto Corsa Competizione",
     ):
         super().__init__(kinematics, serialClient)
         self._udpIp = udpIp
         self._udpPort = int(udpPort)
         self._sharedMemName = sharedMemName
-        self._thread: Optional[threading.Thread] = None
+        self._gameName = gameName
+        self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
-        self._buttonCallbacks: List[Callable[[int], None]] = []
+        self._buttonCallbacks: list[Callable[[int], None]] = []
 
         self.lastGLong: float = 0.0
         self.lastGLat: float = 0.0
         self.lastGVert: float = 0.0
         self.lastYawRate: float = 0.0
         self.lastPose: PlatformPose = PlatformPose()
-        self.lastAnglesRad: List[float] = [NEUTRAL_ANGLE_RAD] * 6
+        self.lastAnglesRad: list[float] = [NEUTRAL_ANGLE_RAD] * 6
         self.packetRateHz: float = 0.0
         self.lastPacketTs: float = 0.0
         self.lastError: str = ""
@@ -107,7 +112,7 @@ class AccTelemetryModule(IGameTelemetrySource):
             self._lapDistance = 0.0
             self._lapInvalid = False
 
-    def startBackground(self, udpPort: Optional[int] = None) -> bool:
+    def startBackground(self, udpPort: int | None = None) -> bool:
         """Launches the non-blocking Shared-Memory + UDP receive loop."""
         if self._isRunning:
             return True
@@ -128,63 +133,70 @@ class AccTelemetryModule(IGameTelemetrySource):
         self.packetRateHz = 0.0
 
     def injectPacket(self, packetData: bytes, cliPrint: bool = False) -> None:
-        """Processes an ACC JSON UDP payload or minimal binary test frame."""
+        """Processes an ACC JSON UDP payload."""
         try:
             payload = json.loads(packetData.decode("utf-8"))
-        except Exception:
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError, TypeError):
             return
-        self._applyTelemetryDict(payload)
+        if isinstance(payload, dict):
+            self._applyTelemetryDict(payload)
 
-    def _readSharedMemoryLocked(self) -> Optional[dict]:
-        """Reads Assetto Corsa/ACC shared memory blocks when running on Windows."""
-        if platform.system() != "Windows":
+    def _readSharedMemory(self) -> dict | None:
+        """Reads Assetto Corsa/ACC shared memory blocks safely without creating mappings."""
+        rawPhys = readWindowsSharedMemory(self._sharedMemName, maxBytes=800)
+        if not rawPhys or len(rawPhys) < 56:
             return None
-        try:
-            physMem = mmap.mmap(-1, 512, self._sharedMemName, access=mmap.ACCESS_READ)
-            rawPhys = physMem.read(256)
-            physMem.close()
-            # AC/ACC SPageFilePhysics layout: speedKmh@28, gas@4, brake@8, gear@16, rpms@20, accG[3]@44..56
-            gas, brake = struct.unpack_from("<ff", rawPhys, 4)
-            gear, rpms = struct.unpack_from("<ii", rawPhys, 16)
-            speedKmh = struct.unpack_from("<f", rawPhys, 28)[0]
-            gLat, gVert, gLong = struct.unpack_from("<fff", rawPhys, 44)
-            if not math.isfinite(speedKmh):
-                return None
-            return {
-                "speedKmh": max(0, int(speedKmh)),
-                "throttle": float(gas),
-                "brake": float(brake),
-                "gear": max(0, int(gear - 1)),
-                "rpm": int(rpms),
-                "gLong": float(gLong),
-                "gLat": float(gLat),
-                "gVert": float(gVert - 1.0),
-            }
-        except OSError:
+
+        # AC/ACC SPageFilePhysics layout: speedKmh@28, gas@4, brake@8, gear@16, rpms@20, accG[3]@44..56
+        gas, brake = struct.unpack_from("<ff", rawPhys, 4)
+        gear, rpms = struct.unpack_from("<ii", rawPhys, 16)
+        speedKmh = struct.unpack_from("<f", rawPhys, 28)[0]
+        gLatRaw, gVertRaw, gLongRaw = struct.unpack_from("<fff", rawPhys, 44)
+        if not (
+            math.isfinite(speedKmh)
+            and math.isfinite(gLatRaw)
+            and math.isfinite(gVertRaw)
+            and math.isfinite(gLongRaw)
+        ):
             return None
+        return {
+            "speedKmh": max(0, int(speedKmh)),
+            "throttle": _safeFloat(gas, 0.0),
+            "brake": _safeFloat(brake, 0.0),
+            "gear": max(0, int(gear) - 1),
+            "rpm": int(rpms),
+            "gLong": _clampG(gLongRaw),
+            "gLat": _clampG(gLatRaw),
+            "gVert": _clampG(gVertRaw - 1.0),
+        }
 
     def _applyTelemetryDict(self, data: dict) -> None:
         """Normalizes ACC physics values, computes Stewart pose, and respects streaming gate."""
-        gLong = float(data.get("gLong", 0.0))
-        gLat = float(data.get("gLat", 0.0))
-        gVert = float(data.get("gVert", 0.0))
-        yawRate = float(data.get("yawRate", gLat * 0.28))
-        speedKmh = int(data.get("speedKmh", 0))
-        rumble = float(data.get("surfaceRumble", min(1.0, abs(gVert) / 2.2)))
+        gLong = _clampG(_safeFloat(data.get("gLong", 0.0), 0.0))
+        gLat = _clampG(_safeFloat(data.get("gLat", 0.0), 0.0))
+        gVert = _clampG(_safeFloat(data.get("gVert", 0.0), 0.0))
+        yawRate = _safeFloat(data.get("yawRate", gLat * 0.28), gLat * 0.28)
+        speedKmh = max(0, _safeInt(data.get("speedKmh", 0), 0))
+        defaultRumble = min(1.0, abs(gVert) / 2.2)
+        rumble = max(0.0, min(1.0, _safeFloat(data.get("surfaceRumble", defaultRumble), defaultRumble)))
+        revLightsPercent = max(0, min(100, _safeInt(data.get("revLightsPercent", 0), 0)))
 
         if hasattr(self._kinematics, "updateDynamicContext"):
             self._kinematics.updateDynamicContext(
                 speedKmh=speedKmh,
                 surfaceRumble=rumble,
-                revLightsPercent=int(data.get("revLightsPercent", 0)),
+                revLightsPercent=revLightsPercent,
             )
 
         pose = self._kinematics.convertTelemetryToPose(gLong, gLat, gVert, yawRateRadSec=yawRate)
         angles = self._kinematics.calculateServoAnglesRad(pose)
 
-        if self.motionStreamingEnabled and self._serialClient is not None:
-            if hasattr(self._serialClient, "sendAnglesRad"):
-                self._serialClient.sendAnglesRad(angles)
+        if (
+            self.motionStreamingEnabled
+            and self._serialClient is not None
+            and hasattr(self._serialClient, "sendAnglesRad")
+        ):
+            self._serialClient.sendAnglesRad(angles)
 
         with self._lock:
             self.lastPacketTs = time.time()
@@ -196,28 +208,29 @@ class AccTelemetryModule(IGameTelemetrySource):
             self.lastPose = pose
             self.lastAnglesRad = angles
             self._speedKmh = speedKmh
-            self._gear = int(data.get("gear", self._gear))
-            self._throttle = float(data.get("throttle", self._throttle))
-            self._brake = float(data.get("brake", self._brake))
-            self._engineRpm = int(data.get("rpm", self._engineRpm))
-            self._worldX = float(data.get("worldX", self._worldX))
-            self._worldZ = float(data.get("worldZ", self._worldZ))
-            self._lapDistance = float(data.get("lapDistance", self._lapDistance))
-            self._currentLapTimeMs = int(data.get("currentLapTimeMs", self._currentLapTimeMs))
-            self._lastLapTimeMs = int(data.get("lastLapTimeMs", self._lastLapTimeMs))
-            self._currentLapNum = int(data.get("currentLapNum", self._currentLapNum))
+            self._gear = _safeInt(data.get("gear", self._gear), self._gear)
+            self._throttle = _safeFloat(data.get("throttle", self._throttle), self._throttle)
+            self._brake = _safeFloat(data.get("brake", self._brake), self._brake)
+            self._engineRpm = _safeInt(data.get("rpm", self._engineRpm), self._engineRpm)
+            self._revLightsPercent = revLightsPercent
+            self._worldX = _safeFloat(data.get("worldX", self._worldX), self._worldX)
+            self._worldZ = _safeFloat(data.get("worldZ", self._worldZ), self._worldZ)
+            self._lapDistance = _safeFloat(data.get("lapDistance", self._lapDistance), self._lapDistance)
+            self._currentLapTimeMs = _safeInt(data.get("currentLapTimeMs", self._currentLapTimeMs), self._currentLapTimeMs)
+            self._lastLapTimeMs = _safeInt(data.get("lastLapTimeMs", self._lastLapTimeMs), self._lastLapTimeMs)
+            self._currentLapNum = _safeInt(data.get("currentLapNum", self._currentLapNum), self._currentLapNum)
             self._lapInvalid = bool(data.get("currentLapInvalid", self._lapInvalid))
             if data.get("trackName"):
                 self._trackName = str(data["trackName"])
             self._normPos = max(0.0, min(1.0, self._lapDistance / max(100.0, self._trackLengthMeters)))
             self._surfaceRumble = rumble
-            self._slipAngle = float(data.get("slipAngle", 0.0))
+            self._slipAngle = _safeFloat(data.get("slipAngle", 0.0), 0.0)
 
     def run(self) -> None:
-        """Polls ACC Shared Memory at 60 Hz or receives JSON frames on UDP."""
+        """Polls ACC Shared Memory at 60 Hz and drains queued UDP frames non-blockingly."""
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.settimeout(0.016)
+        sock.setblocking(False)
         try:
             sock.bind((self._udpIp, self._udpPort))
         except OSError:
@@ -227,16 +240,20 @@ class AccTelemetryModule(IGameTelemetrySource):
         self._isRunning = True
         try:
             while self._isRunning:
-                shm = self._readSharedMemoryLocked()
+                tickStart = time.perf_counter()
+                shm = self._readSharedMemory()
                 if shm is not None:
                     self._applyTelemetryDict(shm)
                 if sock is not None:
-                    try:
-                        chunk, _ = sock.recvfrom(4096)
+                    for _ in range(_MAX_UDP_DRAIN_PER_TICK):
+                        try:
+                            chunk, _ = sock.recvfrom(4096)
+                        except (BlockingIOError, OSError):
+                            break
                         self.injectPacket(chunk)
-                    except (socket.timeout, OSError):
-                        pass
-                time.sleep(0.016)
+                remaining = _TARGET_TICK_SEC - (time.perf_counter() - tickStart)
+                if remaining > 0.0:
+                    time.sleep(remaining)
         finally:
             self._isRunning = False
             if sock is not None:
@@ -247,7 +264,7 @@ class AccTelemetryModule(IGameTelemetrySource):
         with self._lock:
             connected = (time.time() - self.lastPacketTs) < 2.0
             return TelemetrySnapshot(
-                gameName="Assetto Corsa Competizione",
+                gameName=self._gameName,
                 isConnected=connected,
                 packetRateHz=self.packetRateHz if connected else 0.0,
                 gLong=self.lastGLong,
@@ -268,6 +285,7 @@ class AccTelemetryModule(IGameTelemetrySource):
                 throttle=self._throttle,
                 brake=self._brake,
                 engineRpm=self._engineRpm,
+                revLightsPercent=self._revLightsPercent,
                 worldX=self._worldX,
                 worldZ=self._worldZ,
                 normalizedTrackPos=self._normPos,

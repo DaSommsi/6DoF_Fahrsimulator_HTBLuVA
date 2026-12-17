@@ -2091,3 +2091,277 @@ def test_webserverStartupResilienceTutorialAndFeatureCatalog(tmp_path, monkeypat
         dbDemo.close()
 
 
+def _buildAcEvoPhysicsFrame(
+    packetId: int = 10,
+    speedKmh: float = 195.0,
+    gear: int = 4,
+    rpms: int = 6000,
+    maxRpm: int = 8000,
+    gLat: float = 1.35,
+    gVertRaw: float = 1.45,
+    gLong: float = -1.10,
+    yawRate: float = 0.42,
+    worldX: float = 100.0,
+    worldZ: float = -50.0,
+    kerbVib: float = 0.65,
+) -> bytes:
+    """Builds an 800-byte AC EVO SPageFilePhysics fixture."""
+    import struct as _struct
+
+    buf = bytearray(800)
+    _struct.pack_into("<i", buf, 0, packetId)
+    _struct.pack_into("<ff", buf, 4, 0.85, 0.15)
+    _struct.pack_into("<ii", buf, 16, gear, rpms)
+    _struct.pack_into("<ff", buf, 24, 0.12, speedKmh)
+    _struct.pack_into("<fff", buf, 44, gLat, gVertRaw, gLong)
+    _struct.pack_into("<f", buf, 300, yawRate)
+    corners = (
+        worldX - 1.0, 0.0, worldZ + 2.0,
+        worldX + 1.0, 0.0, worldZ + 2.0,
+        worldX - 1.0, 0.0, worldZ - 2.0,
+        worldX + 1.0, 0.0, worldZ - 2.0,
+    )
+    _struct.pack_into("<12f", buf, 420, *corners)
+    _struct.pack_into("<i", buf, 588, maxRpm)
+    _struct.pack_into("<4f", buf, 656, -0.10, 0.10, -0.20, 0.20)
+    _struct.pack_into("<4f", buf, 784, kerbVib, 0.20, 0.40, 0.0)
+    return bytes(buf)
+
+
+def _buildAcEvoStaticFrame(track: str, trackCfg: str, trackLenM: float) -> bytes:
+    """Builds a 256-byte AC EVO SPageFileStatic fixture."""
+    import struct as _struct
+
+    buf = bytearray(256)
+    trackBytes = track.encode("ascii")[:32]
+    cfgBytes = trackCfg.encode("ascii")[:32]
+    buf[136:136 + len(trackBytes)] = trackBytes
+    buf[169:169 + len(cfgBytes)] = cfgBytes
+    _struct.pack_into("<f", buf, 204, trackLenM)
+    return bytes(buf)
+
+
+def test_acEvoTelemetryFactoryAndBinaryDecoding(monkeypatch, tmp_path):
+    """Verifies AC EVO factory wiring, 800-byte physics/graphics/static SHM decoding, and motion gate."""
+    import struct as _struct
+    from controller.config import MotionTuningConfig
+    from controller.games import AcEvoTelemetryModule, createTelemetryModule
+    from controller.games.acevo_telemetry import (
+        ACEVO_GRAPHICS_SHM,
+        ACEVO_PHYSICS_SHM,
+        ACEVO_STATIC_SHM,
+        ACEVO_STATUS_LIVE,
+        ACEVO_STATUS_OFF,
+        ACEVO_STATUS_PAUSE,
+    )
+    from controller.gui.app_window import SimulatorControlCenterApp
+
+    kin = StewartKinematics(MotionTuningConfig())
+    serialSpy = SpySerialClient()
+
+    evoMod = createTelemetryModule("Assetto Corsa EVO", kin, serialSpy)
+    assert isinstance(evoMod, AcEvoTelemetryModule)
+    assert evoMod.getSnapshot().gameName == "Assetto Corsa EVO"
+
+    # 1. Direct 800-byte binary frame injection via injectPacket
+    physBytes = _buildAcEvoPhysicsFrame()
+    evoMod.setMotionStreaming(True)
+    evoMod.injectPacket(physBytes)
+    snapInject = evoMod.getSnapshot()
+    assert snapInject.gameName == "Assetto Corsa EVO"
+    assert snapInject.isPointToPointStage is False
+    assert snapInject.speedKmh == 195
+    assert snapInject.gear == 3
+    assert snapInject.engineRpm == 6000
+    assert snapInject.revLightsPercent == 75
+    assert abs(snapInject.gLong - (-1.10)) < 0.01
+    assert abs(snapInject.gLat - 1.35) < 0.01
+    assert abs(snapInject.gVert - 0.45) < 0.01
+    assert abs(snapInject.yawRate - 0.42) < 0.01
+    assert abs(snapInject.worldX - 100.0) < 0.01
+    assert abs(snapInject.worldZ - (-50.0)) < 0.01
+    assert abs(snapInject.surfaceRumble - 0.65) < 0.01
+    assert len(serialSpy.sentAngles) == 1
+
+    # 2. Mocked shmReader with LIVE / OFF / PAUSE + static track metadata
+    import json as _json
+    import math as _math
+
+    shmState = {
+        ACEVO_PHYSICS_SHM: _buildAcEvoPhysicsFrame(packetId=42, speedKmh=212.0, gear=5, rpms=7200, maxRpm=8000),
+        ACEVO_GRAPHICS_SHM: _struct.pack("<ii", 10, ACEVO_STATUS_LIVE),
+        ACEVO_STATIC_SHM: _buildAcEvoStaticFrame("Brands Hatch", "GP", 3916.0),
+    }
+    gfxReadSizes = []
+
+    def _mockShmReader(name, maxBytes):
+        if name == ACEVO_GRAPHICS_SHM:
+            gfxReadSizes.append(maxBytes)
+        buf = shmState.get(name)
+        return buf[:maxBytes] if buf is not None else None
+
+    evoShm = AcEvoTelemetryModule(
+        kinematics=kin,
+        serialClient=serialSpy,
+        shmReader=_mockShmReader,
+    )
+    evoShm.setMotionStreaming(True)
+    liveFrame = evoShm._readSharedMemory()
+    assert liveFrame is not None
+    assert gfxReadSizes[-1] == 8
+    evoShm._applyTelemetryDict(liveFrame)
+    snapShm = evoShm.getSnapshot()
+    assert snapShm.speedKmh == 212
+    assert snapShm.gear == 4
+    assert snapShm.revLightsPercent == 90
+    assert snapShm.trackName == "Brands Hatch - GP"
+    assert abs(snapShm.trackLengthMeters - 3916.0) < 0.1
+    assert snapShm.gamePaused is False
+
+    # AC_OFF (status=0) must be ignored to prevent -1.0G drop in menu/showroom
+    shmState[ACEVO_GRAPHICS_SHM] = _struct.pack("<ii", 11, ACEVO_STATUS_OFF)
+    assert evoShm._readSharedMemory() is None
+
+    # AC_PAUSE (status=3) sets gamePaused=True and neutralizes G-forces
+    shmState[ACEVO_GRAPHICS_SHM] = _struct.pack("<ii", 12, ACEVO_STATUS_PAUSE)
+    pausedFrame = evoShm._readSharedMemory()
+    assert pausedFrame is not None
+    evoShm._applyTelemetryDict(pausedFrame)
+    snapPaused = evoShm.getSnapshot()
+    assert snapPaused.gamePaused is True
+    assert snapPaused.gLong == 0.0
+    assert snapPaused.gLat == 0.0
+    assert snapPaused.gVert == 0.0
+    assert snapPaused.speedKmh == 0
+
+    # Uninitialized zero buffer must be ignored both when graphics is missing and when graphics reads LIVE
+    shmState[ACEVO_GRAPHICS_SHM] = None
+    shmState[ACEVO_PHYSICS_SHM] = bytes(800)
+    assert evoShm._readSharedMemory() is None
+    shmState[ACEVO_GRAPHICS_SHM] = _struct.pack("<ii", 13, ACEVO_STATUS_LIVE)
+    assert evoShm._readSharedMemory() is None
+
+    # G-force clamping in binary parser (gVertRaw=6.0 -> 4.0, gVertRaw=-4.0 -> -4.0, gLong=9.0 -> 4.0)
+    clampedHigh = evoShm._parseBinaryPhysics(_buildAcEvoPhysicsFrame(packetId=43, gVertRaw=6.0, gLong=9.0, gLat=-7.5))
+    assert clampedHigh is not None
+    assert clampedHigh["gVert"] == 4.0
+    assert clampedHigh["gLong"] == 4.0
+    assert clampedHigh["gLat"] == -4.0
+    clampedLow = evoShm._parseBinaryPhysics(_buildAcEvoPhysicsFrame(packetId=44, gVertRaw=-4.0))
+    assert clampedLow is not None
+    assert clampedLow["gVert"] == -4.0
+
+    # JSON UDP payload via injectPacket
+    evoShm.setMotionStreaming(True)
+    evoShm.injectPacket(_json.dumps({
+        "gLong": 1.2,
+        "gLat": -0.75,
+        "gVert": 0.3,
+        "speedKmh": 168,
+        "gear": 3,
+        "rpm": 5800,
+        "revLightsPercent": 72,
+    }).encode("utf-8"))
+    snapJson = evoShm.getSnapshot()
+    assert snapJson.speedKmh == 168
+    assert snapJson.gear == 3
+    assert abs(snapJson.gLong - 1.2) < 0.01
+    assert abs(snapJson.gLat - (-0.75)) < 0.01
+
+    # NaN / Inf / null / invalid-type JSON resilience (must not raise or leak NaN)
+    evoShm.injectPacket(b'{"gLong": NaN, "gLat": Infinity, "gVert": null, "speedKmh": "bad", "gear": null, "rpm": true, "worldX": "NaN", "slipAngle": null}')
+    snapBad = evoShm.getSnapshot()
+    assert _math.isfinite(snapBad.gLong) and snapBad.gLong == 0.0
+    assert _math.isfinite(snapBad.gLat) and snapBad.gLat == 0.0
+    assert _math.isfinite(snapBad.gVert) and snapBad.gVert == 0.0
+    assert snapBad.speedKmh == 0
+    assert _math.isfinite(snapBad.worldX)
+    assert _math.isfinite(snapBad.slipAngle)
+
+    # Motion gate: motionStreamingEnabled=False must send 0 packets
+    evoShm.setMotionStreaming(False)
+    sentBefore = len(serialSpy.sentAngles)
+    evoShm.injectPacket(physBytes)
+    assert len(serialSpy.sentAngles) == sentBefore
+
+    # Stale/frozen packetId timeout (> 1.0s) returns None when not paused
+    fakeNow = [100.0]
+    monkeypatch.setattr("controller.games.acevo_telemetry.time.time", lambda: fakeNow[0])
+    shmState[ACEVO_GRAPHICS_SHM] = _struct.pack("<ii", 20, ACEVO_STATUS_LIVE)
+    shmState[ACEVO_PHYSICS_SHM] = _buildAcEvoPhysicsFrame(packetId=99, speedKmh=140.0)
+    assert evoShm._readSharedMemory() is not None
+    fakeNow[0] = 101.2
+    assert evoShm._readSharedMemory() is None
+
+    # Studio switch to Assetto Corsa EVO uses AcEvoTelemetryModule cleanly
+    prof = ProfileManager(configPath=str(tmp_path / "sim_evo_cfg.json"))
+    studio = SimulatorControlCenterApp(profileManager=prof, serialClient=serialSpy)
+    assert studio.setActiveGame("Assetto Corsa EVO") == "Assetto Corsa EVO"
+    assert isinstance(studio._activeTelemetryModule, AcEvoTelemetryModule)
+
+
+def test_win32SharedMemoryReader():
+    """Verifies readWindowsSharedMemory never creates missing mappings and reads real Win32 SHM."""
+    import ctypes
+    from ctypes import wintypes
+    import os
+    import platform
+    from controller.games.win32_shm import readWindowsSharedMemory
+
+    missingName = f"Local\\hexadrive_nonexistent_shm_{os.getpid()}"
+    assert readWindowsSharedMemory(missingName, maxBytes=512) is None
+    # Second call proves the first call did not prematurely create the mapping
+    assert readWindowsSharedMemory(missingName, maxBytes=512) is None
+
+    if platform.system() != "Windows":
+        return
+
+    kernel32 = ctypes.windll.kernel32
+    kernel32.CreateFileMappingW.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.LPCWSTR,
+    ]
+    kernel32.CreateFileMappingW.restype = wintypes.HANDLE
+    kernel32.MapViewOfFile.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.c_size_t,
+    ]
+    kernel32.MapViewOfFile.restype = ctypes.c_void_p
+    kernel32.UnmapViewOfFile.argtypes = [ctypes.c_void_p]
+    kernel32.UnmapViewOfFile.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
+    invalidHandle = ctypes.c_void_p(-1).value
+    pageReadWrite = 0x04
+    fileMapAllAccess = 0x000F001F
+    payload = b"HEXADRIVE_ACEVO_SHM_FIXTURE_" + bytes(range(64))
+    mapName = f"Local\\hexadrive_test_shm_{os.getpid()}"
+
+    hMap = kernel32.CreateFileMappingW(invalidHandle, None, pageReadWrite, 0, len(payload), mapName)
+    assert hMap
+    viewPtr = None
+    try:
+        viewPtr = kernel32.MapViewOfFile(hMap, fileMapAllAccess, 0, 0, len(payload))
+        assert viewPtr
+        ctypes.memmove(viewPtr, payload, len(payload))
+
+        exactBytes = readWindowsSharedMemory(mapName, maxBytes=len(payload))
+        assert exactBytes == payload
+        fullPageBytes = readWindowsSharedMemory(mapName, maxBytes=8192)
+        assert fullPageBytes is not None
+        assert fullPageBytes[:len(payload)] == payload
+    finally:
+        if viewPtr:
+            kernel32.UnmapViewOfFile(viewPtr)
+        kernel32.CloseHandle(hMap)
+
+
+
